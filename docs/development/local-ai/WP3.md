@@ -143,8 +143,8 @@ preserves the previous generation. A failed probe rolls back the candidate.
 An interrupted publication can resume or roll back with the existing repair
 commands. `engram python where --app NAME` resolves the selected venv for a
 caller after recovery. Live processes keep their existing path. This command
-changes the Python registry for future launches; coordinated service restart
-and a post-commit switch to a prior app generation remain future work.
+changes the Python registry for future launches. Coordinated service restart
+remains a separate gate.
 
 The [native application transition job](https://github.com/greatgc-flow/Engram/actions/runs/46210996620/job/141184448022)
 passed at `b5b5c268e2f518540349423b1ca810c2fd75696f`. It used the proven
@@ -181,3 +181,26 @@ pack, rebuilt CPython and the app venv offline, imported native MarkupSafe
 and ran the regenerated pip launcher. It kept the destination installation
 ID and the source project pin bytes. The job passed 2,655 tests and
 154 subtests.
+
+## Return a committed app binding to a previous generation
+
+`engram python where --app NAME --json` returns the current generation and
+retained generation IDs, including when the current executable is unavailable.
+Use `engram python rollback-app --app NAME --to-env ID --probe MODULE` to
+preview an explicit earlier compatible generation of the same app. With
+`--apply`, Engram validates its recorded lock, interpreter and dependency
+health, then imports the trusted module from the previous environment
+before switching the binding. The check blocks the covered Python audit
+events for process launches, network use and filesystem writes during
+the import. Native code remains outside that audit hook's coverage.
+
+The operation keeps both environments and the active extra-series runtime.
+It updates only the selected app binding and the registry revision. A failed
+probe or a stale registry preserves the current binding. An interrupted
+publication is recoverable through `engram repair --resume` or `--rollback`.
+Reapplying to the already selected generation is a no-op. A subsequent
+forward transition can create a new generation while keeping the old paths.
+
+This is for future launches. Running applications retain their own process
+and interpreter. The operation makes no changes to application data or
+service configuration.

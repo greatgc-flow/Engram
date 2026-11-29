@@ -13,6 +13,8 @@ Usage: engram python list [--json]
        engram python unpin [--json]
        engram python rebind --app NAME --lock REF --probe MODULE
                            [--apply] [--json]
+       engram python rollback-app --app NAME --to-env ID --probe MODULE
+                                 [--apply] [--json]
 
 Description:
   List the legacy binding and registered active builds. Where prints the
@@ -36,6 +38,8 @@ Description:
   Rebind previews an opted-in app's new environment on its active patch.
   Apply verifies its exact local wheel lock and import probe, then publishes
   the new binding and keeps the previous environment.
+  Rollback-app verifies an earlier registered app environment and switches
+  the app binding. Where with --app and --json lists retained generations.
 
 Options:
   --json           Print one JSON object for inventory, install or pins
@@ -51,18 +55,20 @@ Options:
                    repeat up to 16 times (default: none)
   --check          Preview extra-series update candidates (default: off)
   --yes, -y        Approve the shown selection automatically (default: off)
-  --app NAME       Select a registered app in where or rebind
+  --app NAME       Select a registered app
                    (default: none)
   --lock REF       Target patch wheel lock reference (default: none)
+  --to-env ID      Earlier registered environment for rollback-app
+                   (default: none)
   --probe MODULE   Import a trusted module in the candidate (default: none)
-  --apply          Publish after checks in rebind (default: preview)
+  --apply          Publish after app transition checks (default: preview)
   -h, --help, /?   Show this help (default: off)
 
 Examples:
   engram python list --json
   engram python where
   engram python where 3.14
-  engram python where --app demo
+  engram python where --app demo --json
   engram python doctor --scan-processes --json
   engram python doctor --backup D:\backups\runtime.zip --json
   engram python run 3.14 -- -m venv .venv

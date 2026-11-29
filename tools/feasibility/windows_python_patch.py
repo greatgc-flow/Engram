@@ -67,7 +67,21 @@ def verify_app_rebind(root, wheel, cli):
     assert version(old) == "Python " + registry["builds"][old_id]["version"]
     assert version(selected) == "Python " + registry["builds"][new_id]["version"]
     assert cli(*args, "markupsafe._speedups", "--apply")["changed"] is False
-    return applied["revision"]
+
+    observed = cli("where", "--app", "demo")
+    assert observed["retained_generations"] == [{"env_id": "app-g1", "generation": 1, "build_id": old_id}]
+    rollback_args = ["rollback-app", "--app", "demo", "--to-env", "app-g1", "--probe"]
+    before_rollback = python_registry.registry_path(root).read_bytes()
+    assert cli(*rollback_args, "markupsafe._speedups")["preview"]
+    failed = python_cli.run({"sys_dir": root, "args": [*rollback_args, "fixture_missing", "--apply", "--json"]})
+    assert failed["phase"] == "ROLLED_BACK" and python_registry.registry_path(root).read_bytes() == before_rollback
+    rolled_back = cli(*rollback_args, "markupsafe._speedups", "--apply")
+    assert Path(cli("where", "--app", "demo")["executable"]).samefile(old)
+    assert version(selected) == "Python " + registry["builds"][new_id]["version"]
+    after = python_registry.inventory(root)["registry"]
+    assert after["series"]["3.14"]["active_build"] == new_id and rolled_back["changed"]
+    assert cli(*rollback_args, "markupsafe._speedups", "--apply")["changed"] is False
+    return applied["revision"], rolled_back["revision"]
 
 
 def main(cache, wheel):
@@ -172,12 +186,13 @@ def main(cache, wheel):
         assert version(old_path) == "Python " + artifact.version
         assert version(new_path) == "Python " + new_version
         assert python_registry.registry_path(root).read_bytes() == state
-        app_revision = verify_app_rebind(root, wheel, cli)
+        app_revision, rollback_revision = verify_app_rebind(root, wheel, cli)
         print(json.dumps({"python_patch": "PASS", "old": artifact.version, "new": new_version,
                           "exact_pin_preserved": True, "old_executable_retained": True,
                           "offline_exact_restore": True, "unified_extra_scope": True,
                           "retained_live_process_detected": True, "retained_backup_reference_detected": True,
-                          "revision": 2, "app_patch_rebind": "PASS", "app_revision": app_revision}))
+                          "revision": 2, "app_patch_rebind": "PASS", "app_revision": app_revision,
+                          "app_generation_rollback": "PASS", "rollback_revision": rollback_revision}))
 
 
 if __name__ == "__main__":

@@ -151,20 +151,26 @@ def _checked(work, label, interpreter, *args):
         raise ValueError(f"Managed environment {label} failed with exit {result.returncode}.")
 
 
-def probe_module(executable, work, module):
+def probe_module(executable, work, module, *, read_only=False):
     script = """
-import importlib, sys
+import importlib, os, sys
 from pathlib import Path
 
 def guard(event, args):
     if event in ("socket.connect", "socket.getaddrinfo", "socket.bind", "socket.sendto",
                  "subprocess.Popen", "os.system", "os.spawn", "os.startfile"):
         raise RuntimeError("Unexpected side effect during application import probe")
+    if sys.argv[2] == "True":
+        if event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
+            raise RuntimeError("Application import attempted to open a writable file")
+        if event in ("os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.chmod",
+                     "os.utime", "os.symlink", "os.link", "os.truncate"):
+            raise RuntimeError("Application import attempted to change a file")
 sys.addaudithook(guard)
 loaded = importlib.import_module(sys.argv[1])
 assert Path(loaded.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 """
-    _checked(work, "application import probe", executable, "-c", script, module)
+    _checked(work, "application import probe", executable, "-c", script, module, read_only)
 
 
 def _rebuild(base, target, work, lock):
@@ -177,8 +183,14 @@ def _rebuild(base, target, work, lock):
                                         for name, digest in lock["wheels"]), encoding="ascii")
         _checked(work, "wheel installation", python, *pip, "install", "--no-index", "--no-deps",
                 "--require-hashes", "--only-binary=:all:", "--no-compile", "-r", requirements)
-    _checked(work, "dependency check", python, *pip, "check")
-    _checked(work, "interpreter probe", python, "-c", _PROBE, python, base.parent, target, lock["version"])
+    verify_environment(base, target, work, lock["version"])
+
+
+def verify_environment(base, target, work, version):
+    python = target / "Scripts/python.exe"
+    _checked(work, "dependency check", python, "-m", "pip", "--isolated",
+             "--disable-pip-version-check", "--no-cache-dir", "check")
+    _checked(work, "interpreter probe", python, "-c", _PROBE, python, base.parent, target, version)
 
 
 def step(root, *, env_id, revision, installation_id, previous=None, candidate=None, module=None):

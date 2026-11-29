@@ -259,13 +259,18 @@ def recovery_steps(root, active, mode):
     return [_step()]
 
 
+def _wire_document(document):
+    encoded = json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    _require(len(encoded.encode("utf-8")) <= _MAX_BYTES, "Python registry exceeds size limit")
+    return encoded
+
+
 # WIRING-EXEMPT: EXPORTED_API reason="WP1 transaction interface for explicit provider apply planners; discovery and doctor are read-only."
 def publish(root: Path, expected_revision: int, document: dict) -> dict:
     """Publish already verified build metadata, called only by an explicit apply planner."""
     _require(type(expected_revision) is int and expected_revision >= 0, "invalid expected revision")
     _validate(root, document)
-    proposed = json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
-    _require(len(proposed.encode("utf-8")) <= _MAX_BYTES, "Python registry exceeds size limit")
+    proposed = _wire_document(document)
     for name in (FILENAME, env_lock.LOCK_FILENAME, env_ops.JOURNAL_FILENAME):
         _state_file(root, name)
 

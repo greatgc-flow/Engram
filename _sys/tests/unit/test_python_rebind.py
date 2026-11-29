@@ -10,9 +10,11 @@ from test_python_env_restore import fixture
 
 @pytest.fixture
 def app(fixture, monkeypatch):
-    from core import python_rebind
+    from core import python_app_rollback, python_rebind
 
-    monkeypatch.setattr(python_rebind, "sys", type("Platform", (), {"platform": "win32"}))
+    windows = type("Platform", (), {"platform": "win32"})
+    monkeypatch.setattr(python_rebind, "sys", windows)
+    monkeypatch.setattr(python_app_rollback, "sys", windows)
     root, current, wheel, payload, lock = fixture
     wheel.parent.mkdir(parents=True)
     wheel.write_bytes(payload)
@@ -228,3 +230,52 @@ def test_committed_app_rollback_disallows_missing_or_relocated_generation(switch
     result = rollback(switched, "--apply")
     assert result["exit_code"] and "relocate" in result["detail"]
     assert python_registry.registry_path(root).read_bytes() == before
+
+
+def test_committed_rollback_recovers_when_current_app_executable_is_missing(switched, monkeypatch):
+    from pathlib import Path
+    from core import python_app_rollback
+
+    active = Path(invoke(switched, "where", "--app", "demo")["executable"])
+    active.rename(active.with_suffix(".held"))
+    selection = invoke(switched, "where", "--app", "demo")
+    assert selection["exit_code"] == 1 and selection["retained_generations"][0]["env_id"] == "env-a"
+    monkeypatch.setattr(python_app_rollback, "_verify_target", lambda *args: None)
+    assert rollback(switched, "--apply")["changed"]
+    rebound = apply(switched, "--apply")
+    assert rebound["changed"] and rebound["destination"] != active.parents[1].relative_to(switched[0]).as_posix()
+    assert python_registry.inventory(switched[0])["registry"]["environments"]["env-a"]["generation"] == 1
+
+
+@pytest.mark.parametrize("mode", ["resume", "rollback"])
+def test_committed_app_rollback_journal_recovers_after_publication(switched, monkeypatch, mode):
+    import os
+    from core import env_manifest, python_app_rollback
+
+    root, previous, *_ = switched
+    before = python_registry.registry_path(root).read_bytes()
+    monkeypatch.setattr(python_app_rollback, "_verify_target", lambda *args: None)
+    write = env_manifest._atomic_write_text
+
+    def crash(path, data, **kwargs):
+        write(path, data, **kwargs)
+        if path == python_registry.registry_path(root):
+            raise env_ops.SimulatedCrash()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env_manifest, "_atomic_write_text", crash)
+        with pytest.raises(env_ops.SimulatedCrash):
+            rollback(switched, "--apply")
+    assert invoke(switched, "where", "--app", "demo")["exit_code"] == 14
+    if os.name == "nt":
+        from core import repair
+        result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--" + mode, "--json"]})
+        assert result["exit_code"] == 0, result
+    else:
+        result = getattr(env_ops, mode)(root, lambda active: python_app_rollback.recovery_steps(root, active, mode))
+        assert result["phase"] == ("COMMITTED" if mode == "resume" else "ROLLED_BACK")
+    assert env_ops.active_journal(root) is None
+    if mode == "rollback":
+        assert python_registry.registry_path(root).read_bytes() == before
+    else:
+        assert invoke(switched, "where", "--app", "demo")["executable"] == str(previous / "Scripts/python.exe")
