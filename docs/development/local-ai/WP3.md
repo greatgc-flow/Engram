@@ -146,6 +146,13 @@ caller after recovery. Live processes keep their existing path. This command
 changes the Python registry for future launches; coordinated service restart
 and a post-commit switch to a prior app generation remain future work.
 
+The [native application transition job](https://github.com/greatgc-flow/Engram/actions/runs/46210996620/job/141184448022)
+passed at `b5b5c268e2f518540349423b1ca810c2fd75696f`. It used the proven
+3.14.8 and 3.14.10 executables and locked MarkupSafe native extension.
+An intentionally invalid import rolled back the candidate and left the
+registry image byte-exact. The retry imported the native extension and
+published the new binding, and a repeat apply reported no change.
+
 ## Adopt runtime recovery metadata into a replacement installation
 
 Use `engram restore PATH.zip --only python-runtime --adopt` to preview
@@ -166,3 +173,11 @@ reconstruct programs from the restored caches. Adoption concerns the runtime
 registry, locks and optional cache. Workspace data, vendor services and
 external project pins remain under their existing owners. Recreate a project
 pin under the replacement installation only after choosing that project.
+
+The [native replacement job](https://github.com/greatgc-flow/Engram/actions/runs/46211208948/job/141185104783)
+passed at `2be0d47fe128f2692edba26ce6e15bf02ea0f42c`. The original build
+path was unavailable. The empty second-volume installation adopted the
+pack, rebuilt CPython and the app venv offline, imported native MarkupSafe
+and ran the regenerated pip launcher. It kept the destination installation
+ID and the source project pin bytes. The job passed 2,655 tests and
+154 subtests.

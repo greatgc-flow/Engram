@@ -19,6 +19,9 @@ The Windows hosted runner verifies portable runtime and synthetic service behavi
 | WP3 / T72 live reference | Opt-in exact executable observation with partial coverage. A real retained 3.14.8 process protected its build while 3.14.10 was active. Two states were observed before and after child exit. Unseen processes and external reference completeness remain unresolved. | [#163](https://github.com/greatgc-flow/Engram/pull/163), [Windows job](https://github.com/greatgc-flow/Engram/actions/runs/46143470926/job/140974316170) |
 | WP3 / T71 offline artifacts | Scoped opt-in pack restored the exact interpreter archive and wheel caches and reconstructed the interpreter and native venv on a different Windows volume. | [#164](https://github.com/greatgc-flow/Engram/pull/164), [Windows job](https://github.com/greatgc-flow/Engram/actions/runs/46151045848/job/140997543721) |
 | WP3 / T72 backup reference | Explicit same-installation backup observation protects retained builds using bounded metadata. A retained 3.14.8 build stayed protected by an explicit backup after its process exited. The combined Windows suite passed 2,645 tests and 154 subtests. | [#165](https://github.com/greatgc-flow/Engram/pull/165), [Windows job](https://github.com/greatgc-flow/Engram/actions/runs/46151235477/job/140998113997) |
+| WP3 / T67 compatible app patch | Opted-in app creates a new immutable generation from the exact wheel set. Native CPython 3.14.8 to 3.14.10 passed. Candidate import failure rolled back, then the successful retry preserved the previous app generation. | [#166](https://github.com/greatgc-flow/Engram/pull/166), [Windows job](https://github.com/greatgc-flow/Engram/actions/runs/46210996620/job/141184448022) |
+| WP3 / T71 replacement adoption | An explicit operation adopts validated Python runtime metadata and cache into a different provisioned installation ID. The replacement Windows volume rebuilt CPython and its locked native venv; it retained the replacement ID and original artifact and dependency identities. Conflicting destinations remain protected. | [#167](https://github.com/greatgc-flow/Engram/pull/167), [Windows job](https://github.com/greatgc-flow/Engram/actions/runs/46211208948/job/141185104783) |
+| WP3 / packaging | Portable ZIP inputs exclude installed extra interpreters, managed venvs and the reserved AI tree. A synthetic archive and its embedded hash manifest passed the exclusion check. The combined Windows job passed 2,656 tests and 154 subtests. | [#168](https://github.com/greatgc-flow/Engram/pull/168), [Windows job](https://github.com/greatgc-flow/Engram/actions/runs/46211455420/job/141185904329) |
 
 ## PeerHub upstream contract check
 
@@ -42,13 +45,22 @@ backup ZIP and personal data. A synchronized pair of Linux exporters
 published one complete ZIP and preserved the winning file. Rev. 0.6's eight manifest entries and
 package tree remain byte-exact.
 
+The combined patch, recovery and packaging branches passed 236 focused Linux
+tests and eight selected help assertions. The Linux selection deselected
+the Windows-specific extended path assertion. A synchronized Linux
+test exercised an overlapping rebind apply while the candidate probe
+was running and verified that only the first operation published.
+The original design package
+is byte-exact. Windows CI supplies the native interpreter, relocation, and
+replacement identity evidence separately.
+
 ## Remaining dependencies
 
 | WP | Status and next gate |
 | --- | --- |
 | WP0 | **PARTIAL.** Run native Hermes manager footprint and external-interpreter or vendor-private contract. Qualify Hindsight against the verified PostgreSQL pair with explicit local providers and independently verify Knowledge Bank source locators. Measure CPU/GPU context and resource behavior on the intended target configurations. |
 | WP1–WP2 | **IMPLEMENTED IN FEATURE BRANCHES.** Registry, provider, selection, child execution, extra install and exact project pins have scoped evidence. Recheck installation and shipped manifests at final integration. |
-| WP3 | **PARTIAL.** Compatible app rebinding, bare update and detached coordinator participation, coordinated application-data restore and new-installation adoption, authoritative retirement coverage, and T73 uninstall integration remain open. Keep unresolved references protected. |
+| WP3 | **PARTIAL.** Coordinated app restart and post-commit application rollback, bare update and detached coordinator participation, coordinated application-data restore, authoritative retirement coverage, and T73 uninstall integration remain open. Keep unresolved references protected. |
 | WP4 | **NOT_RUN.** After applicable runtime lifecycle gates, start with legacy/collision/absent-AI invariants, static wrapper packaging, explicit setup plan and shared-lock refusal. AI profiles require their own verified artifact and process contracts. |
 | WP5 | **NOT_RUN.** Verify native vendor bindings, local model and separate Memory/Knowledge Bank generations under exact provider and synthetic data fixtures. |
 | WP6 / WP6b | **NOT_RUN for Engram integration.** Reuse the installed PeerHub CLI with a selected store and per-stream enrollment. The native-stream fallback has bounded coverage. Feature-branch Activity Export needs an enabled, versioned producer and consumer replay, conflict and restore tests before treating it as integrated. |
