@@ -229,6 +229,19 @@ def check_links_under_targets(targets: List[Path]) -> List[Path]:
     return unsafe_links
 
 
+def _has_package_recovery_state(sys_dir: Path) -> bool:
+    state = state_paths.state_dir(sys_dir)
+    for marker in (state / "package-registry.json", state / "fixture-packs"):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        return True
+    return False
+
+
 def run(ctx: dict) -> dict[str, Any] | None:
     """Main uninstaller execution entry point invoked via dispatch pipeline."""
     args = ctx.get("args", []) or []
@@ -244,8 +257,7 @@ def run(ctx: dict) -> dict[str, Any] | None:
     base_dir = ctx["base_dir"]
     sys_dir = ctx.get("sys_dir") or find_root(base_dir)
 
-    registry = sys_dir / "data/state/package-registry.json"
-    if os.path.lexists(registry):
+    if _has_package_recovery_state(sys_dir):
         print("[Error] Refusing to uninstall while optional package recovery state is present.")
         sys.exit(1)
 

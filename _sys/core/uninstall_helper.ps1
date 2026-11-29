@@ -61,6 +61,22 @@ if ($parentPid) {
     }
 }
 
+# Refuse a stale handoff if optional package recovery state appeared before the parent exited.
+if ($sysDir) {
+    foreach ($relative in @('data\state\package-registry.json', 'data\state\fixture-packs')) {
+        try {
+            $null = Get-Item -LiteralPath (Join-Path $sysDir $relative) -Force -ErrorAction Stop
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            continue
+        } catch {
+            Write-Warning 'Could not verify optional package recovery state.'
+        }
+        Update-Journal -Status 'FAILED_RECOVERABLE' -Step 'package_recovery_guard' -ErrorRecoverable $true
+        Write-Warning 'Optional package recovery state blocks uninstall.'
+        exit 1
+    }
+}
+
 # 2. Re-run link guard and remove targets
 #
 # File reparse points are expected in some Python 3.14 virtual environments
