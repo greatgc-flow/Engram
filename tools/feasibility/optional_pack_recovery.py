@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from optional_pack_catalog import decode_document
-from optional_pack_group import _activation, _current, _guard_idle
+from optional_pack_group import _activation, _current, _guard_idle, _paths
 from optional_pack_release import (
     _MAX_EXPANDED, _MAX_MEMBERS, _admitted, _need, _path, _staged_members, _system_path,
     _verified_paths,
@@ -137,5 +137,8 @@ def restore_retired_data(root, descriptor, release, archive, expected_sha256, *,
                 path.write_bytes(content)
             _need(_capture(payload) == members, "restored fixture data does not match the archive")
             slot.parent.mkdir(parents=True, exist_ok=True)
+            # Fence whole uninstall before publishing restored data, even without activation pointers.
+            runtime_pointer, _ = _paths(root, descriptor.package_id)
+            runtime_pointer.parent.mkdir(parents=True, exist_ok=True)
             payload.rename(slot)
     return {"files": len(members), "release_sha256": release.manifest_sha256}

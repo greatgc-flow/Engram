@@ -95,6 +95,34 @@ This option binds only to `127.0.0.1` on a temporary port. The view uses an ungu
 
 ## Tool admission and verification
 
+### Korean OCR on a Linux CPU
+
+Tesseract 5.5.0 with the Korean model from [tessdata_fast 4.1.0](https://github.com/tesseract-ocr/tessdata_fast/blob/65727574dfcd264acbb0c3e07860e4e9e9b22185/kor.traineddata) matched three synthetic Korean lines after Unicode NFC and whitespace normalization. A Linux syscall filter denied socket creation in a positive control. Tesseract returned identical text under that filter. An empty model directory returned exit 1 and no text. The 300 × 70 derivative produced one substitution, `결과` to `절과`.
+
+Recreate the input with Pillow 13.0.0 in grayscale at 1800 × 420 with white background and foreground value 15. Draw the lines below at `(60, 40 + 100 * index)` with a 60-pixel font using face 1 of `NotoSansCJK-Regular.ttc`, then save a PNG at 300 DPI. Create the low-resolution derivative with bilinear resampling at 300 × 70 and save at 50 DPI.
+
+```text
+한글 문서를 바르게 읽습니다.
+회의 자료에는 표와 그림이 있습니다.
+인식 결과를 원본과 비교합니다.
+```
+
+```sh
+OMP_THREAD_LIMIT=1 tesseract korean-clean.png stdout --tessdata-dir ./tessdata --oem 1 --psm 6 -l kor
+```
+
+| Observed input | SHA-256 |
+| --- | --- |
+| Tesseract executable | `74b76a5b994adcc18be362bf64ed5118082b2401d5d9a35242e92fc4c62e2b4b` |
+| `kor.traineddata` | `6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2` |
+| Noto Sans CJK font collection | `b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a` |
+| Clean PNG | `9d2fdffca6a9c9ecf326696be736b79fbb36a2f7dc5f7ea471b6c91189c5d430` |
+| Low-resolution PNG | `fd25e6dc03444e7903e37131bfe12577470f26b83c8b07f08736f459a8fb9f25` |
+
+Three runs measured 29 MiB rounded peak child RSS and 192–215 ms wall time. An illustrative receipt used one CPU thread, one rounded wall second and stdout. The planner returned `OPT_IN` by default, `CPU_CANDIDATE` for the enabled exact clean hash, `NEEDS_LOCAL_PROOF` for the low-resolution hash and `RESOURCE_LIMIT` at 28 MiB. The observation covers the named Linux executable and two samples. Windows packaging, the complete dependency closure, real scanned pages and OCR dispatch require separate verification.
+
+### Other tools and acceptance
+
 - Reuse ContentFlow's verified CPU fixture before onboarding native Windows codecs. FFmpeg options determine the actual redistribution terms. Pin executable and companion tools, build configuration, notices and font identity. Prefer bounded local input/protocol allowlists.
 - Pin and test document engines in their own app environments. Keep the core package-free. Use local temporary profiles, suppress macros and external assets, and bound parser resources before opting in. Record original and derived file hashes, missing objects and fidelity.
 - Treat engines, models, voices and codecs as independent artifacts. Piper's engine and voice licensing are separate. MeloTTS requires a reviewed closure of checkpoint and language assets and a denied-network startup canary. Approve the supplied voice's usage rights and Korean quality before offering it. GPU and camera/voice collection require their own evidence and permissions.
