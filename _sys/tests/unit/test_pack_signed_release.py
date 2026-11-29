@@ -316,3 +316,51 @@ def test_retire_and_update_refuse_live_signed_program_then_preserve_workspace(tm
                           **trust)["phase"] == "COMMITTED"
     assert launch_signed(root, descriptor, release, exe, pin, **trust).strip() == b"owned signed child"
     assert state.read_bytes() == b"original workspace"
+
+
+def test_verified_retired_program_only_is_quarantined_and_can_be_reinstalled(tmp_path, signing):
+    from optional_pack_group import initialize_fixture
+    from optional_pack_release import admit, install_signed, launch_signed, quarantine_retired_program, remove_signed
+
+    root = tmp_path / "fixture"
+    root.mkdir()
+    initialize_fixture(root)
+    policy, descriptor = policy_and_descriptor(signing)
+    script = b"print('retained fixture')"
+    doc, artifact = build_release({"bin/app.py": script})
+    raw = wire(doc)
+    release = admit(descriptor, policy, raw, signing[2](raw), artifact, sha256(raw).hexdigest(), NOW)
+    trust = {"policy": policy, "now": NOW}
+    assert install_signed(root, descriptor, 0, "runtime-a", release, **trust)["phase"] == "COMMITTED"
+    active = root / "ContentFlow/app/generations" / f"gen-{release.manifest_sha256}"
+    workspace = root / "ContentFlow/workspaces"
+    workspace.mkdir()
+    (workspace / "data.txt").write_bytes(b"original workspace")
+    shared = root / "env/shared.bin"
+    shared.parent.mkdir()
+    shared.write_bytes(b"shared runtime")
+    with pytest.raises(ValueError, match="retired"):
+        quarantine_retired_program(root, descriptor, 1, release, **trust)
+
+    assert remove_signed(root, descriptor, 1, release, **trust)["phase"] == "COMMITTED"
+    extra = active / "unknown.txt"
+    extra.write_bytes(b"unowned")
+    with pytest.raises(ValueError, match="inventory"):
+        quarantine_retired_program(root, descriptor, 2, release, **trust)
+    assert extra.read_bytes() == b"unowned"
+    extra.unlink()
+    with pytest.raises(ValueError, match="revision"):
+        quarantine_retired_program(root, descriptor, 1, release, **trust)
+    receipt = quarantine_retired_program(root, descriptor, 2, release, **trust)
+    kept = root / receipt["path_rel"]
+    assert receipt["status"] == "QUARANTINED" and not active.exists()
+    assert (kept / "bin/app.py").read_bytes() == script
+    assert quarantine_retired_program(root, descriptor, 2, release, **trust)["status"] == "ALREADY_QUARANTINED"
+    assert (workspace / "data.txt").read_bytes() == b"original workspace"
+    assert shared.read_bytes() == b"shared runtime"
+
+    assert install_signed(root, descriptor, 2, "runtime-a", release, reuse_retained=True, **trust)["phase"] == "COMMITTED"
+    exe = Path(sys.executable).resolve()
+    assert launch_signed(root, descriptor, release, exe, sha256(exe.read_bytes()).hexdigest(),
+                         **trust).strip() == b"retained fixture"
+    assert (kept / "bin/app.py").read_bytes() == script
