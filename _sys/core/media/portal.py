@@ -43,6 +43,7 @@ FINDING_FIELDS = {"source", "source_sha256", "capability", "locator", "reason", 
 RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])", re.IGNORECASE)
 DIGEST = re.compile(r"[a-f0-9]{64}")
 BATCH_STATUSES = ("eligible", "saved", "reused", "review", "error")
+OUTCOME_STATUSES = {"eligible": "Eligible", "saved": "Saved", "reused": "Reused"}
 BATCH_REASONS = {
     "ocr_required": "needs-ocr", "protected": "protected-input", "inspection_limit": "resource-limit",
     "unsupported": "unsupported", "legacy_or_unverified": "unsupported", "format_mismatch": "unsupported",
@@ -136,7 +137,7 @@ def _batch_report(document):
         raise ValueError("invalid markitdown-gc batch report")
 
     success = ("eligible",) if document["mode"] == "preview" else ("saved", "reused")
-    counts, findings, seen = Counter(), {}, set()
+    counts, findings, outcomes, seen = Counter(), {}, [], set()
     for row in document["files"]:
         if (type(row) is not dict or not {"source", "status", "reason", "sha256", "output"} <= row.keys()
                 or not _relative_source(row["source"]) or row["source"] in seen
@@ -146,10 +147,15 @@ def _batch_report(document):
         seen.add(row["source"])
         status = row["status"]
         counts[status] += 1
+        output_hash = row.get("output_sha256")
+        if output_hash is not None and (status not in ("saved", "reused") or not _digest(output_hash)):
+            raise ValueError("invalid markitdown-gc output hash")
         if status in success:
             output_ok = row["output"] is None if status == "eligible" else _relative_source(row["output"])
             if row["reason"] != "complete" or not _digest(row["sha256"]) or not output_ok or "members" in row:
                 raise ValueError("invalid markitdown-gc completion evidence")
+            outcomes.append({"source": row["source"], "status": status, "source_sha256": row["sha256"],
+                             "output": row["output"], "output_sha256": output_hash})
             continue
         if row["output"] is not None:
             raise ValueError("markitdown-gc exception refers to a completed output")
@@ -169,7 +175,8 @@ def _batch_report(document):
     if any(counts[status] != document["counts"][status] for status in BATCH_STATUSES):
         raise ValueError("markitdown-gc counts do not match the source rows")
     normalized = {"schema_version": 1, "findings": list(findings.values())}
-    return _findings(normalized, native=True), dict(document["counts"], mode=document["mode"])
+    outcomes.sort(key=lambda row: (row["source"].casefold(), row["source"]))
+    return _findings(normalized, native=True), dict(document["counts"], mode=document["mode"]), outcomes
 
 
 def snapshot(host, findings=None, *, markitdown_report=None, **options):
@@ -177,13 +184,13 @@ def snapshot(host, findings=None, *, markitdown_report=None, **options):
     if findings is not None and markitdown_report is not None:
         raise ValueError("choose one exception report")
     if markitdown_report is not None:
-        rows, batch = _batch_report(markitdown_report)
+        rows, batch, outcomes = _batch_report(markitdown_report)
     else:
         rows = [] if findings is None else _findings(findings)
-        batch = None
+        batch, outcomes = None, []
     return {"budget": dict(host["budget"]), "accelerators": list(host["accelerators"]),
             "capabilities": capabilities, "report_supplied": findings is not None or batch is not None,
-            "findings": rows, "batch": batch}
+            "findings": rows, "batch": batch, "outcomes": outcomes}
 
 
 def _name(identifier):
@@ -235,6 +242,24 @@ def _finding(row):
       {digest}</div></details>'''
 
 
+def _outcome(row):
+    status = row["status"]
+    source = escape(row["source"])
+    key = sha256(row["source"].encode("utf-8")).hexdigest()
+    output = row["output"]
+    markdown = ""
+    if output is not None:
+        digest = row["output_sha256"]
+        markdown = (f'<p><strong>Markdown SHA-256:</strong> <code>{digest}</code></p>' if digest
+                    else '<p>Markdown hash unavailable in this report.</p>')
+    destination = f'<span class="sub">{escape(output)}</span>' if output is not None else ""
+    return f'''<details class="row" data-status="{status}" data-key="{key}">
+      <summary><span><strong>{source}</strong>{destination}</span>
+      <span class="pill ready">{OUTCOME_STATUSES[status]}</span></summary>
+      <div class="details"><p><strong>Source SHA-256:</strong> <code>{row['source_sha256']}</code></p>
+      {markdown}</div></details>'''
+
+
 def _hash_source(text):
     return "'sha256-" + b64encode(sha256(text.encode("utf-8")).digest()).decode("ascii") + "'"
 
@@ -276,7 +301,13 @@ def render(model, *, watch_status=None):
         finding_rows=''.join(_finding(row) for row in model["findings"]),
         finding_summary=escape(summary),
         findings_hidden="hidden" if model["findings"] else "",
-        finding_empty=empty_message)
+        finding_empty=empty_message,
+        outcomes_hidden="" if batch is not None else "hidden",
+        outcomes_summary=("Dry-run eligibility" if batch and batch["mode"] == "preview"
+                          else "Sources and Markdown files reported by the converter"),
+        outcomes_empty_hidden="hidden" if model["outcomes"] else "",
+        outcomes_options=_options(OUTCOME_STATUSES.items()),
+        outcome_rows=''.join(_outcome(row) for row in model["outcomes"]))
 
 
 def watch_reports(root, host, options):

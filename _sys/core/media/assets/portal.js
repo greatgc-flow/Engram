@@ -46,9 +46,34 @@ for (const panel of document.querySelectorAll("[data-filter-section]")) {
 
 if (document.body.hasAttribute("data-live")) {
   let tag = null;
-  const panel = document.getElementById("findings");
-  const rows = panel.querySelector(".rows");
   const message = document.getElementById("watch-status");
+  const outcomesLink = document.getElementById("outcomes-link");
+  const refreshPanels = ["findings", "outcomes"].map((id) => {
+    const panel = document.getElementById(id);
+    const rows = panel.querySelector(".rows");
+    let previousMarkup;
+    return (snapshot) => {
+      const updated = snapshot.querySelector(`#${id}`);
+      const newRows = updated.querySelector(".rows");
+      const markup = newRows.innerHTML;
+      let restoreFocus = null;
+      if (markup !== previousMarkup) {
+        const open = new Set(Array.from(rows.querySelectorAll("details[open]"), row => row.dataset.key));
+        const focused = rows.contains(document.activeElement) ? document.activeElement.closest("details") : null;
+        rows.replaceChildren(...newRows.childNodes);
+        let equivalent = null;
+        for (const row of rows.querySelectorAll("details")) {
+          row.open = open.has(row.dataset.key);
+          if (row.dataset.key === focused?.dataset.key) equivalent = row.querySelector("summary");
+        }
+        if (focused) restoreFocus = equivalent || document.getElementById(`${id}-title`);
+        previousMarkup = markup;
+      }
+      panel.hidden = updated.hidden;
+      filters.get(id)(updated.querySelector("[data-empty]").textContent);
+      if (restoreFocus) restoreFocus.focus();
+    };
+  });
 
   async function refresh() {
     const controller = new AbortController();
@@ -61,24 +86,9 @@ if (document.body.hasAttribute("data-live")) {
       if (!response.ok) throw new Error("Refresh failed");
       const update = document.createElement("template");
       update.innerHTML = await response.text();
-      const newRows = update.content.querySelector("#findings .rows");
-      const sourceMessage = update.content.querySelector("#watch-status");
-      if (!newRows || !sourceMessage) throw new Error("Unexpected snapshot");
-      let restoreFocus = null;
-      if (rows.innerHTML !== newRows.innerHTML) {
-        const open = new Set(Array.from(rows.querySelectorAll("details[open]"), row => row.dataset.key));
-        const focused = rows.contains(document.activeElement) ? document.activeElement.closest("details") : null;
-        rows.replaceChildren(...newRows.childNodes);
-        let equivalent = null;
-        for (const row of rows.querySelectorAll("details")) {
-          row.open = open.has(row.dataset.key);
-          if (row.dataset.key === focused?.dataset.key) equivalent = row.querySelector("summary");
-        }
-        if (focused) restoreFocus = equivalent || document.getElementById("findings-title");
-      }
-      filters.get("findings")(update.content.querySelector("#findings [data-empty]").textContent);
-      if (restoreFocus) restoreFocus.focus();
-      for (const id of ["finding-total", "finding-summary", "watch-status"]) {
+      for (const refreshPanel of refreshPanels) refreshPanel(update.content);
+      outcomesLink.hidden = update.content.querySelector("#outcomes-link").hidden;
+      for (const id of ["finding-total", "finding-summary", "watch-status", "outcomes-summary"]) {
         const element = document.getElementById(id);
         const content = update.content.querySelector(`#${id}`).textContent;
         if (element.textContent !== content) element.textContent = content;

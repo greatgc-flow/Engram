@@ -3,7 +3,7 @@ Usage: engram media INVENTORY (--output FILE | --watch-reports DIR) [options]
 
 Description:
   Render an offline HTML snapshot or open a foreground loopback view of
-  published local converter reports. The portal displays supplied evidence.
+  published local converter reports, with file outcomes and exceptions.
   Conversion, model installation and GPU activation are separate operations.
 
 Options:
