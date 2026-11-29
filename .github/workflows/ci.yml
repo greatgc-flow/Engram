@@ -67,6 +67,18 @@ jobs:
         pytest -p no:cacheprovider "_sys/tests/unit/test_venv_repair.py::test_real_venv_refresh_and_regen" -v -rs --tb=short
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    - name: Generate the local portal through the public Windows command
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $inventory = '_sys/tests/fixtures/optional-pack/media-portal/inventory.json'
+        $output = Join-Path $env:RUNNER_TEMP 'engram media test.html'
+        & .\engram.cmd media $inventory --output $output
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $html = Get-Content -LiteralPath $output -Raw -Encoding UTF8
+        if ($html -notmatch 'Exception queue' -or $html -notmatch "connect-src 'none'") { throw 'Expected an offline portal snapshot' }
+        Write-Output 'Public media portal: PASS'
+
     - name: Verify legacy Multi-Python binding after bootstrap
       run: python -B tools/feasibility/windows_legacy_binding.py
 
