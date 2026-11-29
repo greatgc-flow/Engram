@@ -941,6 +941,7 @@ Description:
   --yes. It refuses if a link under a target points outside the folder. The
   actual deletion is done by a helper that waits for Engram to exit.
   Optional package recovery state blocks uninstall before files are removed.
+  Managed Python runtimes, locks and recovery files stay when detected.
   --apply is accepted for consistency with other verbs and changes nothing.
 
 Options:
