@@ -313,3 +313,60 @@ def test_doctor_reports_invalid_explicit_backup_without_claiming_reference_cover
     result = python_cli.run({**ctx, "args": ["doctor", "3.14", "--backup", str(bundle), "--json"]})
     assert result["exit_code"] == 1 and result["coverage"]["backups"] == "UNKNOWN"
     assert "BACKUP_REFERENCE_UNAVAILABLE" in {finding["code"] for finding in result["findings"]}
+
+
+def adoption_target(tmp_path):
+    base = tmp_path / "replacement 한글"
+    root = base / "_sys"
+    env_manifest.write_manifest(root, {"schema_version": 1, "install_id": "replacement-install",
+                                        "root": {"physical": str(base), "logical": str(base)}})
+    return {"base_dir": base, "sys_dir": root}
+
+
+def test_explicit_adoption_rehomes_full_pack_and_preserves_installations(offline_pack, tmp_path):
+    ctx, bundle, registry, lock, archive, wheel = offline_pack
+    _pack(ctx, bundle)
+    target = adoption_target(tmp_path)
+    root = target["sys_dir"]
+    before_source = snapshot(ctx["base_dir"])
+    before_target = snapshot(target["base_dir"])
+    bundle_bytes = bundle.read_bytes()
+
+    with pytest.raises(OSError, match="foreign installation"):
+        _restore(target, bundle, "--apply")
+    _restore(target, bundle, "--adopt", "--apply", "--dry-run")
+    assert snapshot(target["base_dir"]) == before_target
+    _restore(target, bundle, "--adopt", "--apply")
+    adopted = python_registry.inventory(root)["registry"]
+    assert adopted == {**json.loads(registry.read_bytes()), "installation_id": "replacement-install"}
+    for path in (lock, archive, wheel):
+        assert (root / path.relative_to(ctx["sys_dir"])).read_bytes() == path.read_bytes()
+    _restore(target, bundle, "--adopt", "--apply")
+    assert snapshot(ctx["base_dir"]) == before_source
+    assert bundle.read_bytes() == bundle_bytes
+    assert env_manifest.read_manifest(root).data["install_id"] == "replacement-install"
+
+
+@pytest.mark.parametrize("obstruction", ["build", "environment", "registered"])
+def test_adoption_refuses_existing_target_program_assets(offline_pack, tmp_path, obstruction):
+    ctx, bundle, registry, *_ = offline_pack
+    _pack(ctx, bundle)
+    target = adoption_target(tmp_path)
+    root = target["sys_dir"]
+    source_doc = json.loads(registry.read_bytes())
+    if obstruction == "registered":
+        doc = python_registry.new_document(root)
+        doc["revision"] = 1
+        assert python_registry.publish(root, 0, doc)["phase"] == "COMMITTED"
+    elif obstruction == "build":
+        path = root / source_doc["builds"]["build-a"]["executable_rel"]
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"unregistered executable")
+    else:
+        path = root / source_doc["environments"]["env-a"]["root_rel"]
+        path.mkdir(parents=True)
+        (path / "keep").write_bytes(b"existing application")
+    before = snapshot(target["base_dir"])
+    with pytest.raises(OSError, match="registry differs|already exists"):
+        _restore(target, bundle, "--adopt", "--apply")
+    assert snapshot(target["base_dir"]) == before
