@@ -120,6 +120,60 @@ def test_signed_release_rejects_stale_trust_and_byte_mismatch(signing):
             admit(descriptor, trust, raw, sig, archive, expected, now)
 
 
+def test_one_offline_update_plan_preserves_other_packages_and_requires_exact_approval(tmp_path, signing):
+    from optional_pack_group import initialize_fixture
+    from optional_pack_release import admit, install_signed, launch_signed
+    from optional_pack_updates import UpdateSource, apply_update, preview_updates
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    initialize_fixture(root)
+    policy, contentflow = policy_and_descriptor(signing)
+    fixture = REPO / "_sys/tests/fixtures/optional-pack"
+    ai, gamma = load_fixtures([fixture / "ai.descriptor.json", fixture / "gamma.descriptor.json"])
+    exe = Path(sys.executable).resolve()
+    pin = sha256(exe.read_bytes()).hexdigest()
+
+    def release(descriptor, version, label, **changes):
+        doc, artifact = build_release({"bin/app.py": f"print({label!r})".encode("ascii")})
+        doc.update(package_id=descriptor.package_id, profile=descriptor.default_profile, version=version)
+        doc.update(changes)
+        raw = wire(doc)
+        return admit(descriptor, policy, raw, signing[2](raw), artifact, sha256(raw).hexdigest(), NOW)
+
+    current = release(contentflow, "0.1.0", "contentflow old")
+    candidate = release(contentflow, "0.1.1", "contentflow patched")
+    agent = release(ai, "0.1.0", "existing local AI")
+    third = release(gamma, "0.1.0", "not installed")
+    install_signed(root, contentflow, 0, "runtime-a", current, policy=policy, now=NOW)
+    install_signed(root, ai, 0, "runtime-a", agent, policy=policy, now=NOW)
+    private = root / "AI" / "memory.sqlite3"
+    private.write_bytes(b"retained AI workspace")
+    inputs = (UpdateSource(contentflow, current, candidate, 1),
+              UpdateSource(ai, agent, agent, 1), UpdateSource(gamma, None, third, 1))
+    plan = preview_updates(root, inputs, now=NOW)
+    assert [row["status"] for row in plan] == ["CURRENT", "READY", "ABSENT"]
+    ready = next(row for row in plan if row["status"] == "READY")
+    with pytest.raises(ValueError, match="approval"):
+        apply_update(root, inputs[0], ready, approved_sha256="0" * 64, now=NOW)
+    assert launch_signed(root, contentflow, current, exe, pin, policy=policy, now=NOW).strip() == b"contentflow old"
+    incompatible = release(contentflow, "0.1.1", "needs migration", read_schema_min=2, read_schema_max=2)
+    major = release(contentflow, "1.0.0", "major change")
+    for item, schema in ((incompatible, 1), (major, 1), (candidate, None)):
+        status, = preview_updates(root, (UpdateSource(contentflow, current, item, schema),), now=NOW)
+        assert status["status"] == "BLOCKED"
+    same_version = release(contentflow, "0.1.0", "different bytes")
+    blocked, = preview_updates(root, (UpdateSource(contentflow, current, same_version, 1),), now=NOW)
+    assert blocked["status"] == "BLOCKED"
+    assert apply_update(root, inputs[0], ready, approved_sha256=ready["plan_sha256"], now=NOW)["phase"] == "COMMITTED"
+    with pytest.raises(ValueError, match="stale"):
+        apply_update(root, inputs[0], ready, approved_sha256=ready["plan_sha256"], now=NOW)
+    assert launch_signed(root, contentflow, candidate, exe, pin, policy=policy, now=NOW).strip() == b"contentflow patched"
+    assert launch_signed(root, ai, agent, exe, pin, policy=policy, now=NOW).strip() == b"existing local AI"
+    assert private.read_bytes() == b"retained AI workspace"
+    assert not (root / gamma.slot_rel).exists()
+
+
 @pytest.mark.parametrize("name", ["../outside", "bin/APP.PY", "bin/com1.txt", "bin/sub/../x", "bin/app.py/x"])
 def test_valid_signature_does_not_admit_unsafe_archive_names(name, signing):
     from optional_pack_release import admit
