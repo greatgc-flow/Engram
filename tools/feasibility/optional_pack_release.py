@@ -17,7 +17,7 @@ from time import monotonic
 from zipfile import BadZipFile, ZipFile, ZIP_STORED
 
 from core.python_registry import _plain as _system_path
-from optional_pack_group import _activation, _execution_lease, _fixture_root, publish, retire
+from optional_pack_group import _activation, _current, _execution_lease, _fixture_root, _guard_idle, publish, retire
 
 from optional_pack_catalog import _KEY, decode_document
 
@@ -313,6 +313,32 @@ def remove_signed(root, descriptor, expected_revision, release, *, policy, now, 
 
     return retire(root, descriptor, expected_revision, release.manifest_sha256.encode("ascii"),
                   verify_artifact=verify, crash_after=crash_after)
+
+
+def quarantine_retired_program(root, descriptor, expected_revision, release, *, policy, now):
+    """Move only the verified retired fixture program to its stable recovery path."""
+    _need(type(expected_revision) is int and 1 <= expected_revision <= 2**53 - 1,
+          "invalid retirement revision")
+    package = descriptor.package_id
+    with _activation(root, descriptor) as active:
+        _guard_idle(root, package)
+        _, images = _current(root, package)
+        _need(active is None and images is not None, "package must be retired")
+        marker = json.loads(images[0])
+        _need(marker["revision"] == expected_revision, "retirement revision differs")
+        retired = sha256(release.manifest_sha256.encode("ascii")).hexdigest()
+        _need(marker["retired_sha256"] == retired, "release does not match the retired program")
+        program = _admitted(root, descriptor, release, policy, now)
+        relative = f"{descriptor.slot_rel}/app/retired/{expected_revision}/{program.name}"
+        recovery = _system_path(root, relative)
+        if recovery.exists():
+            _need(not program.exists(), "active and retired program paths both exist")
+            _verified_paths(release, recovery)
+            return {"status": "ALREADY_QUARANTINED", "path_rel": relative}
+        _verified_paths(release, program)
+        recovery.parent.mkdir(parents=True, exist_ok=True)
+        program.rename(recovery)
+        return {"status": "QUARANTINED", "path_rel": relative}
 
 
 @contextmanager
