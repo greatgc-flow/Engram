@@ -106,7 +106,8 @@ Options:
                    including when no core update is available.
   --only, -o LIST  Update only these components, comma- or space-separated;
                    aliases cc, cx, ag work (default: everything)
-  --without-pack   Exclude managed app packs from an unscoped update.
+  --without-pack   Exclude managed app packs from an unscoped update
+                   (default: off).
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
