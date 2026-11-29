@@ -748,3 +748,55 @@ def test_uninstaller_discovers_dotdirs_for_purge(tmp_path):
     assert peerhub_dir in plan_purge.targets
 
 
+
+
+@pytest.mark.parametrize("marker", [
+    "data/state/python-registry.json",
+    "env/python-versions/retained/python.exe",
+    "env/python-envs/app/prior/pyvenv.cfg",
+])
+@pytest.mark.parametrize("purge", [False, True])
+def test_uninstall_preserves_managed_python_state_and_offline_backups(uninstall_fixture, marker, purge):
+    from core.uninstaller import plan_uninstall
+
+    ctx, *_ = uninstall_fixture
+    root = ctx["sys_dir"]
+    evidence = root / marker
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_bytes(b"synthetic runtime evidence")
+    backup = root / "data/backups/python-offline.zip"
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(b"synthetic backup")
+    before = _build_dir_manifest(ctx["base_dir"])
+    plan = plan_uninstall(ctx["base_dir"], root, purge_data=purge)
+    assert (root / "env") not in plan.targets and (root / "data") not in plan.targets
+    kept = set(path for path, _ in plan.items_to_keep)
+    assert {root / "env", root / "data"} <= kept
+    assert ctx["base_dir"] / "engram.cmd" in plan.targets
+    assert _build_dir_manifest(ctx["base_dir"]) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows uninstall helper")
+def test_uninstall_helper_refuses_runtime_state_created_after_plan(uninstall_fixture):
+    from core.uninstaller import plan_uninstall
+
+    ctx, localappdata, temp_dir = uninstall_fixture
+    root = ctx["sys_dir"]
+    base = ctx["base_dir"]
+    plan = plan_uninstall(base, root)
+    assert root / "env" in plan.targets and root / "data" in plan.targets
+    (root / "data/state/python-registry.json").write_bytes(b"late synthetic registry")
+    expected = _build_dir_manifest(base)
+    journal = localappdata / "journal.json"
+    journal.write_text(json.dumps({"status": "IN_PROGRESS", "steps": [], "error_recoverable": False}))
+    document = temp_dir / "plan.json"
+    document.write_text(json.dumps({"targets": [str(path) for path in plan.targets],
+                                   "base_dir": str(base), "sys_dir": str(root),
+                                   "journal_path": str(journal), "parent_pid": 0}), encoding="utf-8")
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    result = subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                             "-File", _SYS_DIR / "core/uninstall_helper.ps1", "-PlanPath", document],
+                            capture_output=True, timeout=30)
+    assert result.returncode == 1
+    assert json.loads(journal.read_text(encoding="utf-8"))["status"] == "FAILED_RECOVERABLE"
+    assert _build_dir_manifest(base) == expected
