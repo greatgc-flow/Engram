@@ -164,3 +164,67 @@ def test_interrupted_registry_publication_preserves_or_completes_app_transition(
         assert not candidate_path.exists()
     else:
         assert invoke(app, "where", "--app", "demo")["executable"] == str(candidate_path / "Scripts/python.exe")
+
+
+@pytest.fixture
+def switched(app, monkeypatch):
+    monkeypatch.setattr(python_env_restore, "_rebuild", fake_rebuild)
+    monkeypatch.setattr(python_env_restore, "probe_module", lambda *args: None)
+    result = apply(app, "--apply")
+    assert result["exit_code"] == 0
+    return app
+
+
+def rollback(app, *flags):
+    return invoke(app, "rollback-app", "--app", "demo", "--to-env", "env-a",
+                  "--probe", "demo.native", *flags)
+
+
+def test_committed_app_rollback_keeps_both_registered_environments(switched, monkeypatch):
+    from core import python_app_rollback
+
+    root, previous, _, _ = switched
+    before = python_registry.inventory(root)["registry"]
+    active = invoke(switched, "where", "--app", "demo")
+    assert active["env_id"] == before["bindings"]["demo"]["env_id"]
+    assert active["retained_generations"] == [{"env_id": "env-a", "generation": 1, "build_id": "build-a"}]
+    verified = []
+    monkeypatch.setattr(python_app_rollback, "_verify_target",
+                        lambda root, doc, env, module: verified.append((env["root_rel"], module)))
+    result = rollback(switched)
+    assert result["preview"] and result["env_id"] == "env-a"
+    assert python_registry.inventory(root)["registry"] == before and not verified
+    result = rollback(switched, "--apply")
+    after = python_registry.inventory(root)["registry"]
+    assert result["exit_code"] == 0 and result["changed"]
+    assert after["revision"] == before["revision"] + 1
+    assert after["series"] == before["series"] and after["environments"] == before["environments"]
+    assert invoke(switched, "where", "--app", "demo")["executable"] == str(previous / "Scripts/python.exe")
+    assert len(verified) == 1
+    assert rollback(switched, "--apply")["changed"] is False
+    assert len(verified) == 1
+
+
+def test_committed_app_rollback_failed_probe_keeps_active_binding(switched, monkeypatch):
+    from core import python_app_rollback
+
+    root, previous, _, _ = switched
+    before = python_registry.registry_path(root).read_bytes()
+
+    def fail(*args):
+        raise ValueError("previous app probe failed")
+
+    monkeypatch.setattr(python_app_rollback, "_verify_target", fail)
+    result = rollback(switched, "--apply")
+    assert result["exit_code"] and result["phase"] == "ROLLED_BACK"
+    assert python_registry.registry_path(root).read_bytes() == before
+    assert (previous / "Scripts/python.exe").read_bytes() == b"old env"
+
+
+def test_committed_app_rollback_disallows_missing_or_relocated_generation(switched):
+    root, previous, _, _ = switched
+    before = python_registry.registry_path(root).read_bytes()
+    (previous / "pyvenv.cfg").write_text("home = unavailable\n", encoding="utf-8")
+    result = rollback(switched, "--apply")
+    assert result["exit_code"] and "relocate" in result["detail"]
+    assert python_registry.registry_path(root).read_bytes() == before
