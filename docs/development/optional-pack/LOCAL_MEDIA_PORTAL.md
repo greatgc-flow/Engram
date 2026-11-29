@@ -60,6 +60,8 @@ Generate the example from an Engram source checkout, then open `local-media.html
 python -I -B tools/feasibility/local_media_portal.py _sys/tests/fixtures/optional-pack/media-portal/inventory.json --findings _sys/tests/fixtures/optional-pack/media-portal/findings.json --output local-media.html
 ```
 
+From an initialized Engram installation, the same dashboard is available as `engram media host.json --output local-media.html`. The packaged command includes its runtime HTML, CSS and script. Its inputs remain the reviewed local inventory and optional converter report.
+
 Replace the sample inventory with your reviewed `host.json`. The dashboard accepts the same capability opt-ins and canary options as the JSON preview. `--findings` is optional. A missing report and an empty report are displayed distinctly. The snapshot refuses to replace an existing output file. It embeds its styles and filtering script under a restrictive content security policy and requires no server, browser extension or network assets. Native expandable details remain available with scripting disabled.
 
 An exception report has `schema_version: 1` and a `findings` array. Each row carries a workspace-relative `source`, lowercase `source_sha256`, `capability`, `locator`, `reason` and a short `detail`. Use `fidelity-review`, `missing-asset`, `needs-ocr`, `unsupported`, `protected-input`, `resource-limit` or `conversion-error`. For example, a valid capability candidate can still have a fidelity exception on `Slide 3 / Chart 2`. Import producers should emit findings per region or object and keep their original receipts. The dashboard displays the supplied references and digests without opening or scanning originals. Regenerate the snapshot from new receipts to update the queue. Exported HTML contains any paths and notes supplied in the reports, so keep real snapshots within the approved local workspace.
@@ -82,7 +84,7 @@ In a network-isolated verification of markitdown-gc `1abf60d`, one synthetic Mar
 Run the batch once to create its `Reports` directory. Start the following command in a foreground terminal and open the printed `127.0.0.1` URL in your browser. Stop with Ctrl+C.
 
 ```sh
-python -I -B tools/feasibility/local_media_portal.py host.json --watch-reports ./markdown/Reports
+engram media host.json --watch-reports ./markdown/Reports
 ```
 
 The live view checks for the most recently written `results.json` inside a published run directory. It ignores the converter's temporary staging directories and linked entries. After the file and its batch counts validate, the open view updates its queue and retains search, reason filters and expanded rows that still exist. A missing, changing or malformed latest report leaves the last validated view in place and shows a status. If there has been no validated report yet, the page says so. Older results do not replace a removed latest report during the same session.

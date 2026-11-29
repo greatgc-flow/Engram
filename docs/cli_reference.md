@@ -15,6 +15,7 @@ Every command belongs to exactly one group.
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
+| Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
 | Daily use | [`engram version`](#engram-version) | Print the Engram version |
 | Health & repair | [`engram isolation`](#engram-isolation) | Check optional Sandbox and WSL2 providers (read-only) |
@@ -431,6 +432,41 @@ See also:
 ```
 
 ### Health & repair
+
+#### engram media
+
+```text
+engram media - Review local media capabilities and file exceptions
+Usage: engram media INVENTORY (--output FILE | --watch-reports DIR) [options]
+
+Description:
+  Render an offline HTML snapshot or open a foreground loopback view of
+  published local converter reports. The portal displays supplied evidence.
+  Conversion, model installation and GPU activation are separate operations.
+
+Options:
+  --output FILE             New offline HTML file (default: none).
+  --watch-reports DIR       View reports on 127.0.0.1 (default: off).
+  --findings FILE           Local normalized exceptions (default: none).
+  --markitdown-report FILE  Local-only results.json (default: none).
+  --enable CAPABILITY       Include an optional model (default: none).
+  --prefer-accelerator      Evaluate accelerators first (default: off).
+  --canary ID=SHA256        Select exact workload evidence (default: none).
+  --help, -h, /?            Show this help (default: off).
+
+Examples:
+  engram media host.json --output local-media.html
+  engram media host.json --markitdown-report results.json --output review.html
+  engram media host.json --watch-reports markdown\Reports
+
+Exit codes:
+  0  Snapshot created, live view stopped, or help printed.
+  1  Engram is not set up or a runtime failure occurred.
+  2  Invalid arguments, input evidence, or output path.
+
+See also:
+  docs/development/optional-pack/LOCAL_MEDIA_PORTAL.md
+```
 
 #### engram isolation
 

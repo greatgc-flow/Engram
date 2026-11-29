@@ -73,6 +73,11 @@
             "failure_policy": "abort",
             "quiet_failure": true
         },
+        "media.run": {
+            "module": "core.media.portal",
+            "method": "run",
+            "failure_policy": "abort"
+        },
         "doctor.run": {
             "module": "core.doctor",
             "method": "run",
@@ -149,6 +154,7 @@
         "init": [],
         "update": ["migration.update_layout", "update.run", "venv.snapshot"],
         "isolation": ["isolation.check"],
+        "media": ["media.run"],
         "doctor": [
             "doctor.run"
         ],
