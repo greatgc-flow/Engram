@@ -127,6 +127,13 @@ SYS_EXCLUDE_DIR_PATTERNS = {
     "data",
 } | {d for d in VENDOR_CACHE_DIRS if not d.startswith(".")}
 
+# These namespaces contain local runtime generations. Shipping static AI
+# modules requires a separate source allowlist when the extension is added.
+_RUNTIME_EXCLUDE = {
+    ("_sys",): {"ai"},
+    ("_sys", "env"): {"python-versions", "python-envs"},
+}
+
 GLOBAL_EXCLUDE_PATTERNS = set(VENDOR_CACHE_DIRS) | {
     ".gitattributes",
     ".gitignore",
@@ -167,6 +174,7 @@ def collect_package_files(repo_root: Path) -> list[tuple[Path, str]]:
 
             # Filter out excluded directory segments
             parts = set(rel_root.parts)
+            runtime_exclusions = _RUNTIME_EXCLUDE.get(tuple(p.casefold() for p in rel_root.parts), ())
             if parts.intersection(GLOBAL_EXCLUDE_PATTERNS):
                 dirs.clear()
                 continue
@@ -179,12 +187,14 @@ def collect_package_files(repo_root: Path) -> list[tuple[Path, str]]:
                 d for d in dirs
                 if d not in SYS_EXCLUDE_DIR_PATTERNS
                 and d not in GLOBAL_EXCLUDE_PATTERNS
+                and d.casefold() not in runtime_exclusions
                 and not d.startswith(".")
             ]
 
             for file in files:
                 if (
-                    file.endswith(".pyc")
+                    file.casefold() in runtime_exclusions
+                    or file.endswith(".pyc")
                     or file.endswith(".pyo")
                     or file.endswith(".tmp")
                     or file.endswith(".log")
