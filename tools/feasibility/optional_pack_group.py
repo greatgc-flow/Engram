@@ -174,6 +174,24 @@ def _require_binding(registry, package, runtime_id):
         raise ValueError("fixture Python registry binding mismatch")
 
 
+def _require_registry_scope(images, package, runtime_id):
+    before = json.loads(images["before"]) if images["before"] is not None else {"bindings": {}, "environments": {}}
+    after = json.loads(images["after"])
+
+    def other_consumers(doc):
+        bindings = {key: row for key, row in doc["bindings"].items() if key not in (package, python_registry.DEFAULT)}
+        environments = {key: row for key, row in doc["environments"].items() if row["owner"] != package}
+        return bindings, environments
+
+    if other_consumers(before) != other_consumers(after):
+        raise ValueError("fixture registry mutation changes another consumer")
+    if runtime_id is None:
+        if package in after["bindings"] or before["environments"] != after["environments"]:
+            raise ValueError("fixture retirement changed registered environment ownership")
+    else:
+        _require_binding(after, package, runtime_id)
+
+
 def _steps(package, registry_step=None, *, removing=False):
     def stage(ctx):
         raw = ctx.data["payload"]
@@ -238,7 +256,7 @@ def publish(root, descriptor, expected_revision, runtime_id, archive, digest, *,
         if registry_proposal is not None:
             revision, document = registry_proposal
             images = python_registry.prepare_publication(root, revision, document)
-            _require_binding(json.loads(images["after"]), package, runtime_id)
+            _require_registry_scope(images, package, runtime_id)
             data[_REGISTRY_KEY] = images
         if verify_artifact is not None:
             verify_artifact()
@@ -325,6 +343,8 @@ def recover(root, descriptor, mode):
         if _REGISTRY_KEY in data:
             registry_step, = python_registry.recovery_steps(
                 root, active, mode, kind=_KIND, journal_key=_REGISTRY_KEY)
+            runtime_id = None if removing else json.loads(data["after"][0])["runtime"]
+            _require_registry_scope(data[_REGISTRY_KEY], package, runtime_id)
         return _steps(package, registry_step, removing=removing)
 
     if mode == "resume":
