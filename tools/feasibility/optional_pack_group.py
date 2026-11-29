@@ -343,8 +343,9 @@ def recover(root, descriptor, mode):
         if _REGISTRY_KEY in data:
             registry_step, = python_registry.recovery_steps(
                 root, active, mode, kind=_KIND, journal_key=_REGISTRY_KEY)
-            runtime_id = None if removing else json.loads(data["after"][0])["runtime"]
-            _require_registry_scope(data[_REGISTRY_KEY], package, runtime_id)
+            if mode == "resume":
+                runtime_id = None if removing else json.loads(data["after"][0])["runtime"]
+                _require_registry_scope(data[_REGISTRY_KEY], package, runtime_id)
         return _steps(package, registry_step, removing=removing)
 
     if mode == "resume":
