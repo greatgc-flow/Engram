@@ -1,5 +1,12 @@
 # Local media capability and resource preview
 
+The Engram command in this document remains the local inventory and exception
+report for existing installations. The [ContentFlow component draft](https://github.com/greatgc-flow/ContentFlow/pull/4)
+owns media execution and its review receipts. It includes the standalone
+selected-page OCR, CPU transcription and rule-based speech synthesis commands.
+The host supplies shared runtime and device evidence. Each workload owner
+qualifies its tool and model before execution.
+
 Engram owns portable runtime evidence, shared resource checks and package lifecycle. ContentFlow owns media workflows, authoritative originals, derived artifacts and editorial review. markitdown-gc remains an independent local extraction adapter. ContentFlow can use its own approved local tools without an Engram import. Use the same status and evidence fields in a future portal, command line or exported report.
 
 ## Capability review

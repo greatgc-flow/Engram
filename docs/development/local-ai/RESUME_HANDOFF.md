@@ -82,3 +82,30 @@ Use the frozen catalog for ownership and expected outcomes. Keep fixture receipt
 The [first follow-up Windows run](https://github.com/greatgc-flow/Engram/actions/runs/46266993504/job/141359065276) reported three static help failures. The corrected follow-up wraps the usage at 80 columns and declares the pack opt-out under Options, with verbatim CLI reference coverage. The first run passed 2,830 other tests. The provider proof on that head passed.
 
 The [second follow-up Windows run](https://github.com/greatgc-flow/Engram/actions/runs/46267525511/job/141360754050) passed the three earlier failures and found one further requirement. Each option must state its default in the Options table. The pack opt-out now states that its default is off. The native provider proof passed on both earlier heads.
+
+## Local AI and ContentFlow component ownership
+
+The [component integration draft](https://github.com/greatgc-flow/ContentFlow/pull/4)
+contains the working package map and handoff. Build the `ai` and `contentflow`
+artifacts independently from that repository. Keep the existing slot identities
+and use the descriptor-based host coordinator for either package and future
+packages from other repositories.
+
+- Develop general-purpose local inference, agent adapters, memory, retrieval,
+  embeddings and AI vendor integration in `packs/ai/`. The Hindsight native
+  dependency smoke and its byte-exact 186-wheel lock have working source there.
+  [Engram #161](https://github.com/greatgc-flow/Engram/pull/161) remains the
+  historical host and vendor feasibility receipt.
+- Develop OCR, transcription, speech synthesis, media assembly, QC and content
+  review in ContentFlow. Its standalone CLI uses local tools and supports
+  execution without the AI package. MarkItDown GC remains the source of native
+  document inspection.
+- Retain portable Python, package admission and lifecycle, database service
+  provisioning, physical device observation and shared admission in Engram.
+  Package-level model configuration, schema and workload qualification live
+  in the owning package.
+- The existing `engram media` command remains an inventory and exception report
+  for installed users. Follow the ContentFlow entry points for media execution.
+  Production catalog and signed apply are open in [#176](https://github.com/greatgc-flow/Engram/pull/176).
+  Its exact [follow-up Windows CI](https://github.com/greatgc-flow/Engram/actions/runs/46268013496/job/141364415302)
+  passed 2,833 tests, 173 subtests and the native Python transfer receipts.
