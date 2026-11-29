@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from time import monotonic, sleep
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
@@ -219,6 +221,7 @@ def test_signed_install_blocks_legacy_uninstall_before_handoff(tmp_path, signing
 def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing, monkeypatch):
     from core import uninstaller
     from optional_pack_group import initialize_fixture
+    import optional_pack_recovery
     from optional_pack_recovery import export_retired_data, restore_retired_data
     from optional_pack_release import admit, install_signed, launch_signed, remove_signed
 
@@ -257,7 +260,14 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing, mo
     assert not archive.exists()
     wal.unlink()
 
-    receipt = export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
+    def unavailable_link(*args):
+        raise OSError("fixture destination does not support hard links")
+
+    with monkeypatch.context() as portable:
+        portable.setattr(optional_pack_recovery, "os", SimpleNamespace(
+            name="nt", path=os.path, link=unavailable_link,
+        ))
+        receipt = export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
     with pytest.raises(FileExistsError):
         export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
     assert len(receipt["sha256"]) == 64
@@ -318,6 +328,115 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing, mo
     exe = Path(sys.executable).resolve()
     result = launch_signed(clean, descriptor, release, exe, sha256(exe.read_bytes()).hexdigest(), policy=policy, now=NOW)
     assert result.strip() == b"verified exact release"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows detached uninstall")
+def test_packaged_core_uninstall_then_restore_from_external_bundle(tmp_path, signing, monkeypatch):
+    from contextlib import closing
+    import sqlite3
+    from optional_pack_group import initialize_fixture
+    from optional_pack_recovery import export_retired_data, restore_retired_data
+    from optional_pack_release import admit, install_signed, launch_signed, remove_signed
+    from tools.winget.build_package import collect_package_files, create_portable_archive
+
+    stage = tmp_path / "package stage"
+    for source, relative in collect_package_files(REPO):
+        target = stage / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    portable, *_ = create_portable_archive(stage, tmp_path / "portable archive", "0.0.0")
+
+    def extract_fixture(base):
+        root = base / "_sys"
+        root.mkdir(parents=True)
+        initialize_fixture(root)
+        with ZipFile(portable) as packaged:
+            packaged.extractall(base)
+        return root
+
+    base = tmp_path / "old 설치 & core"
+    old = extract_fixture(base)
+    policy, descriptor = policy_and_descriptor(signing)
+    program = b"""from pathlib import Path
+import sqlite3
+from contextlib import closing
+db = Path(__file__).resolve().parents[4] / "data" / "workspace.db"
+with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+    print(connection.execute("SELECT text FROM notes").fetchone()[0])
+"""
+    doc, artifact = build_release({"bin/app.py": program})
+    manifest = wire(doc)
+    release = admit(descriptor, policy, manifest, signing[2](manifest), artifact,
+                    sha256(manifest).hexdigest(), NOW)
+    install_signed(old, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
+    slot = old / descriptor.slot_rel
+    db = slot / "data" / "workspace.db"
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("CREATE TABLE notes (text TEXT)")
+        connection.execute("INSERT INTO notes VALUES (?)", ("portable recovery verified",))
+    project = slot / "workspaces" / "project.txt"
+    project.parent.mkdir()
+    project.write_bytes("독립 복구".encode("utf-8"))
+    original = {path.relative_to(slot): sha256(path.read_bytes()).hexdigest() for path in (db, project)}
+
+    host, temporary = tmp_path / "host", tmp_path / "handoff temp"
+    temporary.mkdir()
+    env = os.environ | {"TEMP": str(temporary), "LOCALAPPDATA": str(host), "PYTHONIOENCODING": "utf-8"}
+    command = [sys.executable, "-I", "-B", str(old / "core" / "dispatcher.py"), "uninstall", "--apply", "--yes"]
+    denied = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=35)
+    assert denied.returncode == 1 and b"optional package recovery state" in denied.stdout
+    assert (base / "Engram.exe").is_file() and not host.exists()
+
+    remove_signed(old, descriptor, 1, release, policy=policy, now=NOW)
+    archive = tmp_path / "external recovery.zip"
+    original_rename = Path.rename
+
+    def concurrent_archive(source, destination):
+        if destination == archive:
+            archive.write_bytes(b"another writer's recovery file")
+        return original_rename(source, destination)
+
+    with monkeypatch.context() as race:
+        race.setattr(Path, "rename", concurrent_archive)
+        with pytest.raises(FileExistsError):
+            export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
+    assert archive.read_bytes() == b"another writer's recovery file"
+    backup = tmp_path / "verified recovery.zip"
+    receipt = export_retired_data(old, descriptor, release, backup, policy=policy, now=NOW)
+
+    # Transfer only the known disposable fixture paths to a separate quarantine.
+    quarantine = tmp_path / "retired fixture quarantine"
+    quarantine.mkdir()
+    for path in (slot, old / "data/state/fixture-packs", old / "fixture-root.txt"):
+        path.rename(quarantine / path.name)
+
+    removed = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=35)
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    install_id = sha256(str(base.resolve()).lower().encode("utf-8")).hexdigest()
+    journal = host / "Engram" / "uninstall" / install_id / "journal.json"
+    deadline = monotonic() + 35
+    status = "IN_PROGRESS"
+    while status == "IN_PROGRESS" and monotonic() < deadline:
+        try:
+            status = json.loads(journal.read_text(encoding="utf-8-sig"))["status"]
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass
+        if status == "IN_PROGRESS":
+            sleep(0.05)
+    assert status == "COMPLETED" and not base.exists(), (status, removed.stdout, removed.stderr)
+
+    # The replacement receives only the release and verified external archive.
+    quarantine.rename(tmp_path / "unavailable original fixture")
+    clean = extract_fixture(tmp_path / "replacement 복구")
+    restore_retired_data(clean, descriptor, release, backup, receipt["sha256"], policy=policy, now=NOW)
+    install_signed(clean, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
+    restored = clean / descriptor.slot_rel
+    assert {path: sha256((restored / path).read_bytes()).hexdigest() for path in original} == original
+    exe = Path(sys.executable).resolve()
+    output = launch_signed(clean, descriptor, release, exe, sha256(exe.read_bytes()).hexdigest(),
+                           policy=policy, now=NOW)
+    assert output.strip() == b"portable recovery verified"
 
 
 def test_adapter_starts_signed_member_and_rejects_wrong_echo(tmp_path, signing):

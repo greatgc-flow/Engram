@@ -35,6 +35,12 @@ RED reproduced a real signed fixture reaching legacy uninstall handoff. The pare
 
 A clean restore also reserves its existing fixture state directory before publishing the verified slot. This extends the uninstall refusal to the interval between data restore and signed installation. No activation pointers are created by restore. An invalid archive leaves the slot and fixture state directory absent. If publication is interrupted after the reservation, the guard stays in effect and restore can retry while the destination is vacant. The regression runs the parent uninstall entry point on the restored fixture and verifies that it stops before host cleanup or detached handoff.
 
+Windows publishes the completed recovery ZIP by renaming it within the destination volume. The rename refuses an occupied name and works without hard links. A test injects an unavailable hard-link operation. The native Windows test also introduces a competing archive after validation and checks that the competing bytes survive.
+
+## Native core removal and fresh fixture recovery
+
+The Windows test extracts the actual core package into a disposable installation and stages a signed fixture with a closed SQLite workspace and a separate project file. The public uninstall entry point first refuses the protected installation. After retirement and verified external export, the test moves the known fixture slot and its markers into a separate quarantine. It runs the real detached Windows uninstaller and requires a `COMPLETED` journal and absence of the old installation root. The replacement restores from the external ZIP and independently admits the original signed program. It compares both durable file hashes and runs the installed program against the recovered SQLite data. The quarantine transfer applies only to the known test fixture. A production command that approves whole removal using a comprehensive recovery inventory remains a separate gate.
+
 ## Historical uninstall boundary
 
 An offline probe executed the unmodified `61076a4734d691fe917bee562a2e2bec9c7a9148` uninstaller planner on a disposable tree with package pointers, workspaces and a shared interpreter. It planned to remove `_sys/data` and `_sys/env` while retaining the package slot. The current uninstaller refused before handing off, and the source bytes matched afterward. This result blocks an in-place transition to that historical uninstaller while package recovery state exists. It distinguishes the verified planning failure from pending historical executable and updater compatibility.

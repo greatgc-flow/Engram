@@ -88,7 +88,11 @@ def export_retired_data(root, descriptor, release, archive, *, policy, now):
                     bundle.writestr(name, content)
             _need(_capture(slot) == members, "retired fixture data changed during export")
             digest = sha256(stage.read_bytes()).hexdigest()
-            os.link(stage, archive)
+            if os.name == "nt":
+                # Same-volume Windows rename refuses an occupied destination without requiring hard links.
+                stage.rename(archive)
+            else:
+                os.link(stage, archive)
     return {"sha256": digest, "files": len(members), "release_sha256": release.manifest_sha256}
 
 
