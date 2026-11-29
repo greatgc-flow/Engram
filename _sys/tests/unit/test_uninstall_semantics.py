@@ -764,3 +764,34 @@ def test_whole_uninstall_refuses_unexported_package_state(uninstall_fixture, cap
     assert "package" in capsys.readouterr().out.lower()
     assert registry.read_bytes() == b"package recovery evidence, even if format is unknown"
     assert (ctx["base_dir"] / "Engram.exe").is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows uninstall helper")
+@pytest.mark.parametrize("marker", ["package-registry.json", "fixture-packs/contentflow/package.json"])
+def test_detached_uninstall_refuses_package_state_added_after_planning(tmp_path, marker):
+    base_dir = tmp_path / "portable fixture"
+    sys_dir = base_dir / "_sys"
+    launcher = base_dir / "Engram.exe"
+    sys_dir.mkdir(parents=True)
+    launcher.write_bytes(b"launcher")
+    journal = tmp_path / "journal.json"
+    journal.write_text(json.dumps({"status": "IN_PROGRESS", "steps": [], "error_recoverable": False}),
+                       encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"targets": [str(launcher), str(sys_dir / "data")],
+                                "base_dir": str(base_dir), "sys_dir": str(sys_dir),
+                                "journal_path": str(journal), "parent_pid": _get_dummy_exited_pid()}),
+                    encoding="utf-8")
+    evidence = sys_dir / "data/state" / marker
+    evidence.parent.mkdir(parents=True)
+    evidence.write_bytes(b"optional recovery evidence")
+
+    proc = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                           "-File", str(_SYS_DIR / "core/uninstall_helper.ps1"), "-PlanPath", str(plan)],
+                          capture_output=True, timeout=20)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert launcher.read_bytes() == b"launcher"
+    assert evidence.read_bytes() == b"optional recovery evidence"
+    receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert receipt["status"] == "FAILED_RECOVERABLE"
+    assert receipt["error_recoverable"] is True

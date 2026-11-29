@@ -187,6 +187,35 @@ def test_signed_generation_switch_recovers_without_touching_retained_state(tmp_p
     assert state.read_bytes() == b"durable owner bytes"
 
 
+def test_signed_install_blocks_legacy_uninstall_before_handoff(tmp_path, signing, monkeypatch):
+    from core import uninstaller
+    from optional_pack_group import initialize_fixture
+    from optional_pack_release import admit, install_signed
+
+    policy, descriptor = policy_and_descriptor(signing)
+    root = tmp_path / "portable fixture" / "_sys"
+    root.mkdir(parents=True)
+    initialize_fixture(root)
+    doc, artifact = build_release({"bin/app.py": b"print('fixture')"})
+    data = wire(doc)
+    release = admit(descriptor, policy, data, signing[2](data), artifact, sha256(data).hexdigest(), NOW)
+    install_signed(root, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
+    pointer = root / "data/state/fixture-packs/contentflow/package.json"
+    original = pointer.read_bytes()
+
+    def forbid_handoff(*args):
+        pytest.fail("uninstall attempted a detached handoff with live signed package state")
+
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setattr(uninstaller.provisioner, "_launch_detached_powershell_helper", forbid_handoff)
+    with pytest.raises(SystemExit) as result:
+        uninstaller.run({"base_dir": root.parent, "sys_dir": root, "args": ["--apply", "--yes"],
+                         "paths": {"localappdata": tmp_path / "host"}})
+    assert result.value.code == 1
+    assert pointer.read_bytes() == original
+    assert not (tmp_path / "host").exists()
+
+
 def test_adapter_starts_signed_member_and_rejects_wrong_echo(tmp_path, signing):
     from optional_pack_group import initialize_fixture
     from optional_pack_release import AdapterOutcomeUnknown, admit, install_signed, launch_adapter
