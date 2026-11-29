@@ -234,6 +234,9 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing):
     live = old / descriptor.slot_rel / "data"
     live.mkdir()
     (live / "workspace.db").write_bytes(b"closed user workspace")
+    workspace = live.parent / "workspaces"
+    workspace.mkdir()
+    (workspace / "project.txt").write_bytes(b"project bytes")
     excluded = live.parent / "config"
     excluded.mkdir()
     (excluded / "token").write_bytes(b"synthetic credential")
@@ -259,7 +262,9 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing):
     original = archive.read_bytes()
     assert receipt["sha256"] == sha256(original).hexdigest()
     with ZipFile(archive) as bundle:
-        assert set(bundle.namelist()) == {"recovery.json", "data/workspace.db"}
+        assert set(bundle.namelist()) == {"recovery.json", "data/workspace.db", "workspaces/project.txt"}
+    with pytest.raises(ValueError, match="ordinary file"):
+        restore_retired_data(clean, descriptor, release, tmp_path, receipt["sha256"], policy=policy, now=NOW)
     archive.write_bytes(original + b"changed")
     with pytest.raises(ValueError, match="digest"):
         restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
@@ -268,6 +273,7 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing):
     restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
     dst = clean / descriptor.slot_rel
     assert (dst / "data/workspace.db").read_bytes() == b"closed user workspace"
+    assert (dst / "workspaces/project.txt").read_bytes() == b"project bytes"
     assert not (dst / "config").exists()
     assert not (dst / "app").exists()
     with pytest.raises(FileExistsError):
