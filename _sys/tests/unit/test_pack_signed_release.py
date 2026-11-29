@@ -216,6 +216,68 @@ def test_signed_install_blocks_legacy_uninstall_before_handoff(tmp_path, signing
     assert not (tmp_path / "host").exists()
 
 
+def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing):
+    from optional_pack_group import initialize_fixture
+    from optional_pack_recovery import export_retired_data, restore_retired_data
+    from optional_pack_release import admit, install_signed, launch_signed, remove_signed
+
+    policy, descriptor = policy_and_descriptor(signing)
+    old = tmp_path / "old fixture"
+    clean = tmp_path / "clean 복구"
+    for root in (old, clean):
+        root.mkdir()
+        initialize_fixture(root)
+    doc, artifact = build_release({"bin/app.py": b"print('verified exact release')"})
+    raw = wire(doc)
+    release = admit(descriptor, policy, raw, signing[2](raw), artifact, sha256(raw).hexdigest(), NOW)
+    install_signed(old, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
+    live = old / descriptor.slot_rel / "data"
+    live.mkdir()
+    (live / "workspace.db").write_bytes(b"closed user workspace")
+    excluded = live.parent / "config"
+    excluded.mkdir()
+    (excluded / "token").write_bytes(b"synthetic credential")
+    archive = tmp_path / "owner recovery.zip"
+
+    with pytest.raises(ValueError, match="retired"):
+        export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
+    assert not archive.exists()
+    remove_signed(old, descriptor, 1, release, policy=policy, now=NOW)
+    with pytest.raises(ValueError, match="outside"):
+        export_retired_data(old, descriptor, release, old / "inside.zip", policy=policy, now=NOW)
+    wal = live / "workspace.db-wal"
+    wal.touch()
+    with pytest.raises(ValueError, match="SQLite"):
+        export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
+    assert not archive.exists()
+    wal.unlink()
+
+    receipt = export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
+    with pytest.raises(FileExistsError):
+        export_retired_data(old, descriptor, release, archive, policy=policy, now=NOW)
+    assert len(receipt["sha256"]) == 64
+    original = archive.read_bytes()
+    assert receipt["sha256"] == sha256(original).hexdigest()
+    with ZipFile(archive) as bundle:
+        assert set(bundle.namelist()) == {"recovery.json", "data/workspace.db"}
+    archive.write_bytes(original + b"changed")
+    with pytest.raises(ValueError, match="digest"):
+        restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
+    assert not (clean / descriptor.slot_rel).exists()
+    archive.write_bytes(original)
+    restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
+    dst = clean / descriptor.slot_rel
+    assert (dst / "data/workspace.db").read_bytes() == b"closed user workspace"
+    assert not (dst / "config").exists()
+    assert not (dst / "app").exists()
+    with pytest.raises(FileExistsError):
+        restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
+    install_signed(clean, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
+    exe = Path(sys.executable).resolve()
+    result = launch_signed(clean, descriptor, release, exe, sha256(exe.read_bytes()).hexdigest(), policy=policy, now=NOW)
+    assert result.strip() == b"verified exact release"
+
+
 def test_adapter_starts_signed_member_and_rejects_wrong_echo(tmp_path, signing):
     from optional_pack_group import initialize_fixture
     from optional_pack_release import AdapterOutcomeUnknown, admit, install_signed, launch_adapter
