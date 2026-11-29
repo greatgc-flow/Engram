@@ -149,14 +149,18 @@ def _unique(pairs):
     return result
 
 
-def _decode(root, raw):
+def _parse(raw):
     try:
         text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-        doc = json.loads(text, object_pairs_hook=_unique)
+        return json.loads(text, object_pairs_hook=_unique)
     except RegistryError:
         raise
     except (ValueError, RecursionError) as exc:
         raise RegistryError("unreadable Python registry JSON") from exc
+
+
+def _decode(root, raw):
+    doc = _parse(raw)
     _validate(root, doc)
     return doc
 
@@ -185,6 +189,15 @@ def inventory(root: Path) -> dict:
     return {"revision": doc["revision"] if doc else 0, "registry": doc,
             "legacy": {"status": ("ABSENT", "PARTIAL", "PRESENT")[present],
                        "base_rel": base, "executable_rel": exe}}
+
+
+def new_document(root):
+    """Start an empty registry for a provisioned Engram installation."""
+    legacy = provisioner.venv_python_exe(root).relative_to(root).as_posix()
+    return {"schema_version": "1.0", "revision": 0, "installation_id": _installation(root),
+            "default_binding": DEFAULT, "series": {}, "builds": {},
+            "bindings": {DEFAULT: {"kind": "legacy", "executable_rel": legacy}},
+            "environments": {}, "external_refs": [], "vendor_exceptions": [], "rollback_refs": []}
 
 
 def _transition(old, new):
@@ -254,8 +267,7 @@ def recovery_steps(root, active, mode, *, kind=KIND, journal_key=None):
 def _proposal(root, expected_revision, document):
     _require(type(expected_revision) is int and expected_revision >= 0, "invalid expected revision")
     _validate(root, document)
-    proposed = json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
-    _require(len(proposed.encode("utf-8")) <= _MAX_BYTES, "proposed registry exceeds size limit")
+    proposed = _wire_document(document)
     for name in (FILENAME, env_lock.LOCK_FILENAME, env_ops.JOURNAL_FILENAME):
         _state_file(root, name)
     return proposed
@@ -269,6 +281,12 @@ def prepare_publication(root: Path, expected_revision: int, document: dict) -> d
     _require(expected_revision == (current["revision"] if current else 0), "stale registry revision")
     _transition(current, _decode(root, proposed))
     return {"before": raw.decode("utf-8") if raw is not None else None, "after": proposed}
+
+
+def _wire_document(document):
+    encoded = json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    _require(len(encoded.encode("utf-8")) <= _MAX_BYTES, "Python registry exceeds size limit")
+    return encoded
 
 
 # WIRING-EXEMPT: EXPORTED_API reason="WP1 transaction interface for explicit provider apply planners; discovery and doctor are read-only."

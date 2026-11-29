@@ -7,6 +7,7 @@ import sys
 import shutil
 import json
 import textwrap
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from root import bootstrap_root_package, find_root  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
 from checks import check_tool_updates
-from core import cli_help, provisioner
+from core import cli_help, env_lock, env_ops, provisioner
 from core.doctor import check_components
 
 
@@ -54,6 +55,7 @@ def _download_and_stage_core_update(
 
 
 _ENV_COMPONENTS = frozenset({"python", "venv", "packages"})
+_EXTRA_PYTHON = "python-versions"
 _MIGRATE_LAYOUT_COMMAND = r"_sys\core\dispatch.bat migrate-layout"
 
 
@@ -100,17 +102,31 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--json", action="store_true")
     parsed = parser.parse_args(args)
-    if parsed.latest and check_tool_updates.normalize_only_list(parsed.only) not in (["python"], ["nodejs"]):
-        parser.error("--latest requires exactly one component: "
-                     "engram update --latest --only python or "
-                     "engram update --latest --only nodejs")
-    if parsed.json and (not parsed.only or not set(
-            check_tool_updates.normalize_only_list(parsed.only) or ()) <= _ENV_COMPONENTS):
-        parser.error("--json requires --only python, venv or packages")
+    only = check_tool_updates.normalize_only_list(parsed.only) or []
+    if _EXTRA_PYTHON in only:
+        if only != [_EXTRA_PYTHON]:
+            parser.error("--only python-versions requires an exclusive component scope")
+        if (parsed.latest or parsed.to_version or parsed.force or parsed.all_packages
+                or parsed.allow_major_runtime_upgrade):
+            parser.error("--only python-versions patches installed series and takes no explicit version or force options")
+        if parsed.refresh and parsed.offline:
+            parser.error("--refresh cannot be combined with --offline for python-versions")
+    else:
+        if parsed.latest and only not in (["python"], ["nodejs"]):
+            parser.error("--latest requires exactly one component: "
+                         "engram update --latest --only python or "
+                         "engram update --latest --only nodejs")
+        if parsed.json and (not parsed.only or not set(only) <= _ENV_COMPONENTS):
+            parser.error("--json requires --only python, venv, packages or python-versions")
     return parsed
 
 
 def run(ctx: dict[str, Any]) -> dict[str, Any]:
+    with ExitStack() as lifecycle:
+        return _run_update(ctx, lifecycle)
+
+
+def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     args_list = ctx.get("args", [])
     try:
         args = _parse_args(args_list)
@@ -127,6 +143,18 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
 
     normalized_only = check_tool_updates.normalize_only_list(getattr(args, "only", None))
     only_set = set(normalized_only) if normalized_only is not None else None
+    if only_set == {_EXTRA_PYTHON}:
+        from core import python_cli
+        flags = ["update"]
+        if args.dry_run or args.check or not args.yes:
+            flags.append("--check")
+        else:
+            flags.append("--yes")
+        if args.offline:
+            flags.append("--offline")
+        if args.json:
+            flags.append("--json")
+        return python_cli.run({**ctx, "args": flags})
 
     # Managed environment components (design section 10): python / venv / packages go through the
     # journaled repair engine (dry-run by default; --yes applies), never through tool discovery.
@@ -534,6 +562,16 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
         if choice.strip().lower() != "y":
             print(f"\nUpdate declined.")
             sys.exit(3)
+
+    try:
+        lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
+        active = env_ops.active_journal(sys_dir)
+        if active is not None:
+            raise env_ops.JournalError(
+                f"Environment operation {active['op_id']} requires recovery. "
+                "Run engram repair --resume or engram repair --rollback.")
+    except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+        return {"status": "failed", "detail": str(exc), "exit_code": 14}
 
     print("\nApplying declarations...")
     exit_code, apply_result = check_tool_updates.apply_proposal(
