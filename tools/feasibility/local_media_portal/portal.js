@@ -1,20 +1,13 @@
 "use strict";
 
-for (const panel of document.querySelectorAll("[data-filter-section]")) {
-  const rows = Array.from(panel.querySelectorAll(".row"), (element) => ({
-    element,
-    text: element.textContent.normalize("NFC").toLowerCase(),
-  }));
-  if (!rows.length) continue;
-
+function activateFilters(panel) {
   const filters = panel.querySelector(".filters");
   const query = panel.querySelector("[data-query]");
   const selects = Array.from(panel.querySelectorAll("[data-field]"));
   const count = panel.querySelector("[data-count]");
   const empty = panel.querySelector("[data-empty]");
-  count.hidden = false;
-  filters.hidden = false;
-  empty.textContent = "No results match these filters.";
+  let rows;
+  let defaultMessage = empty.textContent;
 
   function update() {
     const term = query.value.trim().normalize("NFC").toLowerCase();
@@ -25,10 +18,81 @@ for (const panel of document.querySelectorAll("[data-filter-section]")) {
       if (!element.hidden) visible += 1;
     }
     count.textContent = `${visible} of ${rows.length} shown`;
+    empty.textContent = rows.length ? "No results match these filters." : defaultMessage;
     empty.hidden = visible > 0;
+  }
+
+  function refreshRows(message) {
+    defaultMessage = message;
+    rows = Array.from(panel.querySelectorAll(".row"), (element) => ({
+      element,
+      text: element.textContent.normalize("NFC").toLowerCase(),
+    }));
+    count.hidden = !rows.length;
+    filters.hidden = !rows.length;
+    update();
   }
 
   query.addEventListener("input", update);
   for (const select of selects) select.addEventListener("change", update);
-  update();
+  refreshRows(defaultMessage);
+  return refreshRows;
+}
+
+const filters = new Map();
+for (const panel of document.querySelectorAll("[data-filter-section]")) {
+  filters.set(panel.id, activateFilters(panel));
+}
+
+if (document.body.hasAttribute("data-live")) {
+  let tag = null;
+  const panel = document.getElementById("findings");
+  const rows = panel.querySelector(".rows");
+  const message = document.getElementById("watch-status");
+
+  async function refresh() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    try {
+      const headers = tag ? { "If-None-Match": tag } : {};
+      const response = await fetch(location.pathname, { headers, cache: "no-store", mode: "same-origin",
+        redirect: "error", signal: controller.signal });
+      if (response.status === 304) return;
+      if (!response.ok) throw new Error("Refresh failed");
+      const update = document.createElement("template");
+      update.innerHTML = await response.text();
+      const newRows = update.content.querySelector("#findings .rows");
+      const sourceMessage = update.content.querySelector("#watch-status");
+      if (!newRows || !sourceMessage) throw new Error("Unexpected snapshot");
+      let restoreFocus = null;
+      if (rows.innerHTML !== newRows.innerHTML) {
+        const open = new Set(Array.from(rows.querySelectorAll("details[open]"), row => row.dataset.key));
+        const focused = rows.contains(document.activeElement) ? document.activeElement.closest("details") : null;
+        rows.replaceChildren(...newRows.childNodes);
+        let equivalent = null;
+        for (const row of rows.querySelectorAll("details")) {
+          row.open = open.has(row.dataset.key);
+          if (row.dataset.key === focused?.dataset.key) equivalent = row.querySelector("summary");
+        }
+        if (focused) restoreFocus = equivalent || document.getElementById("findings-title");
+      }
+      filters.get("findings")(update.content.querySelector("#findings [data-empty]").textContent);
+      if (restoreFocus) restoreFocus.focus();
+      for (const id of ["finding-total", "finding-summary", "watch-status"]) {
+        const element = document.getElementById(id);
+        const content = update.content.querySelector(`#${id}`).textContent;
+        if (element.textContent !== content) element.textContent = content;
+      }
+      tag = response.headers.get("ETag");
+    } catch {
+      tag = null;
+      const text = "Live refresh unavailable. Keeping the last displayed results.";
+      if (message.textContent !== text) message.textContent = text;
+    } finally {
+      clearTimeout(timeout);
+      setTimeout(refresh, 2000);
+    }
+  }
+
+  setTimeout(refresh, 2000);
 }

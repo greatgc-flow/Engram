@@ -228,7 +228,8 @@ def _finding(row):
     title = _name(row["capability"]) if row["capability"] else "Unclassified"
     digest = (f'<p><strong>SHA-256:</strong> <code>{escape(row["source_sha256"])}</code></p>' if row["source_sha256"]
               else '<p>Source hash unavailable.</p>')
-    return f'''<details class="row" data-reason="{row['reason']}">
+    key = sha256("\0".join(row[field] or "" for field in ("source", "capability", "locator", "reason")).encode()).hexdigest()
+    return f'''<details class="row" data-reason="{row['reason']}" data-key="{key}">
       <summary><span><strong>{escape(row['source'].rsplit('/', 1)[-1])}</strong>
       <span class="sub">{escape(row['locator'])}</span></span><span class="pill attention">{row['label']}</span></summary>
       <div class="details"><p>{escape(row['detail'])}</p><p>{escape(row['next_action'])}</p>
@@ -241,7 +242,7 @@ def _hash_source(text):
     return "'sha256-" + b64encode(sha256(text.encode("utf-8")).digest()).decode("ascii") + "'"
 
 
-def render(model):
+def render(model, *, watch_status=None):
     css = (ASSETS / "portal.css").read_text(encoding="utf-8")
     script = (ASSETS / "portal.js").read_text(encoding="utf-8")
     template = Template((ASSETS / "portal.html").read_text(encoding="utf-8"))
@@ -258,7 +259,18 @@ def render(model):
                      f'{batch["saved"]} saved · {batch["reused"]} reused')
         summary = (f'markitdown-gc {batch["mode"]} · {sum(batch[key] for key in BATCH_STATUSES)} sources · '
                    f'{completed} · {batch["review"]} review · {batch["error"]} error')
+    watch_message = {None: "", "waiting": "Waiting for a complete report.",
+                     "invalid": "The latest report is unavailable. Waiting for a valid report.",
+                     "current": "Showing the latest validated report.",
+                     "stale": "Showing the last validated report. The latest report is unavailable or invalid."}[watch_status]
+    empty_message = "No exceptions in this report."
+    if not model["report_supplied"]:
+        empty_message = ("No report available yet." if watch_status is not None else
+                         "Generate a snapshot with a local exception report to review findings here.")
     return template.substitute(css=css, script=script, css_hash=_hash_source(css), script_hash=_hash_source(script),
+        connect_src="'none'" if watch_status is None else "'self'", live_marker="" if watch_status is None else "data-live",
+        view_label="Offline snapshot" if watch_status is None else "Live local view", watch_message=escape(watch_message),
+        watch_hidden="hidden" if watch_status is None else "",
         candidate_count=candidates, capability_count=len(model["capabilities"]), resources=resources,
         device_summary=escape(devices or "No accelerator evidence supplied"),
         finding_count=len(model["findings"]) if model["report_supplied"] else "—",
@@ -267,7 +279,37 @@ def render(model):
         finding_rows=''.join(_finding(row) for row in model["findings"]),
         finding_summary=escape(summary),
         findings_hidden="hidden" if model["findings"] else "",
-        finding_empty="No exceptions in this report." if model["report_supplied"] else "Generate a snapshot with a local exception report to review findings here.")
+        finding_empty=empty_message)
+
+
+def watch_reports(root, host, options):
+    from functools import lru_cache
+    from local_media_watch import ReportWatch, server
+
+    initial = snapshot(host, **options)
+
+    def accept(batch):
+        if batch is None:
+            raise ValueError("invalid markitdown-gc batch report")
+        return snapshot(host, markitdown_report=batch, **options)
+
+    watch = ReportWatch(root, accept)
+
+    @lru_cache(maxsize=1)
+    def compiled(revision):
+        model = watch.model if watch.model is not None else initial
+        return f'"report-{revision}"', render(model, watch_status=watch.status).encode("utf-8")
+
+    def content():
+        watch.refresh()
+        return compiled(watch.revision)
+
+    with server(content) as httpd:
+        print(f"http://127.0.0.1:{httpd.server_port}{httpd.portal_path}", flush=True)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 def main():
@@ -276,10 +318,20 @@ def main():
     reports = parser.add_mutually_exclusive_group()
     reports.add_argument("--findings", type=Path, help="local exception report JSON")
     reports.add_argument("--markitdown-report", type=Path, help="markitdown-gc local-only results JSON")
-    parser.add_argument("--output", type=Path, required=True, help="path for a new HTML file")
+    reports.add_argument("--watch-reports", type=Path, help="view published runs in a local Reports directory")
+    parser.add_argument("--output", type=Path, help="path for a new HTML file")
     add_plan_options(parser)
     args = parser.parse_args()
     try:
+        host = read_local_json(args.inventory)
+        options = plan_options(args)
+        if args.watch_reports is not None:
+            if args.output is not None:
+                raise ValueError("--watch-reports serves a live view without --output")
+            watch_reports(args.watch_reports, host, options)
+            return
+        if args.output is None:
+            raise ValueError("choose --output or --watch-reports")
         if str(args.output).replace("\\", "/").startswith("//") or args.output.suffix.lower() != ".html":
             raise ValueError("output must be a local .html path")
         findings = read_local_json(args.findings, 512 * 1024) if args.findings is not None else None
@@ -289,7 +341,7 @@ def main():
                 raise ValueError("invalid markitdown-gc batch report")
         else:
             batch = None
-        html = render(snapshot(read_local_json(args.inventory), findings, markitdown_report=batch, **plan_options(args)))
+        html = render(snapshot(host, findings, markitdown_report=batch, **options))
         with args.output.open("xb") as stream:
             stream.write(html.encode("utf-8"))
     except (OSError, ValueError, RecursionError) as exc:

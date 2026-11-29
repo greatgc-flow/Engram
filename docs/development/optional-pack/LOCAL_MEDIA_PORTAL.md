@@ -77,6 +77,18 @@ The same option accepts a `--dry-run` JSON report and labels its results as elig
 
 In a network-isolated verification of markitdown-gc `1abf60d`, one synthetic Markdown original converted and four sources needed review. The review set included a blank text file, a page-mixed PDF, a standalone image and a ZIP. The portal showed the two ZIP member exceptions individually and omitted absolute source paths even though the converter produced them. The dry-run evidence reported one eligible source and the same four review sources.
 
+## Watch published reports on the local machine
+
+Run the batch once to create its `Reports` directory. Start the following command in a foreground terminal and open the printed `127.0.0.1` URL in your browser. Stop with Ctrl+C.
+
+```sh
+python -I -B tools/feasibility/local_media_portal.py host.json --watch-reports ./markdown/Reports
+```
+
+The live view checks for the most recently written `results.json` inside a published run directory. It ignores the converter's temporary staging directories and linked entries. After the file and its batch counts validate, the open view updates its queue and retains search, reason filters and expanded rows that still exist. A missing, changing or malformed latest report leaves the last validated view in place and shows a status. If there has been no validated report yet, the page says so. Older results do not replace a removed latest report during the same session.
+
+This option binds only to `127.0.0.1` on a temporary port. The view uses an unguessable per-process URL, accepts matching local requests, disables caching and framing, and exposes only the rendered dashboard. Keep that URL private. Check the URL before entering it in a browser and close the foreground process when you finish. The tool reads the inventory supplied at startup and checks reports about every two seconds while the view is open. It neither schedules conversion nor rereads originals. The file-based snapshot remains available through `--output`.
+
 ## Tool admission and verification
 
 - Reuse ContentFlow's verified CPU fixture before onboarding native Windows codecs. FFmpeg options determine the actual redistribution terms. Pin executable and companion tools, build configuration, notices and font identity. Prefer bounded local input/protocol allowlists.
