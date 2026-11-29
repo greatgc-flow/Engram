@@ -161,6 +161,7 @@ def _comparison_flags(fn):
 @pytest.mark.parametrize("verb", cli_help.verbs())
 def test_public_parser_options_equal_help_options(verb, tmp_path, monkeypatch):
     from core import backups, doctor, isolation_check, tidy_temp, uninstaller, updater
+    from core.media import portal
     from checks import backup_personal_data
 
     ctx = {"base_dir": tmp_path, "sys_dir": tmp_path / "_sys", "command": verb, "args": []}
@@ -170,6 +171,7 @@ def test_public_parser_options_equal_help_options(verb, tmp_path, monkeypatch):
         "update": lambda: updater._parse_args([]),
         "tidy": tidy_temp.main,
         "isolation": lambda: isolation_check.run(ctx),
+        "media": lambda: portal.run(ctx),
     }
     # These aliases are parsed by engram.cmd before the module runs.
     cmd = (ROOT / "engram.cmd").read_text(encoding="utf-8")
