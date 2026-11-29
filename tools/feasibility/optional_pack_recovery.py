@@ -12,7 +12,7 @@ from optional_pack_catalog import decode_document
 from optional_pack_group import _activation, _current, _guard_idle, _paths
 from optional_pack_release import (
     _MAX_EXPANDED, _MAX_MEMBERS, _admitted, _need, _path, _staged_members, _system_path,
-    _verified_paths,
+    _retired_program_paths,
 )
 
 _SEAL = "recovery.json"
@@ -74,9 +74,7 @@ def export_retired_data(root, descriptor, release, archive, *, policy, now):
         _, images = _current(root, descriptor.package_id)
         _need(active is None and images is not None, "package must be retired before data export")
         marker = json.loads(images[0])
-        _need(marker["retired_sha256"] == sha256(release.manifest_sha256.encode("ascii")).hexdigest(),
-              "release does not match retired package")
-        _verified_paths(release, _admitted(root, descriptor, release, policy, now))
+        _retired_program_paths(root, descriptor, marker, release, policy, now)
         slot = _system_path(root, descriptor.slot_rel)
         members = _capture(slot)
         manifest = _manifest(descriptor, release, marker["revision"], members)

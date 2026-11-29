@@ -315,6 +315,18 @@ def remove_signed(root, descriptor, expected_revision, release, *, policy, now, 
                   verify_artifact=verify, crash_after=crash_after)
 
 
+def _retired_program_paths(root, descriptor, marker, release, policy, now):
+    retired = sha256(release.manifest_sha256.encode("ascii")).hexdigest()
+    _need(marker["retired_sha256"] == retired, "release does not match the retired program")
+    program = _admitted(root, descriptor, release, policy, now)
+    relative = f"{descriptor.slot_rel}/app/retired/{marker['revision']}/{program.name}"
+    recovery = _system_path(root, relative)
+    quarantined = recovery.exists()
+    _need(not quarantined or not program.exists(), "active and retired program paths both exist")
+    _verified_paths(release, recovery if quarantined else program)
+    return program, recovery, quarantined
+
+
 def quarantine_retired_program(root, descriptor, expected_revision, release, *, policy, now):
     """Move only the verified retired fixture program to its stable recovery path."""
     _need(type(expected_revision) is int and 1 <= expected_revision <= 2**53 - 1,
@@ -326,16 +338,10 @@ def quarantine_retired_program(root, descriptor, expected_revision, release, *, 
         _need(active is None and images is not None, "package must be retired")
         marker = json.loads(images[0])
         _need(marker["revision"] == expected_revision, "retirement revision differs")
-        retired = sha256(release.manifest_sha256.encode("ascii")).hexdigest()
-        _need(marker["retired_sha256"] == retired, "release does not match the retired program")
-        program = _admitted(root, descriptor, release, policy, now)
-        relative = f"{descriptor.slot_rel}/app/retired/{expected_revision}/{program.name}"
-        recovery = _system_path(root, relative)
-        if recovery.exists():
-            _need(not program.exists(), "active and retired program paths both exist")
-            _verified_paths(release, recovery)
+        program, recovery, quarantined = _retired_program_paths(root, descriptor, marker, release, policy, now)
+        relative = recovery.relative_to(root).as_posix()
+        if quarantined:
             return {"status": "ALREADY_QUARANTINED", "path_rel": relative}
-        _verified_paths(release, program)
         recovery.parent.mkdir(parents=True, exist_ok=True)
         program.rename(recovery)
         return {"status": "QUARANTINED", "path_rel": relative}

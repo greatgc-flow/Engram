@@ -43,6 +43,8 @@ The Windows test extracts the actual core package into a disposable installation
 
 The first Windows run stopped before handoff when the isolated interpreter tried to print the Korean installation path with the runner's ANSI code page. The test now passes `-X utf8` to match the shipped batch dispatcher's UTF-8 mode.
 
+The same signed retirement can be exported before or after program quarantine. Export resolves the exact release at its original or revision-specific quarantine location, rejects simultaneous occupants and rechecks the signed program bytes. The regression compares every member of the two recovery exports and refuses changed quarantine bytes.
+
 ## Historical uninstall boundary
 
 An offline probe executed the unmodified `61076a4734d691fe917bee562a2e2bec9c7a9148` uninstaller planner on a disposable tree with package pointers, workspaces and a shared interpreter. It planned to remove `_sys/data` and `_sys/env` while retaining the package slot. The current uninstaller refused before handing off, and the source bytes matched afterward. This result blocks an in-place transition to that historical uninstaller while package recovery state exists. It distinguishes the verified planning failure from pending historical executable and updater compatibility.
