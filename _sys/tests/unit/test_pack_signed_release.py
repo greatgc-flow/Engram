@@ -216,14 +216,16 @@ def test_signed_install_blocks_legacy_uninstall_before_handoff(tmp_path, signing
     assert not (tmp_path / "host").exists()
 
 
-def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing):
+def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing, monkeypatch):
+    from core import uninstaller
     from optional_pack_group import initialize_fixture
     from optional_pack_recovery import export_retired_data, restore_retired_data
     from optional_pack_release import admit, install_signed, launch_signed, remove_signed
 
     policy, descriptor = policy_and_descriptor(signing)
     old = tmp_path / "old fixture"
-    clean = tmp_path / "clean 복구"
+    clean = tmp_path / "clean 복구" / "_sys"
+    clean.parent.mkdir()
     for root in (old, clean):
         root.mkdir()
         initialize_fixture(root)
@@ -269,13 +271,47 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing):
     with pytest.raises(ValueError, match="digest"):
         restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
     assert not (clean / descriptor.slot_rel).exists()
+    assert not (clean / "data/state/fixture-packs").exists()
     archive.write_bytes(original)
-    restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
     dst = clean / descriptor.slot_rel
+    original_rename = Path.rename
+    block_publication = True
+
+    def publish_with_guard(source, target):
+        if source.name == "payload" and target == dst:
+            assert uninstaller._has_package_recovery_state(clean)
+            assert not dst.exists()
+            if block_publication:
+                raise PermissionError("simulated publication failure")
+        return original_rename(source, target)
+
+    with monkeypatch.context() as staged:
+        staged.setattr(Path, "rename", publish_with_guard)
+        with pytest.raises(PermissionError, match="simulated publication failure"):
+            restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
+        assert not dst.exists()
+        assert uninstaller._has_package_recovery_state(clean)
+        assert archive.read_bytes() == original
+        block_publication = False
+        restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
     assert (dst / "data/workspace.db").read_bytes() == b"closed user workspace"
     assert (dst / "workspaces/project.txt").read_bytes() == b"project bytes"
     assert not (dst / "config").exists()
     assert not (dst / "app").exists()
+    assert not (clean / "data/state/fixture-packs/contentflow/package.json").exists()
+
+    def reject_unsafe_handoff(*args):
+        pytest.fail("uninstall handed off before the restored data was protected")
+
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setattr(uninstaller.provisioner, "_launch_detached_powershell_helper", reject_unsafe_handoff)
+    host = tmp_path / "uninstall-state"
+    with pytest.raises(SystemExit) as result:
+        uninstaller.run({"base_dir": clean.parent, "sys_dir": clean, "args": ["--apply", "--yes"],
+                         "paths": {"localappdata": host}})
+    assert result.value.code == 1
+    assert not host.exists()
+    assert (dst / "data/workspace.db").read_bytes() == b"closed user workspace"
     with pytest.raises(FileExistsError):
         restore_retired_data(clean, descriptor, release, archive, receipt["sha256"], policy=policy, now=NOW)
     install_signed(clean, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
