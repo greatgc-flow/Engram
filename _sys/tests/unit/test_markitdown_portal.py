@@ -59,6 +59,13 @@ def test_archive_members_and_unread_sources_remain_visible(portal):
     assert "2 sources" in html and "1 error" in html
 
 
+def test_converter_report_keeps_both_reported_case_collision_paths(portal):
+    report_rows = [row(source=path, reason="output_name_collision")
+                   for path in ("inbox/File.txt", "inbox/file.txt")]
+    model = portal.snapshot(inventory(), markitdown_report=report(*report_rows))
+    assert {item["source"] for item in model["findings"]} == {"inbox/File.txt", "inbox/file.txt"}
+
+
 @pytest.mark.parametrize("change", ["count", "status", "digest", "missing output", "path"])
 def test_invalid_conversion_receipt_does_not_look_clean(portal, change):
     converted = row(status="saved", reason="complete", output="Complete/a.md", detail=None, next_action=None)

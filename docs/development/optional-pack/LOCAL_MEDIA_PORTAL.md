@@ -64,12 +64,25 @@ Replace the sample inventory with your reviewed `host.json`. The dashboard accep
 
 An exception report has `schema_version: 1` and a `findings` array. Each row carries a workspace-relative `source`, lowercase `source_sha256`, `capability`, `locator`, `reason` and a short `detail`. Use `fidelity-review`, `missing-asset`, `needs-ocr`, `unsupported`, `protected-input`, `resource-limit` or `conversion-error`. For example, a valid capability candidate can still have a fidelity exception on `Slide 3 / Chart 2`. Import producers should emit findings per region or object and keep their original receipts. The dashboard displays the supplied references and digests without opening or scanning originals. Regenerate the snapshot from new receipts to update the queue. Exported HTML contains any paths and notes supplied in the reports, so keep real snapshots within the approved local workspace.
 
+## Connect markitdown-gc local-only conversion
+
+The portal accepts the native v1 `results.json` from [markitdown-gc's local-only batch](https://github.com/greatgc-flow/markitdown-gc/tree/1abf60d314f5d55793d6e2506207d366a7246a62#local-only-batch-conversion). Run the approved converter separately and use the actual `Report:` directory printed by that command.
+
+```sh
+markitdown-gc --local-only ./inbox -o ./markdown
+python -I -B tools/feasibility/local_media_portal.py host.json --markitdown-report ./markdown/Reports/RUN_ID/results.json --output local-media.html
+```
+
+The same option accepts a `--dry-run` JSON report and labels its results as eligible rather than converted. The snapshot compares source statuses with report counts before showing them. Every review or error contributes a finding, including exclusions from a successful process exit. ZIP member findings use their reported member paths. The queue retains the converter's reason and follow-up, shows unavailable source digests explicitly and omits the optional absolute `source_path` field. It accepts one report per snapshot and shows the original counts separately from exception detail rows. Keep the original report for full text and evidence. The importer accepts up to 2 MiB, 2,000 source rows and 1,000 distinct exceptions. It rejects inconsistent or oversized reports. It reads reported evidence without launching a converter or opening the source or derivative files.
+
+In a network-isolated verification of markitdown-gc `1abf60d`, one synthetic Markdown original converted and four sources needed review. The review set included a blank text file, a page-mixed PDF, a standalone image and a ZIP. The portal showed the two ZIP member exceptions individually and omitted absolute source paths even though the converter produced them. The dry-run evidence reported one eligible source and the same four review sources.
+
 ## Tool admission and verification
 
 - Reuse ContentFlow's verified CPU fixture before onboarding native Windows codecs. FFmpeg options determine the actual redistribution terms. Pin executable and companion tools, build configuration, notices and font identity. Prefer bounded local input/protocol allowlists.
 - Pin and test document engines in their own app environments. Keep the core package-free. Use local temporary profiles, suppress macros and external assets, and bound parser resources before opting in. Record original and derived file hashes, missing objects and fidelity.
 - Treat engines, models, voices and codecs as independent artifacts. Piper's engine and voice licensing are separate. MeloTTS requires a reviewed closure of checkpoint and language assets and a denied-network startup canary. Approve the supplied voice's usage rights and Korean quality before offering it. GPU and camera/voice collection require their own evidence and permissions.
-- The preview tests use synthetic receipts. The network-isolated ContentFlow FFmpeg full decode and corruption test passed. An independent local python-pptx 1.0.2 fixture reopened an authored rectangular shape with Korean text and an authored chart with series values 100 and 75. This covers structural access. A Pillow 13.0.0 fixture resized a constant 640 × 360 RGBA raster to 320 × 180. Nearest-neighbor preserved `(31, 67, 113, 127)` exactly. Lanczos yielded `(30, 66, 112, 127)` on the same input, so resampling and alpha fidelity need explicit acceptance. Runtime installation, automatic conversion findings, Korean OCR, STT/TTS models and GPU workloads have their own acceptance gates.
+- The preview tests use synthetic receipts. The network-isolated ContentFlow FFmpeg full decode and corruption test passed. An independent local python-pptx 1.0.2 fixture reopened an authored rectangular shape with Korean text and an authored chart with series values 100 and 75. This covers structural access. A Pillow 13.0.0 fixture resized a constant 640 × 360 RGBA raster to 320 × 180. Nearest-neighbor preserved `(31, 67, 113, 127)` exactly. Lanczos yielded `(30, 66, 112, 127)` on the same input, so resampling and alpha fidelity need explicit acceptance. Runtime installation, other converter-specific findings, Korean OCR, STT/TTS models and GPU workloads have their own acceptance gates.
 
 ## Upstream references
 
