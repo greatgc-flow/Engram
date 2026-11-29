@@ -116,7 +116,7 @@ def _launch_child(root, series, payload=None):
 
 def run(ctx):
     parser = cli_help.CliParser("python")
-    parser.add_argument("action", nargs="?", choices=("list", "where", "doctor", "run", "use", "install", "update", "pin", "unpin", "rebind", "rollback-app"))
+    parser.add_argument("action", nargs="?", choices=cli_help.PYTHON_ACTIONS)
     parser.add_argument("series", nargs="*")
     parser.add_argument("--all-supported", action="store_true")
     parser.add_argument("--offline", action="store_true")
@@ -133,6 +133,9 @@ def run(ctx):
     parser.add_argument("--probe")
     parser.add_argument("--apply", action="store_true")
     argv = ctx.get("args", [])
+    if cli_help.wants_python_action_help(argv):
+        cli_help.print_verb_help("python")
+        return {"status": "success", "exit_code": 0, "quiet": True}
     root = Path(ctx["sys_dir"]).absolute()
     if argv[:1] == ["run"]:
         code = _run_child(root, argv, parser)
@@ -206,7 +209,7 @@ def run(ctx):
         parser.error("Installation and update flags require those actions.")
     max_series = {"list": 0, "where": 1, "doctor": 1, "use": 1, "pin": 1, "unpin": 0}
     if args.action not in max_series or len(args.series) > max_series[args.action]:
-        parser.error("expected list, where, doctor, run, use, install, update, pin, or unpin")
+        parser.error("expected a listed Python action with its documented arguments")
     if args.action == "pin" and not args.series:
         parser.error("pin requires an installed Python series")
     if args.action == "use":

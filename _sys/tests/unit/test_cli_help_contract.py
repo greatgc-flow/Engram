@@ -295,6 +295,15 @@ def test_help_verb_equals_verb_help_file(cmd_root, verb):
     assert proc.stdout.replace("\r\n", "\n") == _text(verb)
 
 
+@pytest.mark.parametrize("action", cli_help.PYTHON_ACTIONS)
+def test_python_action_help_works_without_setup(cmd_root, action):
+    (cmd_root / "_sys" / "env" / "python" / "python.exe").unlink()
+    (cmd_root / "_sys" / "core" / "dispatch.bat").unlink()
+    proc = _engram(cmd_root, "python", action, "--help")
+    assert proc.returncode == 0
+    assert proc.stdout.replace("\r\n", "\n") == _text("python")
+
+
 def test_help_unknown_topic_suggests_and_exits_2(cmd_root):
     proc = _engram(cmd_root, "help", "tidyy")
     assert proc.returncode == 2

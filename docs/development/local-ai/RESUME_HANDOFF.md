@@ -109,3 +109,18 @@ packages from other repositories.
   Production catalog and signed apply are open in [#176](https://github.com/greatgc-flow/Engram/pull/176).
   Its exact [follow-up Windows CI](https://github.com/greatgc-flow/Engram/actions/runs/46268013496/job/141364415302)
   passed 2,833 tests, 173 subtests and the native Python transfer receipts.
+
+## Cross-package CLI review
+
+The Engram overview still lists all 16 public verbs. Its workflows use
+individual Windows CMD invocations and distinguish local reports, package
+update scope and standalone application commands. `engram python ACTION
+--help` prints static help before setup. Python arguments after `--` still
+go directly to the child, including `--help`. The command reference includes
+the Python group entry and examples for both paths.
+
+ContentFlow and the AI pack have independent application entry points. Review
+their updated command summaries and compatibility forms in the ContentFlow
+CLI review branch. Engram's public verbs and managed package selectors keep
+their existing spellings. Use the paired draft receipts for exact native
+verification.

@@ -14,6 +14,7 @@ Every command belongs to exactly one group.
 |---|---|---|
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
+| Daily use | [`engram python`](#engram-python) | Manage and select local Python runtimes |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
 | Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
@@ -37,7 +38,13 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | I want to... | Run |
 |---|---|
 | Start working in a folder | `engram open PATH` (or just `engram`) |
-| Keep Engram, the runtimes and the AI CLIs current | `engram update` (add `--yes` to skip the prompt) |
+| Check available updates and managed app pack status | `engram update --check` |
+| Apply Engram and tool updates | `engram update` (add `--yes` to skip the prompt) |
+| Check updates outside the app pack scope | `engram update --check --without-pack` |
+| Select or inspect a local Python runtime | `engram python --help` |
+| View local media reports | `engram media --help` |
+| Run media processing when ContentFlow is installed | `contentflow media --help` |
+| Check a provider when the Local AI app is installed | `engram-ai --help` |
 | Update only some tools | `engram update --only claude,codex,agy --yes` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
@@ -190,7 +197,7 @@ Description:
   Unscoped update checks known managed app pack state by default. Pack state
   without a trusted update catalog is listed under "Not checked".
   --without-pack excludes that scope from the unscoped update.
-  Python, venv and packages need their own -o invocation, without tool names.
+  Use --only packages for Python libraries in the managed venv.
   Anything that cannot be checked is listed under "Not checked" and is never
   counted as up to date. Unlike tidy/repair, update is plan + prompt rather
   than dry-run + --apply: --yes is what skips the prompt.
@@ -282,7 +289,7 @@ Options:
                    Core cache hits show the UTC check time (or unknown),
                    including when no core update is available.
   --only, -o LIST  Update only these components, comma- or space-separated;
-                   aliases cc, cx, ag work (default: everything)
+                   aliases cc, cx, ag work (default: unscoped update)
   --without-pack   Exclude managed app packs from an unscoped update
                    (default: off).
   --allow-major-runtime-upgrade
@@ -309,6 +316,7 @@ Examples:
   engram update
   engram update --yes
   engram update --check
+  engram update --check --without-pack
   engram update --only claude,codex,agy --yes
   engram update --only python --yes
   engram update --only python-versions --offline --check --json
@@ -347,7 +355,8 @@ Bootstrap installs only the validated `runtimes.json` pin. Its newer-version not
 ```text
 engram python - manage local Python runtimes
 
-Usage: engram python list [--json]
+Usage: engram python ACTION --help
+       engram python list [--json]
        engram python where [3.MINOR] [--json]
        engram python where --app NAME [--json]
        engram python doctor [3.MINOR] [--scan-processes] [--backup ZIP]
@@ -371,9 +380,10 @@ Description:
   images. Explicit same-installation backups can also report a protected
   build. This is a partial observation. Other references remain unknown.
   Run launches that interpreter from the caller's directory and forwards
-  everything after -- as Python arguments. Without a series, run selects the
-  legacy venv unless the project has an exact Python pin. A different series
-  request conflicts with that pin. Install adds stable Windows x64 builds. It
+  everything after -- as Python arguments, including --help. Without a
+  series, run uses the legacy venv unless the project has an exact Python
+  pin. A different series request conflicts with that pin. Install adds
+  stable Windows x64 builds. It
   previews the candidates, asks for confirmation and checks each runtime
   in an isolated test venv before publishing the registry.
   Update checks installed extra series for newer compatible patches. The
@@ -418,6 +428,8 @@ Examples:
   engram python where --app demo --json
   engram python doctor --scan-processes --json
   engram python doctor --backup D:\backups\runtime.zip --json
+  engram python run --help
+  engram python run 3.14 -- --help
   engram python run 3.14 -- -m venv .venv
   engram python install 3.14 3.13 --dry-run
   engram python use 3.14
@@ -554,7 +566,8 @@ Usage: engram media INVENTORY (--output FILE | --watch-reports DIR) [options]
 Description:
   Render an offline HTML snapshot or open a foreground loopback view of
   published local converter reports, with file outcomes and exceptions.
-  Conversion, model installation and GPU activation are separate operations.
+  Use contentflow media --help for OCR, transcription and speech synthesis
+  when the ContentFlow app is installed. This report reads local evidence.
 
 Options:
   --output FILE             New offline HTML file (default: none).

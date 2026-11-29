@@ -1,6 +1,7 @@
 engram python - manage local Python runtimes
 
-Usage: engram python list [--json]
+Usage: engram python ACTION --help
+       engram python list [--json]
        engram python where [3.MINOR] [--json]
        engram python where --app NAME [--json]
        engram python doctor [3.MINOR] [--scan-processes] [--backup ZIP]
@@ -24,9 +25,10 @@ Description:
   images. Explicit same-installation backups can also report a protected
   build. This is a partial observation. Other references remain unknown.
   Run launches that interpreter from the caller's directory and forwards
-  everything after -- as Python arguments. Without a series, run selects the
-  legacy venv unless the project has an exact Python pin. A different series
-  request conflicts with that pin. Install adds stable Windows x64 builds. It
+  everything after -- as Python arguments, including --help. Without a
+  series, run uses the legacy venv unless the project has an exact Python
+  pin. A different series request conflicts with that pin. Install adds
+  stable Windows x64 builds. It
   previews the candidates, asks for confirmation and checks each runtime
   in an isolated test venv before publishing the registry.
   Update checks installed extra series for newer compatible patches. The
@@ -71,6 +73,8 @@ Examples:
   engram python where --app demo --json
   engram python doctor --scan-processes --json
   engram python doctor --backup D:\backups\runtime.zip --json
+  engram python run --help
+  engram python run 3.14 -- --help
   engram python run 3.14 -- -m venv .venv
   engram python install 3.14 3.13 --dry-run
   engram python use 3.14

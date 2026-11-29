@@ -13,7 +13,7 @@ Description:
   Unscoped update checks known managed app pack state by default. Pack state
   without a trusted update catalog is listed under "Not checked".
   --without-pack excludes that scope from the unscoped update.
-  Python, venv and packages need their own -o invocation, without tool names.
+  Use --only packages for Python libraries in the managed venv.
   Anything that cannot be checked is listed under "Not checked" and is never
   counted as up to date. Unlike tidy/repair, update is plan + prompt rather
   than dry-run + --apply: --yes is what skips the prompt.
@@ -105,7 +105,7 @@ Options:
                    Core cache hits show the UTC check time (or unknown),
                    including when no core update is available.
   --only, -o LIST  Update only these components, comma- or space-separated;
-                   aliases cc, cx, ag work (default: everything)
+                   aliases cc, cx, ag work (default: unscoped update)
   --without-pack   Exclude managed app packs from an unscoped update
                    (default: off).
   --allow-major-runtime-upgrade
@@ -132,6 +132,7 @@ Examples:
   engram update
   engram update --yes
   engram update --check
+  engram update --check --without-pack
   engram update --only claude,codex,agy --yes
   engram update --only python --yes
   engram update --only python-versions --offline --check --json

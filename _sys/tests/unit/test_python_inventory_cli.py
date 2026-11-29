@@ -104,3 +104,12 @@ def test_run_requires_unambiguous_selector_and_child_boundary(tmp_path, args):
     with pytest.raises(SystemExit) as exc:
         python_cli.run({"sys_dir": tmp_path, "args": args})
     assert exc.value.code == 2
+
+
+def test_run_help_does_not_select_an_interpreter(tmp_path, capsys):
+    from core import cli_help, python_cli
+
+    result = python_cli.run({"sys_dir": tmp_path, "args": ["run", "--help"]})
+    assert result["exit_code"] == 0
+    assert capsys.readouterr().out == cli_help.help_text("python")
+    assert not list(tmp_path.iterdir())

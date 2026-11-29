@@ -74,16 +74,20 @@ if /i "%~2"=="-h" goto :verb_help_out
 if /i "%~2"=="--help" goto :verb_help_out
 if /i "%~2"=="/?" goto :verb_help_out
 if /i "%~2"=="help" goto :verb_help_out
-if /i "%_HELPVERB%"=="menu" (
-    if /i "%~3"=="-h" goto :menu_help_out
-    if /i "%~3"=="--help" goto :menu_help_out
-    if /i "%~3"=="/?" goto :menu_help_out
-    if /i "%~3"=="help" goto :menu_help_out
+if /i "%_HELPVERB%"=="menu" goto :action_help_check
+if /i "%_HELPVERB%"=="python" (
+    for %%A in (list where doctor run use install update pin unpin rebind rollback-app) do if /i "%~2"=="%%A" goto :action_help_check
 )
 goto :verb_help_done
-:menu_help_out
+:action_help_check
+if /i "%~3"=="-h" goto :action_help_out
+if /i "%~3"=="--help" goto :action_help_out
+if /i "%~3"=="/?" goto :action_help_out
+if /i "%~3"=="help" goto :action_help_out
+goto :verb_help_done
+:action_help_out
 if not "%~4"=="" goto :usage_surplus
-call :print_help_file menu
+call :print_help_file %_HELPVERB%
 exit /b 0
 :verb_help_out
 if not "%~3"=="" goto :usage_surplus

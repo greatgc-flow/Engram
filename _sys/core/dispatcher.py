@@ -204,6 +204,9 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
         action = extra_args[0].lower() if extra_args else "status"
         # engram.cmd validates the action and rejects extras once, before setup.
         cmd, extra_args = "menu-" + action, []
+    if cmd == "python" and cli_help.wants_python_action_help(extra_args):
+        cli_help.print_verb_help("python")
+        return
     dispatch_path = sys_dir / "dispatch.json"
     if not dispatch_path.exists():
         print(f"[Error] dispatch.json not found: {dispatch_path}")
