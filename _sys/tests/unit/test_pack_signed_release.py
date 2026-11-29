@@ -356,6 +356,12 @@ def test_packaged_core_uninstall_then_restore_from_external_bundle(tmp_path, sig
 
     base = tmp_path / "old 설치 & core"
     old = extract_fixture(base)
+    retained_layout = {
+        path.relative_to(base): sha256(path.read_bytes()).hexdigest()
+        for path in (old / "limitations.json", *(old / "extensions").rglob("*"))
+        if path.is_file()
+    }
+    assert len(retained_layout) > 1
     policy, descriptor = policy_and_descriptor(signing)
     program = b"""from pathlib import Path
 import sqlite3
@@ -425,10 +431,15 @@ with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
             pass
         if status == "IN_PROGRESS":
             sleep(0.05)
-    assert status == "COMPLETED" and not base.exists(), (status, removed.stdout, removed.stderr)
+    assert status == "COMPLETED", (status, removed.stdout, removed.stderr)
+    remaining = {path.relative_to(base): sha256(path.read_bytes()).hexdigest()
+                 for path in base.rglob("*") if path.is_file()}
+    assert remaining == retained_layout
 
     # The replacement receives only the release and verified external archive.
+    base.rename(quarantine / "retained core layout")
     quarantine.rename(tmp_path / "unavailable original fixture")
+    assert not base.exists()
     clean = extract_fixture(tmp_path / "replacement 복구")
     restore_retired_data(clean, descriptor, release, backup, receipt["sha256"], policy=policy, now=NOW)
     install_signed(clean, descriptor, 0, "runtime-a", release, policy=policy, now=NOW)
