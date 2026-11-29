@@ -503,6 +503,10 @@ def test_updater_core_staging_a_and_b_bang_root(monkeypatch, capsys, tmp_path):
     args = popen_called_with[0]
     assert "powershell.exe" in args
     assert "-File" in args
+    plan = next((special_root / "_sys/data/temp/core-update").glob("*/plan.json"))
+    payload = json.loads(plan.read_text(encoding="utf-8"))
+    assert payload["current_version"] == "1.0.0"
+    assert payload["target_version"] == "9.9.9"
 def test_updater_core_channel_winget(monkeypatch, capsys, tmp_path):
     import core.updater as updater
     import os
