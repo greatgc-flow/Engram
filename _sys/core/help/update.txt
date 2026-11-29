@@ -1,6 +1,7 @@
 engram update - check for and apply updates
 
-Usage: engram update [--yes] [--check | --dry-run] [--refresh] [--only NAMES | --without-pack]
+Usage: engram update [--yes] [--check | --dry-run] [--refresh]
+                     [--only NAMES | --without-pack]
        engram update --only python|venv|packages [options]
        engram update --only python-versions [--check | --dry-run | --yes]
                      [--offline] [--json]
@@ -105,6 +106,7 @@ Options:
                    including when no core update is available.
   --only, -o LIST  Update only these components, comma- or space-separated;
                    aliases cc, cx, ag work (default: everything)
+  --without-pack   Exclude managed app packs from an unscoped update.
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
