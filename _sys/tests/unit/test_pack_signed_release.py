@@ -275,6 +275,23 @@ def test_retired_fixture_recovery_export_and_clean_restore(tmp_path, signing, mo
     assert receipt["sha256"] == sha256(original).hexdigest()
     with ZipFile(archive) as bundle:
         assert set(bundle.namelist()) == {"recovery.json", "data/workspace.db", "workspaces/project.txt"}
+    from optional_pack_release import quarantine_retired_program
+
+    quarantine = quarantine_retired_program(old, descriptor, 2, release, policy=policy, now=NOW)
+    program = old / quarantine["path_rel"] / "bin/app.py"
+    quarantined_archive = tmp_path / "quarantined recovery.zip"
+    verified = program.read_bytes()
+    program.write_bytes(verified + b"changed")
+    with pytest.raises(ValueError, match="release bytes changed"):
+        export_retired_data(old, descriptor, release, quarantined_archive, policy=policy, now=NOW)
+    assert not quarantined_archive.exists()
+    program.write_bytes(verified)
+    exported = export_retired_data(old, descriptor, release, quarantined_archive, policy=policy, now=NOW)
+    assert exported["release_sha256"] == receipt["release_sha256"]
+    with ZipFile(quarantined_archive) as moved_bundle, ZipFile(archive) as original_bundle:
+        assert {name: moved_bundle.read(name) for name in moved_bundle.namelist()} == {
+            name: original_bundle.read(name) for name in original_bundle.namelist()}
+
     with pytest.raises(ValueError, match="ordinary file"):
         restore_retired_data(clean, descriptor, release, tmp_path, receipt["sha256"], policy=policy, now=NOW)
     archive.write_bytes(original + b"changed")
