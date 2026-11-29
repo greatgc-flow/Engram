@@ -382,8 +382,9 @@ with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
 
     host, temporary = tmp_path / "host", tmp_path / "handoff temp"
     temporary.mkdir()
-    env = os.environ | {"TEMP": str(temporary), "LOCALAPPDATA": str(host), "PYTHONIOENCODING": "utf-8"}
-    command = [sys.executable, "-I", "-B", str(old / "core" / "dispatcher.py"), "uninstall", "--apply", "--yes"]
+    env = os.environ | {"TEMP": str(temporary), "LOCALAPPDATA": str(host)}
+    command = [sys.executable, "-I", "-B", "-X", "utf8", str(old / "core" / "dispatcher.py"),
+               "uninstall", "--apply", "--yes"]
     denied = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=35)
     assert denied.returncode == 1 and b"optional package recovery state" in denied.stdout
     assert (base / "Engram.exe").is_file() and not host.exists()

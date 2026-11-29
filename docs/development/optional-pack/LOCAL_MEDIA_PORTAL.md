@@ -121,6 +121,16 @@ OMP_THREAD_LIMIT=1 tesseract korean-clean.png stdout --tessdata-dir ./tessdata -
 
 Three runs measured 29 MiB rounded peak child RSS and 192–215 ms wall time. An illustrative receipt used one CPU thread, one rounded wall second and stdout. The planner returned `OPT_IN` by default, `CPU_CANDIDATE` for the enabled exact clean hash, `NEEDS_LOCAL_PROOF` for the low-resolution hash and `RESOURCE_LIMIT` at 28 MiB. The observation covers the named Linux executable and two samples. Windows packaging, the complete dependency closure, real scanned pages and OCR dispatch require separate verification.
 
+### Korean rule-based speech on a Linux CPU
+
+The Debian [eSpeak NG 1.52.0 packages](https://packages.debian.org/trixie/espeak-ng) and companion libraries were verified against Debian's SHA-256 values and extracted into a disposable directory. With socket creation denied, the `ko` voice read two synthetic Korean sentences from UTF-8 stdin into separate 22,050 Hz, 16-bit mono WAV files. Each repeated run produced the same bytes as its first output. FFmpeg decoded both files to completion. Selecting an absent voice returned exit 1. Six isolated repeats took 21–46 ms each, including the process launcher.
+
+```sh
+printf '%s' '안녕하세요. 한국어 음성 검증입니다.' | espeak-ng -v ko -s 155 -b 1 --stdin -w korean.wav
+```
+
+The existing `rule-speech` planner selected the supplied exact CPU canary and refused it below the supplied RAM budget. This records deterministic audio generation and format integrity. Korean intelligibility, pronunciation, Windows packaging and production dispatch still need qualification.
+
 ### Other tools and acceptance
 
 - Reuse ContentFlow's verified CPU fixture before onboarding native Windows codecs. FFmpeg options determine the actual redistribution terms. Pin executable and companion tools, build configuration, notices and font identity. Prefer bounded local input/protocol allowlists.
