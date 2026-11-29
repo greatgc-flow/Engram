@@ -223,7 +223,8 @@ def _steps(package, registry_step=None, *, removing=False):
 
 
 def publish(root, descriptor, expected_revision, runtime_id, archive, digest, *,
-            registry_proposal=None, crash_after=None, reuse_retained=False, verify_artifact=None):
+            registry_proposal=None, crash_after=None, reuse_retained=False, verify_artifact=None,
+            _check_current=None):
     package = descriptor.package_id
     if (type(expected_revision) is not int or not 0 <= expected_revision < 2**53 - 1
             or not isinstance(runtime_id, str) or not _ID.fullmatch(runtime_id)):
@@ -242,16 +243,21 @@ def publish(root, descriptor, expected_revision, runtime_id, archive, digest, *,
         _check_journal(root)
         _guard_idle(root, package)
         observed, before = _current(root, package)
+        if _check_current is not None:
+            _check_current(observed, before)
         previous = json.loads(before[0]) if before is not None else {}
         retained = before is not None and observed is None
         if previous.get("revision", 0) != expected_revision:
             raise ValueError("fixture generation conflict")
         if retained and (reuse_retained is not True or previous["retired_sha256"] != sha):
             raise ValueError("fixture reinstall requires explicit reuse with the exact retained program")
+        binding = next_binding
         if previous.get("registered") and registry_proposal is None:
-            raise ValueError("registered package publication requires an exact registry proposal")
+            if _check_current is None or observed is None or observed[1] != runtime_id:
+                raise ValueError("registered package publication requires an exact registry proposal")
+            binding = next_binding | {"registered": True}
         data = {"package": package, "before": before or [None, None],
-                "after": [_wire(next_binding), _wire(next_binding | {"sha256": sha})],
+                "after": [_wire(binding), _wire(binding | {"sha256": sha})],
                 "payload": raw.hex(), "sha256": sha}
         if registry_proposal is not None:
             revision, document = registry_proposal

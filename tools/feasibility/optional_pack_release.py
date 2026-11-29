@@ -54,6 +54,9 @@ class AdmittedRelease:
     package: str
     policy: TrustPolicy
     members: tuple[tuple[str, bytes], ...]
+    version: tuple[int, int, int]
+    profile: str
+    schema_bounds: tuple[int, int]
 
 
 def _need(condition, message):
@@ -195,7 +198,9 @@ def admit(descriptor, policy, manifest, signature, archive, manifest_sha256, now
     except (BadZipFile, RuntimeError, NotImplementedError) as exc:
         raise ValueError("invalid release archive") from exc
     return AdmittedRelease(digest, doc["app_entry_rel"], doc["adapter_entry_rel"],
-                           descriptor.package_id, policy, tuple(sorted(members)))
+                           descriptor.package_id, policy, tuple(sorted(members)),
+                           tuple(map(int, doc["version"].split("."))), doc["profile"],
+                           (doc["read_schema_min"], doc["read_schema_max"]))
 
 
 def stage(release, root):
@@ -287,7 +292,7 @@ def _admitted(root, descriptor, release, policy, now):
 
 
 def install_signed(root, descriptor, expected_revision, runtime_id, release, *, policy, now,
-                   registry_proposal=None, crash_after=None, reuse_retained=False):
+                   registry_proposal=None, crash_after=None, reuse_retained=False, _check_current=None):
     """Stage only an admitted release and publish its manifest digest through the existing journal."""
     def materialize():
         generation = _admitted(root, descriptor, release, policy, now)
@@ -303,7 +308,7 @@ def install_signed(root, descriptor, expected_revision, runtime_id, release, *, 
     raw = marker.getvalue()
     return publish(root, descriptor, expected_revision, runtime_id, raw, sha256(raw).hexdigest(),
                    registry_proposal=registry_proposal, crash_after=crash_after,
-                   reuse_retained=reuse_retained, verify_artifact=materialize)
+                   reuse_retained=reuse_retained, verify_artifact=materialize, _check_current=_check_current)
 
 
 def remove_signed(root, descriptor, expected_revision, release, *, policy, now, crash_after=None):

@@ -705,6 +705,7 @@ def test_signed_third_package_shares_runtime_without_changing_other_consumers(tm
     from core import env_manifest, python_registry
     from optional_pack_group import initialize_fixture
     from optional_pack_release import admit, install_signed, launch_signed, remove_signed
+    from optional_pack_updates import UpdateSource, apply_update, preview_updates
 
     root = tmp_path / "three package fixture"
     root.mkdir()
@@ -733,9 +734,9 @@ def test_signed_third_package_shares_runtime_without_changing_other_consumers(tm
                                    "artifact_ref": "fixture-base", "executable_rel": shared_rel,
                                    "state": "ACTIVE", "owner": "engram"}
 
-    def admitted(descriptor, label):
+    def admitted(descriptor, label, version="0.1.0"):
         doc, artifact = build_release({"bin/app.py": f"print({label!r})".encode("ascii")})
-        doc.update(package_id=descriptor.package_id, profile=descriptor.default_profile)
+        doc.update(package_id=descriptor.package_id, profile=descriptor.default_profile, version=version)
         raw = wire(doc)
         return admit(descriptor, policy, raw, signing[2](raw), artifact, sha256(raw).hexdigest(), NOW)
 
@@ -758,10 +759,13 @@ def test_signed_third_package_shares_runtime_without_changing_other_consumers(tm
         assert launch_signed(root, descriptor, release, exe, pinned, **trust).strip() == owner.encode("ascii")
 
     gamma, = [row for row in descriptors if row.package_id == "gamma"]
-    updated = admitted(gamma, "gamma updated")
-    registry["revision"] += 1
-    assert install_signed(root, gamma, 1, build_id, updated, registry_proposal=(3, registry),
-                          **trust)["phase"] == "COMMITTED"
+    updated = admitted(gamma, "gamma updated", "0.1.1")
+    source = UpdateSource(gamma, releases["gamma"], updated, 1)
+    plan, = preview_updates(root, (source,), now=NOW)
+    assert plan["status"] == "READY" and len(plan["runtime_binding_sha256"]) == 64
+    before = python_registry.registry_path(root).read_bytes()
+    assert apply_update(root, source, plan, approved_sha256=plan["plan_sha256"], now=NOW)["phase"] == "COMMITTED"
+    assert python_registry.registry_path(root).read_bytes() == before
     assert launch_signed(root, gamma, updated, exe, pinned, **trust).strip() == b"gamma updated"
     assert remove_signed(root, gamma, 2, updated, **trust)["phase"] == "COMMITTED"
     after = python_registry.inventory(root)["registry"]
