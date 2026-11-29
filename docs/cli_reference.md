@@ -940,6 +940,7 @@ Description:
   list. --purge-data additionally asks you to type the folder name, even with
   --yes. It refuses if a link under a target points outside the folder. The
   actual deletion is done by a helper that waits for Engram to exit.
+  Optional package recovery state blocks uninstall before files are removed.
   --apply is accepted for consistency with other verbs and changes nothing.
 
 Options:
