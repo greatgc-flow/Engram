@@ -9,7 +9,7 @@ _SYS_DIR = find_root(__file__)
 if str(_SYS_DIR) not in sys.path:
     sys.path.insert(0, str(_SYS_DIR))
 
-from core import updater
+from core import env_lock, env_ops, updater
 from checks import check_tool_updates
 
 
@@ -233,6 +233,83 @@ def test_updater_run_deploy_failure(monkeypatch):
     
     res = updater.run({"args": ["--yes"]})
     assert res == {"status": "incomplete", "detail": "applied but deploy failed"}
+
+
+@pytest.fixture
+def bare_update(tmp_path, monkeypatch):
+    from core import layout_migration, version_resolver
+
+    sys_dir = tmp_path / "_sys"
+    monkeypatch.setattr(updater, "_SYS_DIR", sys_dir)
+    monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
+    monkeypatch.setattr(layout_migration, "supported_layout", lambda *a: True)
+    monkeypatch.setattr(updater.provisioner, "load_json_with_fallback", lambda *a: {})
+    monkeypatch.setattr(updater, "check_components", lambda *a: {})
+    monkeypatch.setattr(version_resolver, "resolve_latest", lambda **k: {"status": "discovery_unavailable"})
+    monkeypatch.setattr(check_tool_updates, "run", lambda **k: {
+        "artifact_dir": str(tmp_path / "proposal"),
+        "updates_discovered": [{"tool": "A", "section": "tools", "current_version": "1", "latest_version": "2"}],
+    })
+    return sys_dir
+
+
+def test_bare_update_keeps_preview_available_and_refuses_apply_with_live_lease(bare_update, monkeypatch):
+    def unexpected_apply(*args, **kwargs):
+        pytest.fail("a conflicting operation must prevent declaration writes")
+
+    monkeypatch.setattr(check_tool_updates, "apply_proposal", unexpected_apply)
+    with env_lock.guard(bare_update, "runtime-install"):
+        assert updater.run({"args": ["--dry-run"]})["status"] == "success"
+        result = updater.run({"args": ["--yes"]})
+        assert result["exit_code"] == 14
+        assert "runtime-install" in result["detail"]
+
+
+def test_bare_update_preserves_a_pending_runtime_journal(bare_update, monkeypatch):
+    def unexpected_apply(*args, **kwargs):
+        pytest.fail("a pending journal must prevent declaration writes")
+
+    monkeypatch.setattr(check_tool_updates, "apply_proposal", unexpected_apply)
+    with pytest.raises(env_ops.SimulatedCrash):
+        env_ops.execute(bare_update, "runtime-install", [env_ops.Step("test-step", lambda ctx: None)],
+                        crash_after="test-step")
+    journal = env_ops.journal_path(bare_update)
+    before = journal.read_bytes()
+    assert env_lock.inspect(bare_update)["state"] == "free"
+    result = updater.run({"args": ["--yes"]})
+    assert result["exit_code"] == 14
+    assert "engram repair --resume" in result["detail"]
+    assert journal.read_bytes() == before
+    assert env_lock.inspect(bare_update)["state"] == "free"
+
+
+def test_bare_update_holds_runtime_lease_until_deploy_returns(bare_update, monkeypatch):
+    from core import layout_migration
+
+    observed = []
+
+    def under_lease(phase):
+        assert env_lock.inspect(bare_update)["state"] == "held"
+        with pytest.raises(env_lock.EnvLockBusy):
+            env_lock.acquire(bare_update, "interleaving-runtime-install")
+        observed.append(phase)
+
+    def apply(*args, **kwargs):
+        under_lease("declarations")
+        return 0, {}
+
+    def deploy(ctx):
+        under_lease("deploy")
+        return {"status": "error", "detail": "fixture failure"}
+
+    monkeypatch.setattr(check_tool_updates, "apply_proposal", apply)
+    monkeypatch.setattr(layout_migration, "update_layout", lambda ctx: {"status": "success"})
+    monkeypatch.setattr(updater.provisioner, "deploy", deploy)
+    result = updater.run({"args": ["--yes"]})
+    assert result["status"] == "incomplete"
+    assert observed == ["declarations", "deploy"]
+    assert env_lock.inspect(bare_update)["state"] == "free"
+
 
 def test_updater_run_declined_prompt(monkeypatch):
     """a declined prompt (monkeypatch input to 'n') does NOT call apply_proposal and returns success."""

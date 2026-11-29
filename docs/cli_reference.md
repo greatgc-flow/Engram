@@ -68,6 +68,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
   the environment lock and write a crash-safe journal (`_sys/data/state/env-op.journal.jsonl`). If one is
   interrupted, every command except `help`, `version`, `doctor`, `isolation`, `repair`, `relocate` and `snapshots`
   refuses with exit 14 until you run `engram repair --resume` or `--rollback`.
+  Core and tool update apply also holds the environment lock in the updater process.
   `snapshots` stays usable for list/show/pin/unpin and the restore preview (`--dry-run` wins over `--apply`), but
   `snapshots restore --apply` also refuses with exit 14 (#112). Order: name/kind errors (exit 11) first, then the open
   journal (exit 14, checked again under the lock), then the environment lock (busy: exit 11); it never overwrites an existing target. `tidy` skips backups while the lock is held or a journal is open.
@@ -108,7 +109,7 @@ exists, and a pointer to the right help (`Run 'engram <command> --help' for usag
 | 11 | precondition failed, nothing was changed (also: no terminal and no `--yes`; `tidy --purge-legacy` refused by the lock or the running interpreter) |
 | 12 | verification failed and the change was rolled back |
 | 13 | rollback failed |
-| 14 | an unfinished operation (journal) blocks the request |
+| 14 | an unfinished operation (journal) blocks the request, or the environment lock blocks core and tool update apply |
 
 The initialization-failure meaning is common to commands that require setup. Each command adds its specific
 exit-code meanings below.
@@ -193,6 +194,8 @@ Description:
   dry-run by default, --yes applies) and cannot be mixed with tool names.
   python-versions alone uses the extra Python patch planner. It includes all
   registered extra series. The default is a preview and --yes applies.
+  Core and tool apply uses the shared environment lock. Exit 14 means
+  another operation holds it or environment recovery is pending.
   Online checks already fetch fresh metadata. Offline mode uses the local
   archive cache and the reviewed pins; --refresh requires online mode.
   --latest requires --only python or --only nodejs and defaults to a dry-run

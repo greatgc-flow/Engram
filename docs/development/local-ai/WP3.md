@@ -42,7 +42,15 @@ This component scope can follow the usual Engram relocation when a portable inst
 
 ## Extra Python as a scoped Engram update
 
-`engram update --only python-versions --offline --check --json` invokes the same patch planner as `engram python update` for all registered extra series. A preview is the default. Apply with `--yes`. The check has no install side effects, even when combined with `--yes`. Mixed component scopes and unsupported version overrides fail before discovery. With no registered series, the planner returns an empty plan without contacting the providers. The legacy default continues to use `engram update --only python`. Combined bare update and detached core handoff participation remain open in T69.
+`engram update --only python-versions --offline --check --json` invokes the same patch planner as `engram python update` for all registered extra series. A preview is the default. Apply with `--yes`. The check has no install side effects, even when combined with `--yes`. Mixed component scopes and unsupported version overrides fail before discovery. With no registered series, the planner returns an empty plan without contacting the providers. The legacy default continues to use `engram update --only python`.
+
+Core and tool updates acquire the shared environment lock after approval and
+before declaration changes. The updater checks for pending recovery while it
+holds the lock and returns 14 if recovery is required or another operation owns
+the lock. The lock covers in-process layout maintenance, tool deployment and
+staging through handoff. Discovery and preview retain their existing behavior.
+Combined bare update of the extra series and lock ownership in the detached
+core helper remain open in T69.
 
 ## Scoped Python runtime metadata backup
 

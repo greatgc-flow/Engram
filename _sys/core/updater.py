@@ -7,6 +7,7 @@ import sys
 import shutil
 import json
 import textwrap
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from root import bootstrap_root_package, find_root  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
 from checks import check_tool_updates
-from core import cli_help, provisioner
+from core import cli_help, env_lock, env_ops, provisioner
 from core.doctor import check_components
 
 
@@ -121,6 +122,11 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
 
 
 def run(ctx: dict[str, Any]) -> dict[str, Any]:
+    with ExitStack() as lifecycle:
+        return _run_update(ctx, lifecycle)
+
+
+def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     args_list = ctx.get("args", [])
     try:
         args = _parse_args(args_list)
@@ -556,6 +562,16 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
         if choice.strip().lower() != "y":
             print(f"\nUpdate declined.")
             sys.exit(3)
+
+    try:
+        lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
+        active = env_ops.active_journal(sys_dir)
+        if active is not None:
+            raise env_ops.JournalError(
+                f"Environment operation {active['op_id']} requires recovery. "
+                "Run engram repair --resume or engram repair --rollback.")
+    except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+        return {"status": "failed", "detail": str(exc), "exit_code": 14}
 
     print("\nApplying declarations...")
     exit_code, apply_result = check_tool_updates.apply_proposal(
