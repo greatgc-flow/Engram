@@ -461,3 +461,77 @@ def test_verified_retired_program_only_is_quarantined_and_can_be_reinstalled(tmp
     assert launch_signed(root, descriptor, release, exe, sha256(exe.read_bytes()).hexdigest(),
                          **trust).strip() == b"retained fixture"
     assert (kept / "bin/app.py").read_bytes() == script
+
+
+def test_signed_third_package_shares_runtime_without_changing_other_consumers(tmp_path, signing):
+    from core import env_manifest, python_registry
+    from optional_pack_group import initialize_fixture
+    from optional_pack_release import admit, install_signed, launch_signed, remove_signed
+
+    root = tmp_path / "three package fixture"
+    root.mkdir()
+    initialize_fixture(root)
+    env_manifest.write_manifest(root, {"schema_version": 1, "install_id": "three-packages",
+                                       "root": {"physical": str(root), "logical": str(root)}})
+    fixtures = REPO / "_sys/tests/fixtures/optional-pack"
+    descriptors = load_fixtures([fixtures / f"{name}.descriptor.json" for name in ("ai", "cf", "gamma")])
+    policy, _ = policy_and_descriptor(signing)
+    trust = {"policy": policy, "now": NOW}
+    exe = Path(sys.executable).resolve()
+    pinned = sha256(exe.read_bytes()).hexdigest()
+    build_id = "shared-build"
+    shared_rel = f"env/python-versions/3.14/{build_id}/python.exe"
+    shared = root / shared_rel
+    shared.parent.mkdir(parents=True)
+    shared.write_bytes(b"retained shared interpreter fixture")
+    registry = {"schema_version": "1.0", "revision": 0, "installation_id": "three-packages",
+                "default_binding": "legacy-default", "series": {}, "builds": {}, "environments": {},
+                "bindings": {"legacy-default": {"kind": "legacy", "executable_rel": "env/venv/Scripts/python.exe"}},
+                "external_refs": [], "rollback_refs": [], "vendor_exceptions": []}
+    registry["series"]["3.14"] = {"channel": "stable", "active_build": build_id, "policy": "compatible_patch"}
+    registry["builds"][build_id] = {"implementation": "cpython", "series": "3.14", "version": "3.14.10",
+                                   "abi": "cp314", "arch": "win_amd64", "provider": "fixture",
+                                   "flavor": "full", "sha256": sha256(shared.read_bytes()).hexdigest(),
+                                   "artifact_ref": "fixture-base", "executable_rel": shared_rel,
+                                   "state": "ACTIVE", "owner": "engram"}
+
+    def admitted(descriptor, label):
+        doc, artifact = build_release({"bin/app.py": f"print({label!r})".encode("ascii")})
+        doc.update(package_id=descriptor.package_id, profile=descriptor.default_profile)
+        raw = wire(doc)
+        return admit(descriptor, policy, raw, signing[2](raw), artifact, sha256(raw).hexdigest(), NOW)
+
+    releases, workspaces = {}, {}
+    for index, descriptor in enumerate(descriptors):
+        owner = descriptor.package_id
+        release = releases[owner] = admitted(descriptor, owner)
+        env_id = f"{owner}-env"
+        registry["revision"] = index + 1
+        registry["environments"][env_id] = {"owner": owner, "generation": 1, "build_id": build_id,
+                                               "root_rel": f"env/python-envs/{owner}/{env_id}",
+                                               "lock_ref": f"{owner}-lock"}
+        registry["bindings"][owner] = {"kind": "app", "build_id": build_id, "env_id": env_id,
+                                          "constraint_ref": "fixture-lock"}
+        assert install_signed(root, descriptor, 0, build_id, release, registry_proposal=(index, registry),
+                              **trust)["phase"] == "COMMITTED"
+        workspace = workspaces[owner] = root / descriptor.slot_rel / "workspaces/project.txt"
+        workspace.parent.mkdir(parents=True)
+        workspace.write_bytes(owner.encode("ascii"))
+        assert launch_signed(root, descriptor, release, exe, pinned, **trust).strip() == owner.encode("ascii")
+
+    gamma, = [row for row in descriptors if row.package_id == "gamma"]
+    updated = admitted(gamma, "gamma updated")
+    registry["revision"] += 1
+    assert install_signed(root, gamma, 1, build_id, updated, registry_proposal=(3, registry),
+                          **trust)["phase"] == "COMMITTED"
+    assert launch_signed(root, gamma, updated, exe, pinned, **trust).strip() == b"gamma updated"
+    assert remove_signed(root, gamma, 2, updated, **trust)["phase"] == "COMMITTED"
+    after = python_registry.inventory(root)["registry"]
+    assert after["builds"] == registry["builds"] and after["environments"] == registry["environments"]
+    assert after["bindings"] == {k: v for k, v in registry["bindings"].items() if k != "gamma"}
+    for descriptor in descriptors:
+        owner = descriptor.package_id
+        assert workspaces[owner].read_bytes() == owner.encode("ascii")
+        if owner != "gamma":
+            assert launch_signed(root, descriptor, releases[owner], exe, pinned, **trust).strip() == owner.encode("ascii")
+    assert shared.read_bytes() == b"retained shared interpreter fixture"

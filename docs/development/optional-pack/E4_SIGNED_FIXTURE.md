@@ -36,3 +36,7 @@ RED reproduced a real signed fixture reaching legacy uninstall handoff. The pare
 ## Historical uninstall boundary
 
 An offline probe executed the unmodified `61076a4734d691fe917bee562a2e2bec9c7a9148` uninstaller planner on a disposable tree with package pointers, workspaces and a shared interpreter. It planned to remove `_sys/data` and `_sys/env` while retaining the package slot. The current uninstaller refused before handing off, and the source bytes matched afterward. This result blocks an in-place transition to that historical uninstaller while package recovery state exists. It distinguishes the verified planning failure from pending historical executable and updater compatibility.
+
+## Three signed consumers and scoped Python bindings
+
+RED demonstrated that a valid Gamma proposal could rewrite the existing demo consumer's interpreter constraint. The package transaction and journal recovery now compare every other consumer binding and managed environment across registry images. Retirement removes its own binding and keeps the registered environments. A mixed signed fixture installs the AI stand-in, ContentFlow stand-in and Gamma from their descriptors through the same entry points. All three reference one registered interpreter build. Updating and retiring Gamma preserves the shared build, all three workspaces and both remaining executable stand-ins. The shared build is protected by existing references. Physical reclamation still requires authoritative coverage of external pins, live processes and recovery artifacts.
