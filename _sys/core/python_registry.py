@@ -213,7 +213,9 @@ def _transition(old, new):
         _require(new["environments"].get(key) == env, "immutable environment changed or disappeared")
 
 
-def _reconcile(ctx, images, *, undo=False):
+def _reconcile(ctx, images=None, *, undo=False):
+    if images is None:
+        images = ctx.data
     before, after = images["before"], images["after"]
     current = _read(ctx.sys_dir)
     old = before.encode("utf-8") if before is not None else None

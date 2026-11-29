@@ -114,7 +114,7 @@ def _check_inputs(root, registry, new, owner, env_id):
 def _steps(root, doc, env_id, module):
     stage = python_env_restore.step(root, env_id=env_id, revision=doc["revision"],
                                     installation_id=doc["installation_id"], candidate=doc, module=module)
-    return [stage, python_registry._step()]
+    return [stage, python_registry.publication_step()]
 
 
 def recovery_steps(root, active, mode):
