@@ -422,6 +422,19 @@ def test_package_retirement_removes_only_its_binding_in_the_same_journal(install
         publish(root, descriptor, 0, "build-a", data, sha256(data).hexdigest(), registry_proposal=(1, unrelated))
     assert reg.registry_path(root).read_bytes() == before
     assert activate(root, descriptor) is None
+    if mode == "rollback":
+        import optional_pack_group
+
+        with monkeypatch.context() as old:
+            old.setattr(optional_pack_group, "_require_registry_scope", lambda *_: None)
+            with pytest.raises(env_ops.SimulatedCrash):
+                publish(root, descriptor, 0, "build-a", data, sha256(data).hexdigest(),
+                        registry_proposal=(1, unrelated), crash_after=reg.STEP)
+        with pytest.raises(ValueError, match="another consumer"):
+            recover(root, descriptor, "resume")
+        assert recover(root, descriptor, "rollback")["phase"] == "ROLLED_BACK"
+        assert reg.registry_path(root).read_bytes() == before
+        assert activate(root, descriptor) is None
     publish(root, descriptor, 0, "build-a", data, sha256(data).hexdigest(), registry_proposal=(1, proposal))
     prior = reg.registry_path(root).read_bytes()
     with pytest.raises(env_ops.SimulatedCrash):
