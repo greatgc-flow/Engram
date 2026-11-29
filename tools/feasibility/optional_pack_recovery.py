@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import stat
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
@@ -15,7 +16,7 @@ from optional_pack_release import (
 )
 
 _SEAL = "recovery.json"
-_SCOPES = ("data", "checkpoints", "recovery")
+_SCOPES = ("data", "workspaces", "checkpoints", "recovery")
 _MAX_BUNDLE = _MAX_EXPANDED + 1024 * 1024
 
 
@@ -92,6 +93,7 @@ def export_retired_data(root, descriptor, release, archive, *, policy, now):
 
 
 def _read(archive, descriptor, release, expected_sha256):
+    _need(stat.S_ISREG(archive.lstat().st_mode), "recovery archive must be an ordinary file")
     with archive.open("rb") as stream:
         raw = stream.read(_MAX_BUNDLE + 1)
     _need(len(raw) <= _MAX_BUNDLE and sha256(raw).hexdigest() == expected_sha256,
