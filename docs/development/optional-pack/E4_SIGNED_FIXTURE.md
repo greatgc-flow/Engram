@@ -45,6 +45,10 @@ The first Windows run stopped before handoff when the isolated interpreter tried
 
 The same signed retirement can be exported before or after program quarantine. Export resolves the exact release at its original or revision-specific quarantine location, rejects simultaneous occupants and rechecks the signed program bytes. The regression compares every member of the two recovery exports and refuses changed quarantine bytes.
 
+### Multi-Python retention during core removal
+
+The uninstall planner also applies the managed-Python retention rules from Engram #170. The registry or any known retained interpreter, managed environment or AI application root protects both `env` and `data`, including cached locks and recovery archives. This holds for ordinary removal and personal-data purge. The detached helper rechecks those markers before deletion and refuses a stale target list. A fresh core-only plan runs with both roots retained, including empty pending environment directories. Package recovery markers retain their stricter refusal. Physical shared-runtime cleanup remains gated on complete external pins, live process and backup provenance.
+
 ## Historical uninstall boundary
 
 An offline probe executed the unmodified `61076a4734d691fe917bee562a2e2bec9c7a9148` uninstaller planner on a disposable tree with package pointers, workspaces and a shared interpreter. It planned to remove `_sys/data` and `_sys/env` while retaining the package slot. The current uninstaller refused before handing off, and the source bytes matched afterward. This result blocks an in-place transition to that historical uninstaller while package recovery state exists. It distinguishes the verified planning failure from pending historical executable and updater compatibility.

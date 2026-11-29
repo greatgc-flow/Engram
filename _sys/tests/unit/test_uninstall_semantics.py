@@ -793,6 +793,39 @@ def test_uninstall_keeps_managed_python_recovery_roots(uninstall_fixture, marker
 
 
 @pytest.mark.skipif(os.name != "nt", reason="native Windows uninstall helper")
+def test_detached_uninstall_completes_without_touching_managed_python(uninstall_fixture):
+    from core.uninstaller import plan_uninstall
+
+    ctx, localappdata, temp_dir = uninstall_fixture
+    root, base = ctx["sys_dir"], ctx["base_dir"]
+    runtime = root / "env/python-versions/retained/python.exe"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_bytes(b"retained interpreter")
+    backup = root / "data/backups/python-offline.zip"
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(b"retained recovery archive")
+    empty = root / "env/python-envs/app/pending"
+    empty.mkdir(parents=True)
+    plan = plan_uninstall(base, root)
+    assert base / "Engram.exe" in plan.targets
+    journal, document = localappdata / "journal.json", temp_dir / "plan.json"
+    journal.write_text(json.dumps({"status": "IN_PROGRESS", "steps": [], "error_recoverable": False}),
+                       encoding="utf-8")
+    document.write_text(json.dumps({"targets": [str(path) for path in plan.targets],
+                                    "base_dir": str(base), "sys_dir": str(root), "journal_path": str(journal),
+                                    "parent_pid": _get_dummy_exited_pid()}), encoding="utf-8")
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                             "-File", str(_SYS_DIR / "core/uninstall_helper.ps1"), "-PlanPath", str(document)],
+                            capture_output=True, timeout=25)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(journal.read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
+    assert not (base / "Engram.exe").exists()
+    assert runtime.read_bytes() == b"retained interpreter"
+    assert backup.read_bytes() == b"retained recovery archive"
+    assert empty.is_dir()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows uninstall helper")
 @pytest.mark.parametrize("marker", [
     "data/state/package-registry.json",
     "data/state/fixture-packs/contentflow/package.json",
