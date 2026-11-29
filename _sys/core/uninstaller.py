@@ -30,7 +30,7 @@ from root import bootstrap_root_package, find_root  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
 from core.layout import INSTALL_ROOT_ENTRIES
-from core import cli_help, provisioner, state_paths
+from core import cli_help, provisioner, python_registry, state_paths
 
 # Constant list of top-level _sys program entries for v3.2.7 (Ratified §6.1)
 V326_SYS_PROGRAM_ENTRIES = {
@@ -100,6 +100,21 @@ def _format_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024 * 1024):.1f} GB"
 
 
+def _has_managed_python(sys_dir: Path) -> bool:
+    markers = (state_paths.state_dir(sys_dir) / python_registry.FILENAME,
+               sys_dir / "env" / "python-versions", sys_dir / "env" / "python-envs")
+    for marker in markers:
+        try:
+            marker.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            # A marker that cannot be inspected cannot authorize removal.
+            return True
+        return True
+    return False
+
+
 def plan_uninstall(base_dir: Path, sys_dir: Path, purge_data: bool = False) -> UninstallPlan:
     """Pure function computing allowable removal targets and preserved items."""
     base_dir = Path(base_dir).resolve()
@@ -137,6 +152,7 @@ def plan_uninstall(base_dir: Path, sys_dir: Path, purge_data: bool = False) -> U
 
     # 2. Scan entries under sys_dir
     if sys_dir.exists() and sys_dir.is_dir():
+        keep_python = _has_managed_python(sys_dir)
         for entry in os.scandir(sys_dir):
             entry_path = Path(entry.path)
             name = entry.name
@@ -145,6 +161,8 @@ def plan_uninstall(base_dir: Path, sys_dir: Path, purge_data: bool = False) -> U
             # local.config.bat is user-authored and MUST be kept
             if name_lower == "local.config.bat":
                 plan.items_to_keep.append((entry_path, "user-authored local configuration"))
+            elif keep_python and name_lower in {"env", "data"}:
+                plan.items_to_keep.append((entry_path, "managed Python runtimes and recovery state"))
             elif name in V326_SYS_PROGRAM_ENTRIES or name_lower in {s.lower() for s in V326_SYS_PROGRAM_ENTRIES}:
                 plan.targets.append(entry_path)
             else:

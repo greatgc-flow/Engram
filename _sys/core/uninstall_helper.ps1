@@ -61,6 +61,35 @@ if ($parentPid) {
     }
 }
 
+# Detect managed Python state that appeared while the parent was exiting.
+$keepPython = $false
+if ($sysDir) {
+    try {
+        foreach ($relative in @('data\state\python-registry.json', 'env\python-versions', 'env\python-envs')) {
+            if (Test-Path -LiteralPath (Join-Path $sysDir $relative) -ErrorAction Stop) {
+                $keepPython = $true
+                break
+            }
+        }
+    } catch {
+        $keepPython = $true
+    }
+    if ($keepPython) {
+        $runtimeRoots = @((Join-Path $sysDir 'env'), (Join-Path $sysDir 'data'))
+        foreach ($target in $targets) {
+            $full = [System.IO.Path]::GetFullPath($target).TrimEnd('\')
+            foreach ($root in $runtimeRoots) {
+                $protected = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+                if ($full.Equals($protected, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Update-Journal -Status "FAILED_RECOVERABLE" -Step "directory_purge_runtime_state" -ErrorRecoverable $true
+                    Write-Warning "Managed Python state is present. Run uninstall again to review a fresh plan."
+                    exit 1
+                }
+            }
+        }
+    }
+}
+
 # 2. Re-run link guard and remove targets
 #
 # File reparse points are expected in some Python 3.14 virtual environments
@@ -152,7 +181,7 @@ foreach ($target in $targets) {
 }
 
 # 3. Prune empty directories under sys_dir bottom-up
-if ($sysDir -and (Test-Path -LiteralPath $sysDir -PathType Container)) {
+if (-not $keepPython -and $sysDir -and (Test-Path -LiteralPath $sysDir -PathType Container)) {
     Get-ChildItem -LiteralPath $sysDir -Recurse -Directory -Force -ErrorAction SilentlyContinue |
         Sort-Object -Property { $_.FullName.Length } -Descending |
         ForEach-Object {

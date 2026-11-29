@@ -1038,6 +1038,9 @@ Description:
   list. --purge-data additionally asks you to type the folder name, even with
   --yes. It refuses if a link under a target points outside the folder. The
   actual deletion is done by a helper that waits for Engram to exit.
+  When registered or unresolved managed Python state is present, the
+  environment and recovery data directories are kept. --purge-data still
+  applies to its documented user-data scope.
   --apply is accepted for consistency with other verbs and changes nothing.
 
 Options:
