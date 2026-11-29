@@ -41,6 +41,7 @@ dt { color: var(--muted); font-size: .82rem; }
 .resources dd { font-weight: 700; font-size: 1.11rem; margin-top: .15rem; overflow-wrap: anywhere; }
 .workspace { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 1.15rem; }
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); scroll-margin-top: 1rem; }
+.outcome-panel { margin-top: 1.15rem; }
 .panel-head { padding: 1.1rem 1.2rem .85rem; }
 .panel-head h2 { font-size: 1.25rem; letter-spacing: -.025em; }
 .panel-head p, .match, .sub, .empty { color: var(--muted); font-size: .82rem; }

@@ -66,6 +66,44 @@ def test_converter_report_keeps_both_reported_case_collision_paths(portal):
     assert {item["source"] for item in model["findings"]} == {"inbox/File.txt", "inbox/file.txt"}
 
 
+def test_review_shows_saved_and_reused_notes_with_reported_hashes(portal):
+    saved = row(source="inbox/회의.md", status="saved", reason="complete", output="Complete/회의.md",
+                output_sha256="b" * 64, source_path="C:\\private\\회의.md")
+    reused = row(source="inbox/R&D.md", status="reused", reason="complete", output="Complete/R&D.md")
+    model = portal.snapshot(inventory(), markitdown_report=report(saved, reused, row(), mode="convert"))
+    assert [(item["status"], item["output"], item["output_sha256"]) for item in model["outcomes"]] == [
+        ("reused", "Complete/R&D.md", None), ("saved", "Complete/회의.md", "b" * 64),
+    ]
+    html = portal.render(model)
+    review = html.split('id="outcomes"', 1)[1].split("</section>", 1)[0]
+    assert 'data-status="saved"' in review and 'data-status="reused"' in review
+    assert "Complete/회의.md" in review and "Complete/R&amp;D.md" in review
+    assert "Markdown SHA-256" in review and "b" * 64 in review
+    assert "Markdown hash unavailable" in review and "C:\\private" not in review
+    assert "ppt/charts/chart1.xml" not in review
+
+
+def test_preview_has_eligible_sources_without_implying_markdown_was_written(portal):
+    eligible = row(source="inbox/draft.md", status="eligible", reason="complete")
+    model = portal.snapshot(inventory(), markitdown_report=report(eligible))
+    assert model["outcomes"][0]["output"] is None
+    html = portal.render(model)
+    review = html.split('id="outcomes"', 1)[1].split("</section>", 1)[0]
+    assert 'data-status="eligible"' in review and "inbox/draft.md" in review
+    assert "Dry-run eligibility" in review and "Markdown SHA-256" not in review
+    assert 'id="outcomes" data-filter-section aria-labelledby="outcomes-title" hidden' in portal.render(
+        portal.snapshot(inventory()))
+
+
+@pytest.mark.parametrize("status, mode", [("eligible", "preview"), ("saved", "convert"), ("review", "convert")])
+def test_impossible_output_digest_does_not_get_into_review(portal, status, mode):
+    source = row(status=status, reason="complete" if status != "review" else "unsupported",
+                 output="Complete/draft.md" if status == "saved" else None,
+                 output_sha256="invalid" if status == "saved" else "b" * 64)
+    with pytest.raises(ValueError, match="output hash"):
+        portal.snapshot(inventory(), markitdown_report=report(source, mode=mode))
+
+
 @pytest.mark.parametrize("change", ["count", "status", "digest", "missing output", "path"])
 def test_invalid_conversion_receipt_does_not_look_clean(portal, change):
     converted = row(status="saved", reason="complete", output="Complete/a.md", detail=None, next_action=None)

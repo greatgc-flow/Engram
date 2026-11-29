@@ -11,7 +11,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="masthead"><div class="wrap masthead-inner">
     <a class="brand" href="#main"><span class="brand-icon" aria-hidden="true">E</span> Engram</a>
-    <nav aria-label="Portal sections"><a href="#capabilities">Capabilities</a><a href="#findings">Exception queue</a></nav>
+    <nav aria-label="Portal sections"><a href="#capabilities">Capabilities</a><a href="#findings">Exception queue</a><a id="outcomes-link" href="#outcomes" $outcomes_hidden>Conversion results</a></nav>
     <span class="offline"><span aria-hidden="true"></span> $view_label</span>
   </div></header>
   <main id="main" class="wrap">
@@ -46,6 +46,15 @@
         <div class="rows">$finding_rows</div><p class="empty" data-empty $findings_hidden>$finding_empty</p>
       </section>
     </div>
+    <section class="panel outcome-panel" id="outcomes" data-filter-section aria-labelledby="outcomes-title" $outcomes_hidden>
+      <div class="panel-head"><h2 id="outcomes-title" tabindex="-1">Conversion results</h2><p id="outcomes-summary">$outcomes_summary</p></div>
+      <div class="filters finding-filters" hidden>
+        <label>Search<input type="search" placeholder="Source, Markdown file or hash" data-query></label>
+        <label>Status<select data-field="status"><option value="">All statuses</option>$outcomes_options</select></label>
+      </div>
+      <p class="match" aria-live="polite" data-count hidden></p>
+      <div class="rows">$outcome_rows</div><p class="empty" data-empty $outcomes_empty_hidden>No completed or eligible sources in this report.</p>
+    </section>
   </main>
   <script>$script</script>
 </body>
