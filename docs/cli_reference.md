@@ -339,6 +339,7 @@ engram python - manage local Python runtimes
 
 Usage: engram python list [--json]
        engram python where [3.MINOR] [--json]
+       engram python where --app NAME [--json]
        engram python doctor [3.MINOR] [--scan-processes] [--backup ZIP]
                             [--json]
        engram python run [3.MINOR] -- PYTHON_ARGS
@@ -347,6 +348,8 @@ Usage: engram python list [--json]
        engram python update [SERIES ...] [--check | --yes]
        engram python pin SERIES [--json]
        engram python unpin [--json]
+       engram python rebind --app NAME --lock REF --probe MODULE
+                           [--apply] [--json]
 
 Description:
   List the legacy binding and registered active builds. Where prints the
@@ -367,6 +370,9 @@ Description:
   paths. Type exit to return to the parent shell.
   Pin selects the current exact build. Unpin removes this installation's pin.
   Both use the nearest Git root or the current directory outside Git.
+  Rebind previews an opted-in app's new environment on its active patch.
+  Apply verifies its exact local wheel lock and import probe, then publishes
+  the new binding and keeps the previous environment.
 
 Options:
   --json           Print one JSON object for inventory, install or pins
@@ -382,12 +388,18 @@ Options:
                    repeat up to 16 times (default: none)
   --check          Preview extra-series update candidates (default: off)
   --yes, -y        Approve the shown selection automatically (default: off)
+  --app NAME       Select a registered app in where or rebind
+                   (default: none)
+  --lock REF       Target patch wheel lock reference (default: none)
+  --probe MODULE   Import a trusted module in the candidate (default: none)
+  --apply          Publish after checks in rebind (default: preview)
   -h, --help, /?   Show this help (default: off)
 
 Examples:
   engram python list --json
   engram python where
   engram python where 3.14
+  engram python where --app demo
   engram python doctor --scan-processes --json
   engram python doctor --backup D:\backups\runtime.zip --json
   engram python run 3.14 -- -m venv .venv

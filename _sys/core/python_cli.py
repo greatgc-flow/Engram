@@ -116,7 +116,7 @@ def _launch_child(root, series, payload=None):
 
 def run(ctx):
     parser = cli_help.CliParser("python")
-    parser.add_argument("action", nargs="?", choices=("list", "where", "doctor", "run", "use", "install", "update", "pin", "unpin"))
+    parser.add_argument("action", nargs="?", choices=("list", "where", "doctor", "run", "use", "install", "update", "pin", "unpin", "rebind"))
     parser.add_argument("series", nargs="*")
     parser.add_argument("--all-supported", action="store_true")
     parser.add_argument("--offline", action="store_true")
@@ -127,6 +127,10 @@ def run(ctx):
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--scan-processes", action="store_true")
     parser.add_argument("--backup", action="append", default=[])
+    parser.add_argument("--app")
+    parser.add_argument("--lock")
+    parser.add_argument("--probe")
+    parser.add_argument("--apply", action="store_true")
     argv = ctx.get("args", [])
     root = Path(ctx["sys_dir"]).absolute()
     if argv[:1] == ["run"]:
@@ -138,6 +142,29 @@ def run(ctx):
         parser.error("--scan-processes and --backup require doctor")
     if len(args.backup) > 16:
         parser.error("doctor accepts at most 16 explicit backup paths")
+    if args.action == "rebind":
+        if (args.series or not all((args.app, args.lock, args.probe))
+                or args.all_supported or args.offline or args.cache_dir is not None
+                or args.dry_run or args.check or args.yes):
+            parser.error("expected rebind --app NAME --lock REF --probe MODULE [--apply] [--json]")
+        from core import python_rebind
+        try:
+            data = python_rebind.run(root, owner=args.app, lock_ref=args.lock, module=args.probe,
+                                     apply=args.apply)
+        except (ValueError, OSError, env_ops.JournalError) as exc:
+            data = {"exit_code": 14 if isinstance(exc, env_ops.JournalError) else 1, "detail": str(exc)}
+        result = {"status": "failed" if data["exit_code"] else "success", **data}
+        if args.json:
+            print(json.dumps(result))
+        elif result.get("detail") and result["exit_code"]:
+            print(result["detail"], file=sys.stderr)
+        else:
+            print(f"App {args.app}: {result['build_id']} revision {result['revision']}.")
+        return {**result, "quiet": True}
+    if args.lock is not None or args.probe is not None or args.apply:
+        parser.error("--lock, --probe and --apply require rebind")
+    if args.app is not None and (args.action != "where" or args.series or not args.app):
+        parser.error("--app requires where without a Python series, or rebind")
     if any(not _SERIES.fullmatch(minor) for minor in args.series):
         parser.error("Python series must use 3.MINOR format.")
     if args.action in ("install", "update"):
@@ -197,6 +224,11 @@ def run(ctx):
             data = python_pin.change(root, _caller_directory(), args.series[0] if args.series else None)
             verb = "Updated" if data["changed"] else "No change to"
             lines = [f"{verb} project Python pin at {data['pin']}"]
+        elif args.app is not None:
+            from core import python_rebind
+            path = python_rebind.executable(root, args.app)
+            data = {"executable": str(path)}
+            lines = [str(path)]
         else:
             executable = _executable(root, python_registry.inventory(root),
                                      args.series[0] if args.series else None, _caller_directory())

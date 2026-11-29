@@ -10,7 +10,7 @@ The journal stores the exact before and after registry images and protects the a
 
 The Windows patch fixture uses a disposable root and the published Python Build Standalone 3.14.8 archive from the immutable 20261020 release. The public update handler consumes the reviewed offline 3.14.10 archive, preserves the project pin's exact bytes and selects 3.14.10 after unpinning. See the PR for the observed outcome.
 
-T67 covers the extra-series patch transaction and exact reference retention. Compatible consumer rebinding remains open.
+T67 covers the extra-series patch transaction and exact reference retention. The explicit compatible-app transition is documented below.
 
 ## Exact offline repair for missing extra build directories
 
@@ -118,3 +118,31 @@ MarkupSafe wheel, regenerated pip launcher, prior venv and exact project pin
 passed verification. The job passed 2,641 tests and 154 subtests. Metadata
 and artifact names were validated before writes, and the input ZIP was
 preserved.
+
+## Explicit compatible app patch transition
+
+A registered app opts in through `constraint_ref: compatible-patch-v1`.
+Existing opaque constraint references and project bindings keep their
+exact behavior. The app owner supplies the target's content-addressed wheel
+lock and an installed module to import as an acceptance probe. The target
+must be a newer active patch with the same CPython provider, series, ABI,
+architecture and distribution flavor. The lock binds the target artifact
+digest to the same wheel filenames and SHA-256 set as the current app.
+
+`engram python rebind --app NAME --lock REF --probe MODULE` previews.
+Add `--apply` to build a new immutable app generation. All required files
+come from the existing local cache. The app probe runs in an isolated child
+with a minimal environment and denies the covered Python network and process
+audit events. Use trusted locked wheels. The import probe checks dependency
+loading in the candidate; app-specific integration and OS sandboxing remain
+separate gates.
+
+The candidate builds at its final path, passes pip and interpreter checks,
+and imports the selected module from its own environment before the registry
+switches. The journal compares the registry bytes observed by the planner and
+preserves the previous generation. A failed probe rolls back the candidate.
+An interrupted publication can resume or roll back with the existing repair
+commands. `engram python where --app NAME` resolves the selected venv for a
+caller after recovery. Live processes keep their existing path. This command
+changes the Python registry for future launches; coordinated service restart
+and a post-commit switch to a prior app generation remain future work.

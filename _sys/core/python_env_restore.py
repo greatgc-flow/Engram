@@ -141,33 +141,49 @@ def plan(root, *, relocate=False):
     return specs
 
 
-def _rebuild(base, target, work, lock):
+def _checked(work, label, interpreter, *args):
     windows = Path(os.environ["SystemRoot"])
     env = {"SYSTEMROOT": str(windows), "PATH": str(windows / "System32"),
            "TEMP": str(work), "TMP": str(work), "PIP_CONFIG_FILE": os.devnull}
+    result = subprocess.run([str(interpreter), "-I", "-B", *map(str, args)], cwd=work,
+                            env=env, capture_output=True, timeout=180)
+    if result.returncode:
+        raise ValueError(f"Managed environment {label} failed with exit {result.returncode}.")
 
-    def checked(label, interpreter, *args):
-        result = subprocess.run([str(interpreter), "-I", "-B", *map(str, args)], cwd=work,
-                                env=env, capture_output=True, timeout=180)
-        if result.returncode:
-            raise ValueError(f"Managed environment {label} failed with exit {result.returncode}.")
 
-    checked("venv creation", base, "-m", "venv", "--copies", target)
+def probe_module(executable, work, module):
+    script = """
+import importlib, sys
+from pathlib import Path
+
+def guard(event, args):
+    if event in ("socket.connect", "socket.getaddrinfo", "socket.bind", "socket.sendto",
+                 "subprocess.Popen", "os.system", "os.spawn", "os.startfile"):
+        raise RuntimeError("Unexpected side effect during application import probe")
+sys.addaudithook(guard)
+loaded = importlib.import_module(sys.argv[1])
+assert Path(loaded.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+"""
+    _checked(work, "application import probe", executable, "-c", script, module)
+
+
+def _rebuild(base, target, work, lock):
+    _checked(work, "venv creation", base, "-m", "venv", "--copies", target)
     python = target / "Scripts/python.exe"
     pip = ("-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir")
     if lock["wheels"]:
         requirements = work / "requirements.txt"
         requirements.write_text("".join(f"{(work / name).as_uri()} --hash=sha256:{digest}\n"
                                         for name, digest in lock["wheels"]), encoding="ascii")
-        checked("wheel installation", python, *pip, "install", "--no-index", "--no-deps",
+        _checked(work, "wheel installation", python, *pip, "install", "--no-index", "--no-deps",
                 "--require-hashes", "--only-binary=:all:", "--no-compile", "-r", requirements)
-    checked("dependency check", python, *pip, "check")
-    checked("interpreter probe", python, "-c", _PROBE, python, base.parent, target, lock["version"])
+    _checked(work, "dependency check", python, *pip, "check")
+    _checked(work, "interpreter probe", python, "-c", _PROBE, python, base.parent, target, lock["version"])
 
 
-def step(root, *, env_id, revision, installation_id, previous=None):
+def step(root, *, env_id, revision, installation_id, previous=None, candidate=None, module=None):
     def current():
-        registry = python_registry.inventory(root)["registry"]
+        registry = candidate if candidate is not None else python_registry.inventory(root)["registry"]
         if (registry is None or registry["revision"] != revision or registry["installation_id"] != installation_id
                 or env_id not in registry["environments"]):
             raise ValueError("The rebuild plan no longer matches the Python registry.")
@@ -199,8 +215,10 @@ def step(root, *, env_id, revision, installation_id, previous=None):
             raise ValueError(f"The preserved environment changed during relocation: {env_id}.")
 
     def done(ctx):
-        environment, (_, destination, _) = current()
+        environment, (base, destination, _) = current()
         if owner(ctx, environment, destination) != "complete" or not (destination / "Scripts/python.exe").is_file():
+            return False
+        if candidate is not None and not _existing(root, destination, base):
             return False
         if previous is not None:
             verify_previous(backup_path(ctx, destination), environment)
@@ -235,6 +253,8 @@ def step(root, *, env_id, revision, installation_id, previous=None):
                 payload.rename(destination)
             # Windows console launchers embed the destination's absolute path.
             _rebuild(base, destination, work, lock)
+            if module is not None:
+                probe_module(destination / "Scripts/python.exe", work, module)
             env_manifest._atomic_write_text(destination / _MARKER, mark_data(ctx, environment, "complete"))
 
     def undo(ctx):

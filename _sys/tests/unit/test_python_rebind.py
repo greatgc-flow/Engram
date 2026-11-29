@@ -1,7 +1,6 @@
 """T67 app binding transitions and immutable generation recovery."""
 import hashlib
 import json
-import os
 
 import pytest
 
@@ -11,6 +10,9 @@ from test_python_env_restore import fixture
 
 @pytest.fixture
 def app(fixture, monkeypatch):
+    from core import python_rebind
+
+    monkeypatch.setattr(python_rebind, "sys", type("Platform", (), {"platform": "win32"}))
     root, current, wheel, payload, lock = fixture
     wheel.parent.mkdir(parents=True)
     wheel.write_bytes(payload)
@@ -105,3 +107,60 @@ def test_existing_app_without_explicit_compatible_patch_policy_is_refused(app):
     result = apply(app, "--apply")
     assert result["exit_code"] and "opted in" in result["detail"]
     assert python_registry.inventory(root)["revision"] == 3
+
+
+def test_rebind_refuses_different_wheel_set_without_changes(app):
+    root, _, _, ref = app
+    path = python_env_restore._lock_path(root, ref)
+    doc = json.loads(path.read_bytes())
+    doc["wheels"] = []
+    raw = json.dumps(doc).encode()
+    bad_ref = "sha256-" + hashlib.sha256(raw).hexdigest()
+    python_env_restore._lock_path(root, bad_ref).write_bytes(raw)
+    before = python_registry.registry_path(root).read_bytes()
+    result = invoke(app, "rebind", "--app", "demo", "--lock", bad_ref, "--probe", "demo", "--apply")
+    assert result["exit_code"] and "same approved wheel set" in result["detail"]
+    assert python_registry.registry_path(root).read_bytes() == before
+    assert env_ops.active_journal(root) is None
+
+
+@pytest.mark.parametrize("mode", ["resume", "rollback"])
+def test_interrupted_registry_publication_preserves_or_completes_app_transition(app, monkeypatch, mode):
+    import os
+
+    from core import env_manifest, python_rebind
+
+    root, old, _, _ = app
+    before = python_registry.registry_path(root).read_bytes()
+    preview = apply(app)
+    candidate_path = root / preview["destination"]
+    monkeypatch.setattr(python_env_restore, "_rebuild", fake_rebuild)
+    monkeypatch.setattr(python_env_restore, "probe_module", lambda *args: None)
+    write = env_manifest._atomic_write_text
+
+    def crash(path, content, **kwargs):
+        write(path, content, **kwargs)
+        if path == python_registry.registry_path(root):
+            raise env_ops.SimulatedCrash()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env_manifest, "_atomic_write_text", crash)
+        with pytest.raises(env_ops.SimulatedCrash):
+            apply(app, "--apply")
+    assert (candidate_path / "Scripts/python.exe").is_file()
+    assert invoke(app, "where", "--app", "demo")["exit_code"] == 14
+    if os.name == "nt":
+        from core import repair
+
+        result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--" + mode, "--json"]})
+        assert result["exit_code"] == 0, result
+    else:
+        result = getattr(env_ops, mode)(root, lambda active: python_rebind.recovery_steps(root, active, mode))
+        assert result["phase"] == ("COMMITTED" if mode == "resume" else "ROLLED_BACK")
+    assert env_ops.active_journal(root) is None
+    assert (old / "Scripts/python.exe").read_bytes() == b"old env"
+    if mode == "rollback":
+        assert python_registry.registry_path(root).read_bytes() == before
+        assert not candidate_path.exists()
+    else:
+        assert invoke(app, "where", "--app", "demo")["executable"] == str(candidate_path / "Scripts/python.exe")

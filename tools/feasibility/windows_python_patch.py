@@ -1,4 +1,5 @@
 """Prove a Windows patch transaction and exact pin with two real publisher archives."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 SYSTEM = Path(__file__).resolve().parents[2] / "_sys"
 sys.path.insert(0, str(SYSTEM))
 from checks import backup_personal_data  # noqa: E402
-from core import env_manifest, python_cli, python_install, python_provider, python_registry, repair, updater  # noqa: E402
+from core import env_manifest, python_cli, python_env_restore, python_install, python_provider, python_registry, repair, updater  # noqa: E402
 from core.python_artifact import Artifact  # noqa: E402
 
 
@@ -18,7 +19,58 @@ def version(exe):
     return subprocess.check_output([exe, "-I", "-B", "--version"], text=True, timeout=30).strip()
 
 
-def main(cache):
+def verify_app_rebind(root, wheel, cli):
+    pins = json.loads(Path(__file__).with_name("windows-python.lock.json").read_bytes())
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    assert wheel.name == pins["wheel"]["filename"] and digest == pins["wheel"]["sha256"]
+    wheel_cache = root / python_env_restore._WHEELS
+    wheel_cache.mkdir(parents=True)
+    shutil.copyfile(wheel, wheel_cache / wheel.name)
+    lock_store = root / python_env_restore._LOCKS
+    lock_store.mkdir(parents=True)
+    registry = python_registry.inventory(root)["registry"]
+    old_id = next(key for key, build in registry["builds"].items() if build["state"] == "RETAINED")
+    new_id = registry["series"]["3.14"]["active_build"]
+
+    def create_lock(build_id):
+        raw = json.dumps({"schema": 1, "build_sha256": registry["builds"][build_id]["sha256"],
+                          "wheels": [{"filename": wheel.name, "sha256": digest}]}).encode("utf-8")
+        reference = "sha256-" + hashlib.sha256(raw).hexdigest()
+        (lock_store / (reference + ".json")).write_bytes(raw)
+        return reference
+
+    registry["environments"]["app-g1"] = {"build_id": old_id, "owner": "demo", "generation": 1,
+                                          "root_rel": "AI/apps/demo/envs/app-g1", "lock_ref": create_lock(old_id)}
+    registry["bindings"]["demo"] = {"kind": "app", "build_id": old_id, "env_id": "app-g1",
+                                     "constraint_ref": "compatible-patch-v1"}
+    target_lock = create_lock(new_id)
+    previous_revision = registry["revision"]
+    registry["revision"] += 1
+    assert python_registry.publish(root, previous_revision, registry)["phase"] == "COMMITTED"
+    initial = repair.repair_main({"sys_dir": root, "base_dir": root.parent,
+                                 "args": ["--only", "python-envs", "--offline", "--apply", "--yes", "--json"]})
+    assert initial["exit_code"] == 0, initial
+    old = Path(cli("where", "--app", "demo")["executable"])
+    before = python_registry.registry_path(root).read_bytes()
+    args = ["rebind", "--app", "demo", "--lock", target_lock, "--probe"]
+    preview = cli(*args, "markupsafe._speedups")
+    assert preview["preview"] and not (root / preview["destination"]).exists()
+
+    failure = python_cli.run({"sys_dir": root, "args": [*args, "engram_fixture_missing", "--apply", "--json"]})
+    assert failure["phase"] == "ROLLED_BACK"
+    assert python_registry.registry_path(root).read_bytes() == before
+    assert old.is_file() and not (root / preview["destination"]).exists()
+
+    applied = cli(*args, "markupsafe._speedups", "--apply")
+    selected = Path(cli("where", "--app", "demo")["executable"])
+    assert selected.samefile(root / applied["destination"] / "Scripts/python.exe")
+    assert version(old) == "Python " + registry["builds"][old_id]["version"]
+    assert version(selected) == "Python " + registry["builds"][new_id]["version"]
+    assert cli(*args, "markupsafe._speedups", "--apply")["changed"] is False
+    return applied["revision"]
+
+
+def main(cache, wheel):
     if sys.platform != "win32":
         raise RuntimeError("The patch proof requires Windows.")
     artifact = Artifact(**json.loads(Path(__file__).with_name("windows-python-patch.lock.json").read_bytes()))
@@ -120,12 +172,13 @@ def main(cache):
         assert version(old_path) == "Python " + artifact.version
         assert version(new_path) == "Python " + new_version
         assert python_registry.registry_path(root).read_bytes() == state
+        app_revision = verify_app_rebind(root, wheel, cli)
         print(json.dumps({"python_patch": "PASS", "old": artifact.version, "new": new_version,
                           "exact_pin_preserved": True, "old_executable_retained": True,
                           "offline_exact_restore": True, "unified_extra_scope": True,
                           "retained_live_process_detected": True, "retained_backup_reference_detected": True,
-                          "revision": 2}))
+                          "revision": 2, "app_patch_rebind": "PASS", "app_revision": app_revision}))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]))
