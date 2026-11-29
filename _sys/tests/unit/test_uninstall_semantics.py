@@ -766,8 +766,40 @@ def test_whole_uninstall_refuses_unexported_package_state(uninstall_fixture, cap
     assert (ctx["base_dir"] / "Engram.exe").is_file()
 
 
+@pytest.mark.parametrize("marker", [
+    "data/state/python-registry.json",
+    "env/python-versions/retained/python.exe",
+    "env/python-envs/app/prior/pyvenv.cfg",
+    "AI/apps/app/envs/prior/pyvenv.cfg",
+])
+@pytest.mark.parametrize("purge", [False, True])
+def test_uninstall_keeps_managed_python_recovery_roots(uninstall_fixture, marker, purge):
+    from core.uninstaller import plan_uninstall
+
+    ctx, *_ = uninstall_fixture
+    root = ctx["sys_dir"]
+    evidence = root / marker
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_bytes(b"synthetic runtime evidence")
+    backup = root / "data/backups/python-offline.zip"
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(b"synthetic backup")
+    before = _build_dir_manifest(ctx["base_dir"])
+    plan = plan_uninstall(ctx["base_dir"], root, purge_data=purge)
+    assert {root / "env", root / "data"}.isdisjoint(plan.targets)
+    assert {root / "env", root / "data"} <= {path for path, _ in plan.items_to_keep}
+    assert ctx["base_dir"] / "engram.cmd" in plan.targets
+    assert _build_dir_manifest(ctx["base_dir"]) == before
+
+
 @pytest.mark.skipif(os.name != "nt", reason="native Windows uninstall helper")
-@pytest.mark.parametrize("marker", ["package-registry.json", "fixture-packs/contentflow/package.json"])
+@pytest.mark.parametrize("marker", [
+    "data/state/package-registry.json",
+    "data/state/fixture-packs/contentflow/package.json",
+    "data/state/python-registry.json",
+    "env/python-versions/retained/python.exe",
+    "AI/apps/app/envs/prior/pyvenv.cfg",
+])
 def test_detached_uninstall_refuses_package_state_added_after_planning(tmp_path, marker):
     base_dir = tmp_path / "portable fixture"
     sys_dir = base_dir / "_sys"
@@ -782,7 +814,7 @@ def test_detached_uninstall_refuses_package_state_added_after_planning(tmp_path,
                                 "base_dir": str(base_dir), "sys_dir": str(sys_dir),
                                 "journal_path": str(journal), "parent_pid": _get_dummy_exited_pid()}),
                     encoding="utf-8")
-    evidence = sys_dir / "data/state" / marker
+    evidence = sys_dir / marker
     evidence.parent.mkdir(parents=True)
     evidence.write_bytes(b"optional recovery evidence")
 
