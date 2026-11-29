@@ -181,8 +181,28 @@ def main(wheel, cache):
         assert python_registry.registry_path(target).read_bytes() == original_registry
         assert digest(held_source / extension_rel) == original_extension
         assert pin_path.read_bytes() == original_pin
+
+        replacement = second / "replacement 한글" / "_sys"
+        identity = "fixture-replacement-install"
+        env_manifest.write_manifest(replacement, {"schema_version": 1, "install_id": identity,
+                                                   "root": {"physical": str(replacement.parent),
+                                                            "logical": str(replacement.parent)}})
+        adoption_ctx = {"sys_dir": replacement, "base_dir": replacement.parent,
+                        "args": [str(metadata), "--only", "python-runtime", "--adopt"]}
+        backup_personal_data.run_restore(adoption_ctx)
+        assert not python_registry.registry_path(replacement).exists()
+        backup_personal_data.run_restore({**adoption_ctx, "args": [*adoption_ctx["args"], "--apply"]})
+        adopted = python_registry.inventory(replacement)["registry"]
+        assert adopted == {**json.loads(original_registry), "installation_id": identity}
+        assert repair_scope(replacement, "--apply", "--yes", component="python-versions")["exit_code"] == 0
+        assert repair_scope(replacement, "--apply", "--yes")["exit_code"] == 0
+        rebuilt_base = (replacement / build["executable_rel"]).parent
+        assert digest(probe(replacement, rebuilt_base)) == original_extension
+        assert pin_path.read_bytes() == original_pin
+        assert python_registry.registry_path(held_source).read_bytes() == original_registry
         print(json.dumps({"managed_env_move": "PASS", "different_volumes": True,
-                          "metadata_bundle_roundtrip": True, "offline_artifact_pack": "PASS", "stale_directory_preserved": True,
+                          "metadata_bundle_roundtrip": True, "offline_artifact_pack": "PASS",
+                          "replacement_install_adoption": "PASS", "stale_directory_preserved": True,
                           "missing_wheel_blocked": True,
                           "offline_wheel": wheel.name, "project_pin_preserved": True,
                           "exact_build_registry_preserved": True,

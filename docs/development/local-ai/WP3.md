@@ -57,8 +57,8 @@ bounded ZIP, registry, lock set and destination. Use `--apply` to restore
 missing files into the same Engram installation identity. Existing identical
 files are reusable. Conflicting live files and foreign identities stop the
 operation. `--force` is unavailable for this scope. Copying an archive to a new
-machine with a different Engram installation ID requires an explicit future
-adoption contract.
+machine with a different Engram installation ID requires explicit
+adoption as documented below.
 
 The restore journal keeps the exact metadata and supports `engram repair
 --resume` and `--rollback` even after moving the backup ZIP away. Rollback
@@ -69,9 +69,8 @@ interpreter archives and wheels separately, then run the scoped repairs for
 missing builds and environments. Older personal backup and restore paths
 retain their existing scope.
 
-This is a T71 metadata and recovery-chain slice. The optional artifact pack extends this slice. Disaster restore under a
-replacement installation identity and coordinated application data backups
-remain open.
+This is a T71 metadata and recovery-chain slice. The optional artifact pack and explicit adoption extend this slice.
+Coordinated application data backups remain open.
 
 The [Windows regression and native job](https://github.com/greatgc-flow/Engram/actions/runs/46143926894/job/140975706616)
 passed against `8d373b6434ceda07da3755429080862936560244`.
@@ -146,3 +145,24 @@ commands. `engram python where --app NAME` resolves the selected venv for a
 caller after recovery. Live processes keep their existing path. This command
 changes the Python registry for future launches; coordinated service restart
 and a post-commit switch to a prior app generation remain future work.
+
+## Adopt runtime recovery metadata into a replacement installation
+
+Use `engram restore PATH.zip --only python-runtime --adopt` to preview
+adoption into a provisioned installation with a different ID. Add
+`--apply` to fill the destination cache and publish the adopted registry.
+Regular restore still requires the original installation identity.
+
+Adoption verifies the input ZIP checksums and validates the registry against
+the replacement root. It retains the replacement installation ID, archived
+build IDs, dependency locks and app generations. An unrelated registry,
+occupied build/environment path or conflicting lock or cache blocks apply.
+Retrying an already adopted identical image is safe. Existing metadata
+recovery journals can resume or roll back publication; a validated cache
+member remains available after an interruption.
+
+Use the existing offline interpreter and environment repair scopes to
+reconstruct programs from the restored caches. Adoption concerns the runtime
+registry, locks and optional cache. Workspace data, vendor services and
+external project pins remain under their existing owners. Recreate a project
+pin under the replacement installation only after choosing that project.

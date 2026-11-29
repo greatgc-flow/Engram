@@ -149,14 +149,18 @@ def _unique(pairs):
     return result
 
 
-def _decode(root, raw):
+def _parse(raw):
     try:
         text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-        doc = json.loads(text, object_pairs_hook=_unique)
+        return json.loads(text, object_pairs_hook=_unique)
     except RegistryError:
         raise
     except (ValueError, RecursionError) as exc:
         raise RegistryError("unreadable Python registry JSON") from exc
+
+
+def _decode(root, raw):
+    doc = _parse(raw)
     _validate(root, doc)
     return doc
 

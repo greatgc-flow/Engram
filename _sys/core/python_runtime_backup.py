@@ -1,6 +1,7 @@
 """Portable backup of one installation's Python registry and dependency locks."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import stat
@@ -122,7 +123,7 @@ def export(root, archive, *, include_artifacts=False):
     return registry["revision"]
 
 
-def _read_bundle(root, bundle):
+def _read_bundle(root, bundle, *, adopt=False):
     entries = bundle.infolist()
     names = {entry.filename for entry in entries}
     packed = python_artifact_pack.MARKER in names
@@ -135,8 +136,21 @@ def _read_bundle(root, bundle):
             or not {REGISTRY, _DIGEST} <= names):
         raise ValueError("Invalid Python runtime backup entries.")
     raw = bundle.read(REGISTRY)
+    if len(raw) > python_registry._MAX_BYTES:
+        raise ValueError("Python registry exceeds size limit.")
     if hashlib.sha256(raw).hexdigest().encode("ascii") != bundle.read(_DIGEST):
         raise ValueError("Python runtime backup registry digest mismatch.")
+    adopted_from = None
+    if adopt:
+        document = python_registry._parse(raw)
+        if not isinstance(document, dict):
+            raise ValueError("Invalid registry in the Python runtime backup.")
+        adopted_from = python_registry._identifier(document.get("installation_id"))
+        target = python_registry._installation(root)
+        if target == adopted_from:
+            raise ValueError("Adoption requires a different installation identity. Use ordinary restore here.")
+        document["installation_id"] = target
+        raw = (json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     _, paths = _inputs(root, raw)
     expected = {_PREFIX + ref + ".json": ref for ref in paths}
     if not expected.keys() <= names:
@@ -153,14 +167,23 @@ def _read_bundle(root, bundle):
         required.update((marker, *files))
     if names != required:
         raise ValueError("Unexpected or missing Python runtime backup entry.")
-    return raw, locks, files
+    return raw, locks, files, adopted_from
 
 
-def _check_destination(root, raw, locks):
+def _require_vacant(root, registry):
+    directories = [row["executable_rel"].rsplit("/", 1)[0] for row in registry["builds"].values()]
+    directories.extend(row["root_rel"] for row in registry["environments"].values())
+    if any(python_registry._plain(root, relative).exists() for relative in directories):
+        raise ValueError("An adopted interpreter or environment destination already exists.")
+
+
+def _check_destination(root, raw, locks, *, adoption=False):
     registry, paths = _validate(root, raw, locks)
     before = python_registry._read(root)
     if before not in (None, raw):
         raise ValueError("Existing Python registry differs from the backup. Preserve the live registry.")
+    if adoption and before is None:
+        _require_vacant(root, registry)
     missing = []
     for ref, (path, _) in paths.items():
         existing = _read(path)
@@ -175,7 +198,9 @@ def _step():
     def run(ctx):
         raw = ctx.data["after"].encode("utf-8")
         locks = {ref: data.encode("utf-8") for ref, data in ctx.data["locks"].items()}
-        _, paths = _validate(ctx.sys_dir, raw, locks)
+        registry, paths = _validate(ctx.sys_dir, raw, locks)
+        if ctx.data.get("adopted_from") and python_registry._read(ctx.sys_dir) is None:
+            _require_vacant(ctx.sys_dir, registry)
         for ref, (path, _) in paths.items():
             existing = _read(path)
             if existing is None:
@@ -205,7 +230,10 @@ def recovery_steps(root, active, mode):
             raise ValueError("Invalid Python runtime metadata recovery images.")
         raw = data["after"].encode("utf-8")
         locks = {ref: value.encode("utf-8") for ref, value in data["locks"].items()}
-        _validate(root, raw, locks)
+        registry, _ = _validate(root, raw, locks)
+        source = data.get("adopted_from")
+        if source is not None and python_registry._identifier(source) == registry["installation_id"]:
+            raise ValueError("Invalid source identity in the adoption journal.")
         if mode == "resume" and active["steps"].get(STEP) == "done":
             _, before, missing = _check_destination(root, raw, locks)
             if before is None or missing:
@@ -228,32 +256,34 @@ def _open_bundle(source):
 def build_references(root, source):
     """Read validated same-installation reference metadata without reading artifact payloads."""
     with _open_bundle(source) as bundle:
-        raw, _, _ = _read_bundle(root, bundle)
+        raw, _, _, _ = _read_bundle(root, bundle)
     return python_registry._decode(root, raw)["builds"]
 
 
-def restore(root, source, *, apply):
+def restore(root, source, *, apply, adopt=False):
     _journal_clear(root)
     with _open_bundle(source) as bundle:
-        raw, locks, files = _read_bundle(root, bundle)
-        revision, before, missing = _check_destination(root, raw, locks)
+        raw, locks, files, adopted_from = _read_bundle(root, bundle, adopt=adopt)
+        revision, before, missing = _check_destination(root, raw, locks, adoption=adopt)
+        scope = "adoption " if adopt else ""
         cache_missing = python_artifact_pack.check(bundle, files, verify_payload=True)
         if not apply:
-            return (f"Python runtime metadata preview. Revision {revision}, "
+            return (f"Python runtime metadata {scope}preview. Revision {revision}, "
                     f"{len(missing)} locks and {len(cache_missing)} artifacts to restore.")
         if before is not None and not missing and not cache_missing:
             return f"Python runtime metadata already matches revision {revision}."
 
         def prepare():
-            _, current, _ = _check_destination(root, raw, locks)
+            _, current, _ = _check_destination(root, raw, locks, adoption=adopt)
             to_copy = python_artifact_pack.check(bundle, files, verify_payload=False)
             # Finish and verify the additive cache before journaling metadata publication.
             python_artifact_pack.populate(bundle, files, to_copy, _publish_new)
             return {"before": current.decode("utf-8") if current is not None else None,
-                    "after": raw.decode("utf-8"),
+                    "after": raw.decode("utf-8"), "adopted_from": adopted_from,
                     "locks": {ref: data.decode("utf-8") for ref, data in locks.items()}}
 
         result = env_ops.execute(root, KIND, [_step()], prepare=prepare)
     if result["phase"] != "COMMITTED":
         raise ValueError(result.get("detail") or "Python metadata restore did not commit.")
-    return f"Restored Python runtime metadata revision {revision}."
+    verb = "Adopted" if adopt else "Restored"
+    return f"{verb} Python runtime metadata revision {revision}."

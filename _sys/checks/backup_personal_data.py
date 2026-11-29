@@ -967,6 +967,7 @@ def run_restore(ctx: dict) -> None:
 
     force = False
     apply = False
+    adopt = False
 
     target_path = None
     dry_run = False
@@ -977,6 +978,8 @@ def run_restore(ctx: dict) -> None:
             if runtime_only or next(tokens, None) != "python-runtime":
                 cli_help.usage_error("restore", "--only requires python-runtime once.")
             runtime_only = True
+        elif a == "--adopt":
+            adopt = True
         elif a == "--apply":
             apply = True
         elif a == "--dry-run":
@@ -1004,10 +1007,13 @@ def run_restore(ctx: dict) -> None:
             cli_help.usage_error("restore", "Python runtime metadata restore does not accept --force.")
         try:
             _check_restore_path(target_path.parent, target_path)
-            print(python_runtime_backup.restore(sys_dir, target_path, apply=apply))
+            print(python_runtime_backup.restore(sys_dir, target_path, apply=apply, adopt=adopt))
         except (ValueError, env_ops.JournalError, zipfile.BadZipFile) as exc:
             raise OSError(str(exc)) from exc
         return
+
+    if adopt:
+        cli_help.usage_error("restore", "--adopt requires --only python-runtime.")
 
     try:
         do_restore(engram_dir, target_path, force=force, base_dir=base_dir, sys_dir=sys_dir, apply=apply)
