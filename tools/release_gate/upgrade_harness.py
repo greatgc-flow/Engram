@@ -127,7 +127,9 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
     while time.monotonic() < deadline:
         try:
             journal = json.loads(journal_path.read_text(encoding="utf-8-sig"))
-            if journal.get("status") in ("COMPLETED", "FAILED_ROLLED_BACK", "FAILED_ROLLBACK_FAILED"):
+            if journal.get("status") in (
+                "COMPLETED", "REFUSED_UNSAFE_PLAN", "FAILED_ROLLED_BACK", "FAILED_ROLLBACK_FAILED"
+            ):
                 break
         except (OSError, ValueError):
             pass

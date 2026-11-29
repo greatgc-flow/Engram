@@ -758,6 +758,8 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
                 "journal_path": str(journal_path),
                 "parent_pid": os.getpid(),
                 "sys_dir_name": _SYS_DIR.name,
+                "current_version": str(core_update["current_version"]),
+                "target_version": target_version,
             }
             plan_file = temp_update_dir / "plan.json"
             plan_file.write_text(json.dumps(plan_payload, indent=2, ensure_ascii=False), encoding="utf-8")

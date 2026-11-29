@@ -13,8 +13,10 @@ import json
 import os
 import shutil
 import sys
+import subprocess
 import zipfile
 import urllib.error
+from io import BytesIO
 from pathlib import Path
 import pytest
 
@@ -49,6 +51,60 @@ def _fixture_handoff(core_update, sys_dir, target_dir, parent_pid=999999):
 _take_inventory = upgrade_harness.take_inventory
 _assert_inventory_identical = upgrade_harness.assert_inventory_identical
 _seed_user_data = upgrade_harness.seed_user_data
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native historical Windows updater")
+def test_v31113_updater_accepts_pack_free_candidate_and_preserves_installed_packages(tmp_path):
+    from tools.winget.build_package import create_portable_archive
+
+    historical = "c10e71c173982d8aac3c0565b1b16a6ab513a782"
+    check = subprocess.run(["git", "rev-parse", "v3.11.13^{commit}"], cwd=_SYS_DIR.parent,
+                           capture_output=True, check=True, text=True)
+    assert check.stdout.strip() == historical
+    portable_paths = ("Engram.exe", "engram.cmd", "LICENSE", "README.md", "_sys/core", "_sys/checks",
+                      "_sys/cli", "_sys/config", "_sys/defaults", "_sys/context_menu.json",
+                      "_sys/dispatch.json", "_sys/env.json", "_sys/extensions", "_sys/git-config",
+                      "_sys/limitations.json", "_sys/local.config.bat.template", "_sys/start.bat")
+    target, source = tmp_path / "portable baseline", tmp_path / "candidate source"
+    for root, revision in ((target, historical), (source, "HEAD")):
+        archive = subprocess.check_output(["git", "archive", "--format=zip", revision, "--", *portable_paths],
+                                          cwd=_SYS_DIR.parent, timeout=45)
+        with zipfile.ZipFile(BytesIO(archive)) as tracked:
+            tracked.extractall(root)
+    version_path = source / "_sys/core/version.json"
+    version = json.loads(version_path.read_text(encoding="utf-8"))
+    version["version"] = "3.11.14"  # fixture version above the tagged baseline
+    version_path.write_text(json.dumps(version), encoding="utf-8")
+    markers = ("_sys/AI/data/config.json", "_sys/ContentFlow/workspaces/local.db",
+               "_sys/packages/gamma/data/retained.txt", "_sys/env/python-versions/test/python.exe",
+               "_sys/env/python/legacy.exe", "_sys/data/state/package-registry.json",
+               "_sys/data/state/fixture-packs/gamma/package.json", ".engram/owner.txt", "workspace/notes.txt")
+    for root, label in ((target, b"installed"), (source, b"source-only")):
+        for name in markers:
+            marker = root / name
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_bytes(label + b" " + name.encode("ascii"))
+
+    candidate, digest, _, _ = create_portable_archive(source, tmp_path / "out", "3.11.14")
+    needles = [b"source-only " + name.encode("ascii") for name in markers]
+    with zipfile.ZipFile(candidate) as bundle:
+        assert not set(markers).intersection(bundle.namelist())
+        for member in bundle.namelist():
+            payload = bundle.read(member)
+            assert not any(needle in payload for needle in needles)
+    identity = tmp_path / "candidate.json"
+    identity.write_text(json.dumps({"tag": "fixture-3.11.14",
+                                   "candidate_sha256s": {candidate.name: digest}}), encoding="utf-8")
+    before = {name: hashlib.sha256((target / name).read_bytes()).hexdigest() for name in markers}
+    receipt = upgrade_harness.run_upgrade_gate(target, candidate, identity, "v3.11.13")
+    assert receipt["updater_source"] == "previous"
+    assert receipt["scenarios"] == {"upgrade": "PASS", "rollback": "PASS"}
+    after = {name: hashlib.sha256((target / name).read_bytes()).hexdigest() for name in markers}
+    _assert_inventory_identical(before, after)
+    assert hashlib.sha256((target / "_sys/core/core_update_helper.ps1").read_bytes()).hexdigest() == (
+        hashlib.sha256((source / "_sys/core/core_update_helper.ps1").read_bytes()).hexdigest())
+    print(json.dumps({"historical_commit": historical, "fixture_version": "3.11.14",
+                      "candidate_sha256": digest, "preserved_files": len(after), **receipt["scenarios"]}))
 
 
 def _build_fixture_zip(

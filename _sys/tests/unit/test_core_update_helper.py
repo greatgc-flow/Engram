@@ -42,8 +42,8 @@ def test_managed_core_update_helper_rechecks_handoff(tmp_path, name, staged_vers
     journal, plan, backup = (tmp_path / n for n in ("journal.json", "plan.json", "backup"))
     plan.write_text(json.dumps({"target_dir": str(target), "staged_dir": str(staged),
                                 "backup_dir": str(backup), "journal_path": str(journal),
-                                "parent_pid": 0, "sys_dir_name": name,
-                                "current_version": "3.11.14", "target_version": "3.11.15"}),
+                                "parent_pid": 999999, "sys_dir_name": name,
+                                "current_version": "3.11.14", "target_version": staged_version or "3.11.15"}),
                     encoding="utf-8")
     baseline = {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}
     helper = find_root(__file__) / "core/core_update_helper.ps1"
