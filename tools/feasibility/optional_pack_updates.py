@@ -97,3 +97,26 @@ def apply_update(root, source, plan, *, approved_sha256, now):
 
     return install_signed(root, source.descriptor, plan.get("revision"), plan.get("runtime"), source.candidate,
                           policy=source.candidate.policy, now=now, _check_current=check)
+
+
+def apply_updates(root, sources, approvals, *, now):
+    """Apply an exact approved fixture batch, with one transaction per compatible patch."""
+    sources = tuple(sources)
+    by_package = {source.descriptor.package_id: source for source in sources}
+    ready = [row for row in preview_updates(root, sources, now=now) if row["status"] == "READY"]
+    _need(type(approvals) is dict and approvals == {row["package"]: row["plan_sha256"] for row in ready},
+          "exact batch approval is required")
+    results = []
+    for index, row in enumerate(ready):
+        package = row["package"]
+        try:
+            receipt = apply_update(root, by_package[package], row, approved_sha256=approvals[package], now=now)
+        except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+            results.append({"package": package, "status": "FAILED", "reason": str(exc)})
+        else:
+            results.append({"package": package, "status": receipt["phase"]})
+            if receipt["phase"] == "COMMITTED":
+                continue
+        results.extend({"package": pending["package"], "status": "NOT_ATTEMPTED"} for pending in ready[index + 1:])
+        break
+    return results

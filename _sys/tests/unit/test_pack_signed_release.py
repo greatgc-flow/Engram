@@ -174,6 +174,32 @@ def test_one_offline_update_plan_preserves_other_packages_and_requires_exact_app
     assert not (root / gamma.slot_rel).exists()
 
 
+def test_fixture_update_batch_reports_partial_commit_without_starting_later_packs(monkeypatch):
+    from types import SimpleNamespace
+    import optional_pack_updates as updates
+
+    ids = ("ai", "contentflow", "gamma")
+    sources = [SimpleNamespace(descriptor=SimpleNamespace(package_id=key)) for key in ids]
+    rows = [{"package": key, "status": "READY", "plan_sha256": str(index) * 64}
+            for index, key in enumerate(ids)]
+    monkeypatch.setattr(updates, "preview_updates", lambda *args, **kwargs: rows)
+    attempted = []
+
+    def change(root, source, plan, **kwargs):
+        attempted.append(plan["package"])
+        if plan["package"] == "contentflow":
+            raise ValueError("fixture update plan is stale or altered")
+        return {"phase": "COMMITTED"}
+
+    monkeypatch.setattr(updates, "apply_update", change)
+    approvals = {row["package"]: row["plan_sha256"] for row in rows}
+    results = updates.apply_updates(None, sources, approvals, now=NOW)
+    assert [(row["package"], row["status"]) for row in results] == [
+        ("ai", "COMMITTED"), ("contentflow", "FAILED"), ("gamma", "NOT_ATTEMPTED"),
+    ]
+    assert attempted == ["ai", "contentflow"]
+
+
 @pytest.mark.parametrize("name", ["../outside", "bin/APP.PY", "bin/com1.txt", "bin/sub/../x", "bin/app.py/x"])
 def test_valid_signature_does_not_admit_unsafe_archive_names(name, signing):
     from optional_pack_release import admit
@@ -705,7 +731,7 @@ def test_signed_third_package_shares_runtime_without_changing_other_consumers(tm
     from core import env_manifest, python_registry
     from optional_pack_group import initialize_fixture
     from optional_pack_release import admit, install_signed, launch_signed, remove_signed
-    from optional_pack_updates import UpdateSource, apply_update, preview_updates
+    from optional_pack_updates import UpdateSource, apply_updates, preview_updates
 
     root = tmp_path / "three package fixture"
     root.mkdir()
@@ -759,15 +785,24 @@ def test_signed_third_package_shares_runtime_without_changing_other_consumers(tm
         assert launch_signed(root, descriptor, release, exe, pinned, **trust).strip() == owner.encode("ascii")
 
     gamma, = [row for row in descriptors if row.package_id == "gamma"]
-    updated = admitted(gamma, "gamma updated", "0.1.1")
-    source = UpdateSource(gamma, releases["gamma"], updated, 1)
-    plan, = preview_updates(root, (source,), now=NOW)
-    assert plan["status"] == "READY" and len(plan["runtime_binding_sha256"]) == 64
+    candidates = {row.package_id: admitted(row, f"{row.package_id} updated", "0.1.1") for row in descriptors}
+    sources = [UpdateSource(row, releases[row.package_id], candidates[row.package_id], 1) for row in descriptors]
+    plan = preview_updates(root, sources, now=NOW)
+    assert len(plan) == 3
+    assert all(row["status"] == "READY" and len(row["runtime_binding_sha256"]) == 64 for row in plan)
+    approvals = {row["package"]: row["plan_sha256"] for row in plan}
     before = python_registry.registry_path(root).read_bytes()
-    assert apply_update(root, source, plan, approved_sha256=plan["plan_sha256"], now=NOW)["phase"] == "COMMITTED"
+    with pytest.raises(ValueError, match="exact batch approval"):
+        apply_updates(root, sources, approvals | {"gamma": "0" * 64}, now=NOW)
+    assert preview_updates(root, sources, now=NOW) == plan
+    assert apply_updates(root, sources, approvals, now=NOW) == [
+        {"package": name, "status": "COMMITTED"} for name in sorted(approvals)
+    ]
     assert python_registry.registry_path(root).read_bytes() == before
-    assert launch_signed(root, gamma, updated, exe, pinned, **trust).strip() == b"gamma updated"
-    assert remove_signed(root, gamma, 2, updated, **trust)["phase"] == "COMMITTED"
+    for descriptor in descriptors:
+        name = descriptor.package_id
+        assert launch_signed(root, descriptor, candidates[name], exe, pinned, **trust).strip() == f"{name} updated".encode()
+    assert remove_signed(root, gamma, 2, candidates["gamma"], **trust)["phase"] == "COMMITTED"
     after = python_registry.inventory(root)["registry"]
     assert after["builds"] == registry["builds"] and after["environments"] == registry["environments"]
     assert after["bindings"] == {k: v for k, v in registry["bindings"].items() if k != "gamma"}
@@ -775,5 +810,5 @@ def test_signed_third_package_shares_runtime_without_changing_other_consumers(tm
         owner = descriptor.package_id
         assert workspaces[owner].read_bytes() == owner.encode("ascii")
         if owner != "gamma":
-            assert launch_signed(root, descriptor, releases[owner], exe, pinned, **trust).strip() == owner.encode("ascii")
+            assert launch_signed(root, descriptor, candidates[owner], exe, pinned, **trust).strip() == f"{owner} updated".encode()
     assert shared.read_bytes() == b"retained shared interpreter fixture"

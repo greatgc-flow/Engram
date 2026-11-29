@@ -177,7 +177,7 @@ See also:
 ```text
 engram update - check for and apply updates
 
-Usage: engram update [--yes] [--check | --dry-run] [--refresh] [--only NAMES]
+Usage: engram update [--yes] [--check | --dry-run] [--refresh] [--only NAMES | --without-pack]
        engram update --only python|venv|packages [options]
        engram update --only python-versions [--check | --dry-run | --yes]
                      [--offline] [--json]
@@ -186,6 +186,9 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh] [--only NAMES]
 Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
+  Unscoped update checks known managed app pack state by default. Pack state
+  without a trusted update catalog is listed under "Not checked".
+  --without-pack excludes that scope from the unscoped update.
   Python, venv and packages need their own -o invocation, without tool names.
   Anything that cannot be checked is listed under "Not checked" and is never
   counted as up to date. Unlike tidy/repair, update is plan + prompt rather

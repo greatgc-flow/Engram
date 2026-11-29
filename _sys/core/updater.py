@@ -21,7 +21,7 @@ from root import bootstrap_root_package, find_root  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
 from checks import check_tool_updates
-from core import cli_help, env_lock, env_ops, provisioner
+from core import cli_help, env_lock, env_ops, provisioner, state_paths
 from core.doctor import check_components
 
 
@@ -92,6 +92,7 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--refresh", "-r", action="store_true")
     parser.add_argument("--only", "-o", nargs="+")
+    parser.add_argument("--without-pack", action="store_true")
     parser.add_argument("--allow-major-runtime-upgrade", action="store_true")
     # python/venv/packages only (forwarded to the repair engine by _env_update_args)
     target = parser.add_mutually_exclusive_group()
@@ -103,6 +104,8 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--json", action="store_true")
     parsed = parser.parse_args(args)
     only = check_tool_updates.normalize_only_list(parsed.only) or []
+    if parsed.without_pack and only:
+        parser.error("--without-pack applies to an unscoped update")
     if _EXTRA_PYTHON in only:
         if only != [_EXTRA_PYTHON]:
             parser.error("--only python-versions requires an exclusive component scope")
@@ -124,6 +127,19 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
 def run(ctx: dict[str, Any]) -> dict[str, Any]:
     with ExitStack() as lifecycle:
         return _run_update(ctx, lifecycle)
+
+
+def _managed_pack_check_reason(sys_dir: Path) -> str | None:
+    """Treat recorded package state as unchecked until a trusted catalog is available."""
+    for marker in state_paths.package_recovery_markers(sys_dir):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return "package state could not be inspected"
+        return "trusted application update catalog is unavailable"
+    return None
 
 
 def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
@@ -317,6 +333,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     not_checked = list(payload.get("not_checked", []))
     could_not_check = list(payload.get("could_not_check", []))
+    if only_set is None and not args.without_pack:
+        reason = _managed_pack_check_reason(sys_dir)
+        if reason is not None:
+            not_checked.append({"component": "Managed app packs", "reason": reason})
     python_status = None
     if only_set is None:
         from core import repair

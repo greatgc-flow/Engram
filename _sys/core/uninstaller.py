@@ -247,8 +247,7 @@ def _any_recovery_marker(markers: tuple[Path, ...]) -> bool:
 
 
 def _has_package_recovery_state(sys_dir: Path) -> bool:
-    state = state_paths.state_dir(sys_dir)
-    return _any_recovery_marker((state / "package-registry.json", state / "fixture-packs"))
+    return _any_recovery_marker(state_paths.package_recovery_markers(sys_dir))
 
 
 def run(ctx: dict) -> dict[str, Any] | None:
