@@ -754,6 +754,7 @@ def test_uninstaller_discovers_dotdirs_for_purge(tmp_path):
     "data/state/python-registry.json",
     "env/python-versions/retained/python.exe",
     "env/python-envs/app/prior/pyvenv.cfg",
+    "AI/apps/app/envs/prior/pyvenv.cfg",
 ])
 @pytest.mark.parametrize("purge", [False, True])
 def test_uninstall_preserves_managed_python_state_and_offline_backups(uninstall_fixture, marker, purge):

@@ -102,7 +102,8 @@ def _format_size(size_bytes: int) -> str:
 
 def _has_managed_python(sys_dir: Path) -> bool:
     markers = (state_paths.state_dir(sys_dir) / python_registry.FILENAME,
-               sys_dir / "env" / "python-versions", sys_dir / "env" / "python-envs")
+               sys_dir / "env" / "python-versions", sys_dir / "env" / "python-envs",
+               sys_dir / "AI" / "apps")
     for marker in markers:
         try:
             marker.lstat()

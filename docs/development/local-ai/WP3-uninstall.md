@@ -5,8 +5,8 @@ registry, extra build directory or managed environment directory protects
 the complete `_sys/env` and `_sys/data` roots. This preserves retained
 interpreters, local dependency locks, offline artifacts and recovery ZIPs
 while reference coverage is incomplete. The presence of the registry is
-enough even if the file is corrupt. Existing orphaned managed directories
-are also sufficient to protect the roots. Explicit personal-data purge
+enough even if the file is corrupt. Orphaned managed directories including
+the reserved AI application tree are sufficient to protect the roots. Explicit personal-data purge
 keeps its documented scope.
 
 The Windows helper repeats the existence check after the parent exits. It

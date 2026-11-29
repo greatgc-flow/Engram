@@ -65,7 +65,7 @@ if ($parentPid) {
 $keepPython = $false
 if ($sysDir) {
     try {
-        foreach ($relative in @('data\state\python-registry.json', 'env\python-versions', 'env\python-envs')) {
+        foreach ($relative in @('data\state\python-registry.json', 'env\python-versions', 'env\python-envs', 'AI\apps')) {
             if (Test-Path -LiteralPath (Join-Path $sysDir $relative) -ErrorAction Stop) {
                 $keepPython = $true
                 break
