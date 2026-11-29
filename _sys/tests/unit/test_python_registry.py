@@ -405,6 +405,8 @@ def test_package_retirement_removes_only_its_binding_in_the_same_journal(install
     fixture = Path(__file__).resolve().parents[1] / "fixtures/optional-pack/gamma.descriptor.json"
     descriptor, = load_fixtures([fixture])
     proposal = candidate()
+    reg.publish(root, 0, proposal)
+    proposal["revision"] = 2
     owning = proposal["bindings"]["demo"] | {"env_id": "env-gamma"}
     proposal["bindings"]["gamma"] = owning
     proposal["environments"]["env-gamma"] = proposal["environments"]["env-a"] | {
@@ -413,7 +415,14 @@ def test_package_retirement_removes_only_its_binding_in_the_same_journal(install
     with ZipFile(buf, "w") as archive:
         archive.writestr("app.txt", b"fixture")
     data = buf.getvalue()
-    publish(root, descriptor, 0, "build-a", data, sha256(data).hexdigest(), registry_proposal=(0, proposal))
+    before = reg.registry_path(root).read_bytes()
+    unrelated = copy.deepcopy(proposal)
+    unrelated["bindings"]["demo"]["constraint_ref"] = "unrelated-change"
+    with pytest.raises(ValueError, match="another consumer"):
+        publish(root, descriptor, 0, "build-a", data, sha256(data).hexdigest(), registry_proposal=(1, unrelated))
+    assert reg.registry_path(root).read_bytes() == before
+    assert activate(root, descriptor) is None
+    publish(root, descriptor, 0, "build-a", data, sha256(data).hexdigest(), registry_proposal=(1, proposal))
     prior = reg.registry_path(root).read_bytes()
     with pytest.raises(env_ops.SimulatedCrash):
         retire(root, descriptor, 1, b"fixture", crash_after=reg.STEP)
@@ -427,7 +436,7 @@ def test_package_retirement_removes_only_its_binding_in_the_same_journal(install
         assert activate(root, descriptor) == (1, "build-a", b"fixture")
     else:
         observed = reg.inventory(root)["registry"]
-        assert observed["revision"] == 2 and "gamma" not in observed["bindings"]
+        assert observed["revision"] == 3 and "gamma" not in observed["bindings"]
         assert observed["environments"] == proposal["environments"]
         assert observed["builds"] == proposal["builds"]
         assert activate(root, descriptor) is None
@@ -436,5 +445,5 @@ def test_package_retirement_removes_only_its_binding_in_the_same_journal(install
         observed["bindings"]["gamma"] = owning
         observed["revision"] += 1
         assert publish(root, descriptor, 2, "build-a", data, sha256(data).hexdigest(),
-                       reuse_retained=True, registry_proposal=(2, observed))["phase"] == "COMMITTED"
+                       reuse_retained=True, registry_proposal=(3, observed))["phase"] == "COMMITTED"
         assert activate(root, descriptor) == (3, "build-a", b"fixture")
