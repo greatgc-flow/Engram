@@ -228,3 +228,24 @@ draft PRs (#144–#147, #149–#160, #162–#171, #175–#181) were closed
 because their commits or equivalent patches are in #182 or #161. Their
 branches were deleted, along with three branches that had no PR. Each
 closed PR keeps its page, CI receipts and a branch restore button.
+
+## Two-peer cross-review (2026-11-30)
+
+PeerHub batch `engram-cf-merge-review-20261130` sent one frozen packet
+to cx.astra and ag.deepthink. The acceptance bar was that ContentFlow
+and the Local AI pack work alone and together. Both voted AGREE with no
+SAFETY blockers.
+
+From ag's EDGE notes, a regression now covers a crash before the restore
+quarantine rename: the original program stays in place, recovery rolls
+back, and the next update restores it. A diverged registry error now
+names the manual check and `engram repair --rollback`. The MAX_PATH
+preflight counts pack member paths only; journal and registry paths
+fail closed. Moved ContentFlow venvs still require the documented
+rebuild.
+
+Evidence that both packages work together: the portable probe installs
+both wheels into one venv and runs all four commands (`together: PASS`).
+Engram's `test_ai_and_contentflow_update_together_and_independently`
+patches both packs in one update and then AI alone, leaving the
+ContentFlow row and bytes unchanged.

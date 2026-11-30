@@ -78,7 +78,8 @@ def _reconcile(root, before, after, *, undo=False):
     target = old if undo else new
     if current == target:
         return
-    _require(current in (old, new), "package registry diverged from the journal")
+    _require(current in (old, new), "package registry diverged from the journal; compare "
+             "data/state/package-registry.json with the journal images, then run engram repair --rollback")
     env_manifest._atomic_write_text(path, target.decode("ascii"))
 
 

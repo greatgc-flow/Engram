@@ -507,3 +507,30 @@ def test_ai_and_contentflow_update_together_and_independently(update_root, insta
     assert after["ai"]["previous_generation"] == rows["ai"]["active_generation"]
     assert _tree(ai_generation.parent / after["ai"]["active_generation"]) == ai_next_files
     assert _tree(pack.generation.parent / rows["contentflow"]["active_generation"]) == cf_files
+
+
+def test_crash_before_quarantine_keeps_the_original_program(update_root, installed_pack, monkeypatch, capsys):
+    from core import env_ops, pack_apply, pack_installed, pack_update_catalog
+
+    pack = installed_pack
+    pack.write_catalog(pack.base | {"releases": [pack.current]})
+    (pack.generation / "bin/app.py").write_bytes(b"tampered")
+    now = datetime.now(timezone.utc)
+    catalog = pack_update_catalog.verify_shipped_catalog(update_root, now=now)
+    findings, _, raw = pack_installed.inspect_installed(update_root, catalog)
+
+    def crash(source, target, **kwargs):
+        raise env_ops.SimulatedCrash("before the quarantine rename")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(pack_apply, "_rename", crash)
+        with pytest.raises(env_ops.SimulatedCrash):
+            pack_apply.apply(update_root, catalog, findings, raw, now=now)
+    assert (pack.generation / "bin/app.py").read_bytes() == b"tampered"
+    outcome = pack_apply.recover(update_root)
+    assert outcome["phase"] == "ROLLED_BACK" and outcome["mode"] == "rollback"
+    assert (pack.generation / "bin/app.py").read_bytes() == b"tampered"
+    assert not (update_root / "ContentFlow/app/quarantine").exists() or not any(
+        (update_root / "ContentFlow/app/quarantine").iterdir())
+    assert updater.run({"args": ["--yes"]})["status"] == "success"
+    assert _tree(pack.generation) == pack.program
