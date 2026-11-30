@@ -122,6 +122,7 @@ def test_signed_release_rejects_stale_trust_and_byte_mismatch(signing):
 
 def test_one_offline_update_plan_preserves_other_packages_and_requires_exact_approval(tmp_path, signing):
     from optional_pack_group import initialize_fixture
+    from optional_pack_update_catalog import admit_update_catalog, bind_update_sources
     from optional_pack_release import admit, install_signed, launch_signed
     from optional_pack_updates import UpdateSource, apply_update, preview_updates
 
@@ -151,6 +152,23 @@ def test_one_offline_update_plan_preserves_other_packages_and_requires_exact_app
     private.write_bytes(b"retained AI workspace")
     inputs = (UpdateSource(contentflow, current, candidate, 1),
               UpdateSource(ai, agent, agent, 1), UpdateSource(gamma, None, third, 1))
+    catalog_wire = wire({"fixture_only": True, "schema_version": "1.0", "sequence": 2,
+                         "expires_at": "2026-11-28T09:00:00Z", "signing_key_id": policy.key_id,
+                         "releases": [{"package_id": source.descriptor.package_id,
+                                       "profile": source.candidate.profile,
+                                       "publisher_key_id": source.candidate.policy.key_id,
+                                       "manifest_sha256": source.candidate.manifest_sha256}
+                                      for source in inputs]})
+    signature = signing[2](b"EPP-FIXTURE-CATALOG-1\0" + catalog_wire)
+    catalog = admit_update_catalog([contentflow, ai, gamma], policy, catalog_wire, signature,
+                                   expected_sha256=sha256(catalog_wire).hexdigest(), sequence_floor=2, now=NOW)
+    with pytest.raises(ValueError, match="catalog release"):
+        bind_update_sources(catalog, (replace(inputs[0], candidate=current),), now=NOW)
+    with pytest.raises(ValueError, match="missing its admitted candidate"):
+        bind_update_sources(catalog, (replace(inputs[0], candidate=None),), now=NOW)
+    with pytest.raises(ValueError, match="catalog is expired"):
+        bind_update_sources(catalog, inputs, now=NOW + timedelta(hours=9))
+    inputs = bind_update_sources(catalog, inputs, now=NOW)
     plan = preview_updates(root, inputs, now=NOW)
     assert [row["status"] for row in plan] == ["CURRENT", "READY", "ABSENT"]
     ready = next(row for row in plan if row["status"] == "READY")

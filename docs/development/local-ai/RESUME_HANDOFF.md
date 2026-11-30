@@ -124,3 +124,16 @@ their updated command summaries and compatibility forms in the ContentFlow
 CLI review branch. Engram's public verbs and managed package selectors keep
 their existing spellings. Use the paired draft receipts for exact native
 verification.
+
+## Signed pack catalog checkpoint
+
+Branch `test/signed-pack-catalog` verifies a separate signed, approved
+`TEST_ONLY` catalog before the existing offline update planner receives
+candidates. One synthetic ContentFlow patch exercises the existing exact
+approval and journal with AI retained and the third package absent.
+See [catalog proof](../optional-pack/E4_SIGNED_FIXTURE.md#signed-update-catalog-fixture).
+
+The production catalog needs its approved signer, release manifests and
+trusted update, expiry and revocation sources. The fixture has no route
+from the public `engram update` command. Production signing keys and release
+assets are neither provisioned nor distributed by this checkpoint.

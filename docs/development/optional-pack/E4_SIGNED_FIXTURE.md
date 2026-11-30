@@ -76,3 +76,24 @@ The same host lifecycle gate can inspect multiple descriptors in one preview. Ea
 Approval binds one ready row to the installation path, installed and target manifest digests, current revision, workspace schema and registered runtime identity when present. Apply rechecks that row inside the existing publication lock. Each approved update has its own journal result. The shared Python registry remains byte-identical when the exact binding stays in use. The signed tests use ContentFlow, AI and Gamma with the same implementation. They check wrong approval, stale replay, schema or version conflicts, isolation of the other package and unchanged registry bytes on a successful patch.
 
 Production integration should present Core, managed runtimes and optional-package rows together through `engram update` after trusted catalog, recovery approval and composed WP3 gates. The existing `engram update --only packages` selector continues to refer to Python libraries. This fixture neither registers a new command nor authorizes runtime downloads.
+
+## Signed update catalog fixture
+
+An additional read-only fixture accepts exact independently reviewed catalog
+bytes before the offline update planner sees candidate releases. It verifies a
+domain-separated Ed25519 signature with the pinned verifier, a caller-supplied
+sequence floor, an explicit expiry and approved descriptor/profile/publisher
+scope. Every candidate must already have passed the existing release
+admission and match the exact catalog manifest digest. This does not enroll keys,
+persist the sequence floor or launch apps.
+
+The mixed-fixture test verifies that AI remains current, a ContentFlow patch
+uses the existing exact approval and journal, and the absent third package
+stays absent. Revoked signing trust, stale catalog metadata and mismatched
+candidates fail before planning. Catalog expiry is checked at source binding.
+Release and runtime freshness and exact approval checks remain in the existing
+transaction.
+
+The first-party production trust policy, real release artifacts, signed
+revocation distribution, and integration with the public update planner and
+transaction remain prerequisites to enabling production application.
