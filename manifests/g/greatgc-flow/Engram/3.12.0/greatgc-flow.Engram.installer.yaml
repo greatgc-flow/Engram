@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+
+PackageIdentifier: greatgc-flow.Engram
+PackageVersion: 3.12.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: Engram.exe
+    PortableCommandAlias: engram
+ReleaseDate: 2026-11-30
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/greatgc-flow/Engram/releases/download/v3.12.0/Engram-v3.12.0-portable-x64.zip
+    InstallerSha256: 9E885DE69103A3AEE2D2E92AC6C7E6E618D2015B8C2FBF14536F8805AC6666FE
+ManifestType: installer
+ManifestVersion: 1.12.0
