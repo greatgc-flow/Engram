@@ -137,3 +137,20 @@ The production catalog needs its approved signer, release manifests and
 trusted update, expiry and revocation sources. The fixture has no route
 from the public `engram update` command. Production signing keys and release
 assets are neither provisioned nor distributed by this checkpoint.
+
+## Public catalog preflight checkpoint
+
+Branch `feat/pack-update-catalog-preflight` connects unscoped
+`engram update` to verification of core-shipped catalog metadata.
+The production and fixture signature domains are distinct and share
+the pinned Ed25519 verifier. Catalog absence or refusal remains visible
+as incomplete, including after confirmed tool updates. The public path
+executes no pack and does not read the existing registry marker's bytes.
+See the [shipped inputs and gates](../optional-pack/E4_SIGNED_FIXTURE.md#shipped-catalog-preflight).
+
+The next increment needs the reviewed production signer and input files,
+the authoritative installed generation reader, and the production
+registry-to-journal patch transaction. Use the exact ContentFlow and AI
+package builds from [ContentFlow #11](https://github.com/greatgc-flow/ContentFlow/pull/11)
+as independent verification inputs. Do not substitute the test publisher
+or toolchain for released assets.

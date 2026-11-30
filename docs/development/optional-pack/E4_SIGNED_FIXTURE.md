@@ -94,6 +94,30 @@ candidates fail before planning. Catalog expiry is checked at source binding.
 Release and runtime freshness and exact approval checks remain in the existing
 transaction.
 
-The first-party production trust policy, real release artifacts, signed
-revocation distribution, and integration with the public update planner and
-transaction remain prerequisites to enabling production application.
+## Shipped catalog preflight
+
+Unscoped `engram update` preflights a core-shipped catalog when a local
+managed package registry marker is present. This verifies the catalog
+sequence, signature, and approved publisher scopes. The registry bytes
+remain untouched. The report keeps managed packs under **Not checked**
+until the installed generation and update transaction can be verified.
+If core or tool changes proceed, the receipt names the unresolved pack
+scope and the command exits 1. `--dry-run` can still display the partial
+preview. `--without-pack` skips the pack scope.
+
+The future core release must supply these reviewed inputs together.
+
+| System-relative input | Contract |
+| --- | --- |
+| `defaults/packages/update-trust.json` | Schema `1.0` with `key_id`, Ed25519 `public_key_pem`, UTC `valid_until`, `minimum_sequence`, `catalog_sha256`, `verifier_sha256` and `approved_publishers`. An approval row has `package_id`, `profile` and `publisher_key_id`. |
+| `defaults/packages/update-catalog.json` | Canonical ASCII JSON (sorted keys, compact separators) with `fixture_only: false`, `schema_version: "1.0"`, `sequence`, UTC `expires_at`, `signing_key_id` and `releases`. A release extends its corresponding approved publisher row with `manifest_sha256`. |
+| `defaults/packages/update-catalog.sig` | Detached 64-byte Ed25519 signature over ASCII `ENGRAM-PACK-UPDATE-CATALOG-1`, one NUL byte and the exact catalog bytes. |
+| `core/pack-verifier/openssl.exe` | Exact reviewed verifier executable from the core distribution. The binary is pinned in the policy. The core release must qualify its native dependencies and redistribution. |
+
+The catalog and policy are fixed by the containing core release. Writable
+state and workspace files cannot supply either input. This preflight has
+no remote catalog refresh or independent persistent sequence floor.
+Production application still needs approved deployment assets, signer
+and revocation governance, and the installed-release and journaled
+transaction wiring. Tests generate disposable signing keys and insert
+the full production-shaped input only inside their scratch installation.

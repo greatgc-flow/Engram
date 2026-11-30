@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic
 from zipfile import BadZipFile, ZipFile, ZIP_STORED
 
+from core.pack_update_catalog import verify_ed25519
 from core.python_registry import _plain as _system_path
 from optional_pack_group import _activation, _current, _execution_lease, _fixture_root, _guard_idle, publish, retire
 
@@ -89,21 +90,7 @@ def _fresh(policy, now):
 
 def _verify(policy, manifest, signature, now):
     _fresh(policy, now)
-    _need(type(signature) is bytes and len(signature) == 64, "invalid Ed25519 signature size")
-    _need(type(policy.public_pem) is bytes and 0 < len(policy.public_pem) <= 4096, "invalid publisher key")
-    _pin_executable(policy.openssl, policy.openssl_sha256)
-    with TemporaryDirectory(prefix="engram-release-trust-") as tmp:
-        root = Path(tmp)
-        (root / "public.pem").write_bytes(policy.public_pem)
-        (root / "manifest.json").write_bytes(manifest)
-        (root / "manifest.sig").write_bytes(signature)
-        (root / "openssl.cnf").touch()
-        environment = _environment() | {"OPENSSL_CONF": str(root / "openssl.cnf")}
-        result = subprocess.run([policy.openssl, "pkeyutl", "-verify", "-pubin", "-inkey", "public.pem",
-                                 "-rawin", "-in", "manifest.json", "-sigfile", "manifest.sig"],
-                                cwd=root, env=environment, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-        _need(result.returncode == 0, "detached signature verification failed")
+    verify_ed25519(policy.openssl, policy.openssl_sha256, policy.public_pem, manifest, signature)
 
 
 def _path(value):

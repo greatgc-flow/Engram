@@ -10,8 +10,9 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh]
 Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
-  Unscoped update checks known managed app pack state by default. Pack state
-  without a trusted update catalog is listed under "Not checked".
+  Unscoped update includes managed app packs. The shipped signed catalog
+  can be verified locally. Pack application requires installed release and
+  transaction support. Unresolved packs appear under "Not checked".
   --without-pack excludes that scope from the unscoped update.
   Use --only packages for Python libraries in the managed venv.
   Anything that cannot be checked is listed under "Not checked" and is never
@@ -143,7 +144,7 @@ Examples:
 
 Exit codes:
   0   success or nothing to do; --check completed all requested checks
-  1   a component/state write failed, or --check found something unchecked
+  1   a write failed, --check found an unchecked item, or packs are unresolved
   2   usage error (unknown option or component)
   3   declined at the prompt
   10-14  managed environment codes; 11 is preflight refusal before mutation

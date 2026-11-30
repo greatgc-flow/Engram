@@ -6,9 +6,12 @@ import os
 import sys
 import shutil
 import json
+import stat
 import textwrap
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import Any
 
 _CORE_DIR = Path(__file__).resolve().parent
@@ -130,16 +133,33 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 def _managed_pack_check_reason(sys_dir: Path) -> str | None:
-    """Treat recorded package state as unchecked until a trusted catalog is available."""
-    for marker in state_paths.package_recovery_markers(sys_dir):
+    """Preflight shipped metadata without treating recovery state as an installed registry."""
+    registry, fixture = state_paths.package_recovery_markers(sys_dir)
+    try:
+        info = registry.lstat()
+    except FileNotFoundError:
         try:
-            marker.lstat()
+            fixture.lstat()
         except FileNotFoundError:
-            continue
+            return None
         except OSError:
             return "package state could not be inspected"
+        return "test fixture state requires a separate recovery review"
+    except OSError:
+        return "package state could not be inspected"
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return "package registry is not an ordinary file"
+
+    from core.pack_update_catalog import verify_shipped_catalog
+    try:
+        sequence = verify_shipped_catalog(sys_dir, now=datetime.now(timezone.utc))
+    except FileNotFoundError:
         return "trusted application update catalog is unavailable"
-    return None
+    except (OSError, TimeoutExpired):
+        return "shipped catalog or verifier could not be read or run"
+    except ValueError as exc:
+        return f"shipped catalog rejected: {exc}"
+    return f"catalog sequence {sequence} verified; installed release verification and application are unavailable"
 
 
 def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
@@ -333,10 +353,11 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     not_checked = list(payload.get("not_checked", []))
     could_not_check = list(payload.get("could_not_check", []))
+    pack_unchecked = None
     if only_set is None and not args.without_pack:
-        reason = _managed_pack_check_reason(sys_dir)
-        if reason is not None:
-            not_checked.append({"component": "Managed app packs", "reason": reason})
+        pack_unchecked = _managed_pack_check_reason(sys_dir)
+        if pack_unchecked is not None:
+            not_checked.append({"component": "Managed app packs", "reason": pack_unchecked})
     python_status = None
     if only_set is None:
         from core import repair
@@ -559,6 +580,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         return {"status": "success", "detail": "Update check complete"}
 
     if not has_actionable:
+        if pack_unchecked is not None and not args.dry_run:
+            return {"status": "incomplete", "detail": pack_unchecked, "exit_code": 1}
         return {"status": "success", "detail": "No updates discovered"}
 
     total_changes = (
@@ -717,6 +740,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         "deferred": deferred,
         "errors": failed,
     }
+    if pack_unchecked is not None:
+        receipt["managed_packs_unchecked"] = pack_unchecked
     receipt_dir = _SYS_DIR / "data" / "state" / "update" / "receipts"
     receipt_dir.mkdir(parents=True, exist_ok=True)
     stamp = Path(artifact_dir).name
@@ -839,5 +864,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     if failed:
         sys.exit(1)
-        
+
+    if pack_unchecked is not None:
+        return {"status": "incomplete", "detail": pack_unchecked, "exit_code": 1, "apply_result": apply_result}
     return {"status": "success", "apply_result": apply_result}
