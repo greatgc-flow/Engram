@@ -6,6 +6,33 @@ inside it. Preserve both package slots and their owned data when moving
 the tree. A virtual environment can embed the original path. Use the
 verified rebuild/recovery path after a move to a different path or volume.
 
+## Program inventory and media support
+
+This inventory follows the Engram integration branch and ContentFlow
+[#11](https://github.com/greatgc-flow/ContentFlow/pull/11). Engram's
+defaults are managed install declarations. Actual local versions depend
+on the installation and its applied declarations.
+
+| Owner | Programs or entry points | Media coverage |
+| --- | --- | --- |
+| Engram runtimes | CPython, Node.js, Git for Windows, Visual Studio Code, PowerShell (`pwsh`). | Shared runtime and editing environment. The Multi-Python manager preserves separate interpreter and venv bindings. |
+| Engram search, text and terminal | ripgrep, bat, fd, delta, fzf, jq, yq, sd and Oh My Posh. | Local text and file search, previews, diffs, JSON and YAML processing, and text replacement. |
+| Engram data and maintenance | GitHub CLI, SQLite, ExifTool, hyperfine, dust and ouch. | Queries, metadata, benchmarking, disk usage and archives. ExifTool inspects metadata for supported formats. |
+| Engram managed AI CLIs | Claude Code, OpenAI Codex and Antigravity (`agy`). | Vendor development assistants. Their service access and authentication depend on the vendor. Antigravity uses the user profile for its state. |
+| Engram media report | `engram media` | Reads local inventory and optional MarkItDown GC reports. Displays capabilities, limits and exceptions. |
+| ContentFlow text and documents | `contentflow media ocr-plan` and `ocr-page` with Poppler and Tesseract. MarkItDown GC is a separate tool for the source PDF inspection and native document extraction. | Select one scanned or mixed PDF page for text recognition. English and Korean synthetic scans passed in Windows. Office/HWP layout, charts and shapes need external extraction and format-specific review. |
+| ContentFlow audio | `contentflow media transcribe`, `synthesize` and `voice-digest`. Use separately staged whisper.cpp and eSpeak NG. | Local PCM WAV to timestamped text and local text to WAV. Native CPU execution passed for English/Korean. The synthetic Korean input still produced transcription errors. |
+| ContentFlow video | Workflow plan and `tools/probe_cpu.py` with external FFmpeg and FFprobe. | A Linux CPU fixture rendered and decoded a 15-second 1080×1920 H.264 clip with AAC tone and captions. General editing/encoding/export CLI, Studio, Windows renderer admission and automated publishing are still open. |
+| ContentFlow workflow and storage | `brief`, `workflow`, `assets`, `sources`, `outbox`, `workspace`. | Local brief/plan preview, asset and source tracking, and checkpoint/restore of review data. |
+| Local AI pack | `engram-ai ollama list-models`, `generate`, and `hindsight check-dependencies`. | Text-only Ollama generation through an existing local server and reconstruction of pinned Windows Hindsight dependencies. Full agent, database and memory service deployment remains open. |
+
+Engram's [runtime declaration](../../../_sys/defaults/runtimes.json),
+[AI CLI catalog](../../../_sys/defaults/tool-catalog.v1.json) and
+[ContentFlow CLI guide](https://github.com/greatgc-flow/ContentFlow/blob/cb4921cd856331ef8eece799687e45394289c84f/development/CLI_REFERENCE.md)
+are the command and tool sources. PeerHub is a standalone integration.
+
+## Components staged within the portable folder
+
 | Component | Placement | Evidence and remaining checks |
 | --- | --- | --- |
 | Engram and managed Python | Engram portable ZIP and folder-local CPython and virtual environments. | Windows CI has verified local bootstrap and managed Python recovery across separate volumes. |
