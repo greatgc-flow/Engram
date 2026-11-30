@@ -53,7 +53,7 @@ def _layout(package, action, manifest, op_id):
     return {"slot_rel": slot,
             "generation_rel": f"{slot}/app/generations/{generation}",
             "staging_rel": f"{slot}/app/staging/{op_id}",
-            "quarantine_rel": f"{slot}/app/quarantine/{op_id}/{generation}" if action == "restore" else None}
+            "quarantine_rel": f"{slot}/app/quarantine/{op_id}" if action == "restore" else None}
 
 
 def _transition(before_raw, package, manifest):

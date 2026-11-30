@@ -163,7 +163,7 @@ and the result lists the remaining packs as `NOT_ATTEMPTED`.
 | Finding | Confirmed action |
 | --- | --- |
 | `PATCH_CANDIDATE` | Same package, profile, signer, runtime lock, license reference and `workspace_schema`, same major.minor and a higher patch, with the offline archive verified. Stage the exact members into `<slot>/app/staging/<op>`, verify them, rename to `<slot>/app/generations/gen-<manifest>`, then publish the registry with `revision + 1`, the new active generation and the old one as `previous_generation`. |
-| `PROGRAM_CHANGED` | The registry, owner receipt and trusted manifest are valid, but the active program bytes differ, and the installed release archive is available. Move the changed program to `<slot>/app/quarantine/<op>/` and stage the exact release at the active path. The registry is unchanged. |
+| `PROGRAM_CHANGED` | The registry, owner receipt and trusted manifest are valid, but the active program bytes differ, and the installed release archive is available. Move the changed program folder to `<slot>/app/quarantine/<op>` and stage the exact release at the active path. The registry is unchanged. |
 | `ARTIFACT_UNVERIFIED`, `MIGRATION_REQUIRED`, `CANDIDATE_UNVERIFIED`, `UNAVAILABLE`, `RECOVERY_REQUIRED` | No change. The pack appears under **Not checked** and the command exits 1. |
 
 Production release manifests now have a closed field set:

@@ -369,7 +369,7 @@ def test_changed_program_is_restored_from_signed_archive(update_root, installed_
     assert result["managed_pack_results"] == ["contentflow/lite: RESTORED (1.2.3)"]
     assert _tree(pack.generation) == pack.program
     assert pack.index.read_bytes() == wire(pack.installed)
-    [quarantined] = (update_root / "ContentFlow/app/quarantine").glob("*/" + pack.generation.name)
+    [quarantined] = (update_root / "ContentFlow/app/quarantine").iterdir()
     assert (quarantined / "bin/app.py").read_bytes() == b"tampered"
     capsys.readouterr()
 
@@ -398,7 +398,7 @@ def test_recovery_refuses_journal_paths_outside_the_package_layout(update_root, 
     with pytest.raises(env_ops.JournalError, match="paths differ"):
         pack_apply.recovery_steps(update_root, active, "rollback")
     good = data | {"generation_rel": "ContentFlow/app/generations/" + pack.generation.name,
-                   "quarantine_rel": "ContentFlow/app/quarantine/op/" + pack.generation.name}
+                   "quarantine_rel": "ContentFlow/app/quarantine/op"}
     with pytest.raises(env_ops.JournalError, match="only be rolled back"):
         pack_apply.recovery_steps(update_root, active | {"data": good}, "resume")
     assert [step.name for step in pack_apply.recovery_steps(update_root, active | {"data": good}, "rollback")] == [
