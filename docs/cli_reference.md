@@ -14,7 +14,9 @@ Every command belongs to exactly one group.
 |---|---|---|
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
+| Daily use | [`engram python`](#engram-python) | Manage and select local Python runtimes |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
+| Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
 | Daily use | [`engram version`](#engram-version) | Print the Engram version |
 | Health & repair | [`engram isolation`](#engram-isolation) | Check optional Sandbox and WSL2 providers (read-only) |
@@ -36,7 +38,13 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | I want to... | Run |
 |---|---|
 | Start working in a folder | `engram open PATH` (or just `engram`) |
-| Keep Engram, the runtimes and the AI CLIs current | `engram update` (add `--yes` to skip the prompt) |
+| Check available updates and managed app pack status | `engram update --check` |
+| Apply Engram and tool updates | `engram update` (add `--yes` to skip the prompt) |
+| Check updates outside the app pack scope | `engram update --check --without-pack` |
+| Select or inspect a local Python runtime | `engram python --help` |
+| View local media reports | `engram media --help` |
+| Run media processing when ContentFlow is installed | `contentflow media --help` |
+| Check a provider when the Local AI app is installed | `engram-ai --help` |
 | Update only some tools | `engram update --only claude,codex,agy --yes` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
@@ -68,6 +76,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
   the environment lock and write a crash-safe journal (`_sys/data/state/env-op.journal.jsonl`). If one is
   interrupted, every command except `help`, `version`, `doctor`, `isolation`, `repair`, `relocate` and `snapshots`
   refuses with exit 14 until you run `engram repair --resume` or `--rollback`.
+  Core and tool update apply also holds the environment lock in the updater process.
   `snapshots` stays usable for list/show/pin/unpin and the restore preview (`--dry-run` wins over `--apply`), but
   `snapshots restore --apply` also refuses with exit 14 (#112). Order: name/kind errors (exit 11) first, then the open
   journal (exit 14, checked again under the lock), then the environment lock (busy: exit 11); it never overwrites an existing target. `tidy` skips backups while the lock is held or a journal is open.
@@ -108,7 +117,7 @@ exists, and a pointer to the right help (`Run 'engram <command> --help' for usag
 | 11 | precondition failed, nothing was changed (also: no terminal and no `--yes`; `tidy --purge-legacy` refused by the lock or the running interpreter) |
 | 12 | verification failed and the change was rolled back |
 | 13 | rollback failed |
-| 14 | an unfinished operation (journal) blocks the request |
+| 14 | an unfinished operation (journal) blocks the request, or the environment lock blocks core and tool update apply |
 
 The initialization-failure meaning is common to commands that require setup. Each command adds its specific
 exit-code meanings below.
@@ -175,20 +184,36 @@ See also:
 ```text
 engram update - check for and apply updates
 
-Usage: engram update [--yes] [--check | --dry-run] [--refresh] [--only NAMES]
+Usage: engram update [--yes] [--check | --dry-run] [--refresh]
+                     [--only NAMES | --without-pack]
        engram update --only python|venv|packages [options]
+       engram update --only python-versions [--check | --dry-run | --yes]
+                     [--offline] [--json]
        engram update -o python|nodejs --latest [-y] [options]
 
 Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
-  Python, venv and packages need their own -o invocation, without tool names.
+  Unscoped update includes managed app packs. It verifies the shipped
+  signed catalog, each installed program and its offline release archive.
+  Confirmed updates apply same-minor patches and restore changed programs,
+  one journal per pack. An interrupted pack change is finished when its
+  last step completed and rolled back otherwise. Unresolved packs appear
+  under "Not checked".
+  --without-pack excludes that scope from the unscoped update.
+  Use --only packages for Python libraries in the managed venv.
   Anything that cannot be checked is listed under "Not checked" and is never
   counted as up to date. Unlike tidy/repair, update is plan + prompt rather
   than dry-run + --apply: --yes is what skips the prompt.
   python, venv and packages are managed environment components: they run
   through the journaled repair engine (a backup is taken before the swap,
   dry-run by default, --yes applies) and cannot be mixed with tool names.
+  python-versions alone uses the extra Python patch planner. It includes all
+  registered extra series. The default is a preview and --yes applies.
+  Core and tool apply uses the shared environment lock. Exit 14 means
+  another operation holds it or environment recovery is pending.
+  Online checks already fetch fresh metadata. Offline mode uses the local
+  archive cache and the reviewed pins; --refresh requires online mode.
   --latest requires --only python or --only nodejs and defaults to a dry-run
   plan; add --yes to apply. It cannot be combined with --to.
 
@@ -268,7 +293,9 @@ Options:
                    Core cache hits show the UTC check time (or unknown),
                    including when no core update is available.
   --only, -o LIST  Update only these components, comma- or space-separated;
-                   aliases cc, cx, ag work (default: everything)
+                   aliases cc, cx, ag work (default: unscoped update)
+  --without-pack   Exclude managed app packs from an unscoped update
+                   (default: off).
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
@@ -283,17 +310,20 @@ Options:
   --force          With --only python: reinstall even when already current;
                    override minor planning readiness checks (default: off).
                    Restore preflight and pip check remain mandatory.
-  --json           With python/venv/packages: print a machine-readable result
-                   (default: off)
-  --offline        With --only python: use only local files (default: off)
+  --json           With python, venv, packages or python-versions: print a
+                   machine-readable result (default: off)
+  --offline        With --only python or python-versions: use only local
+                   files and metadata (default: off)
   -h, --help, /?   Show this help (default: off)
 
 Examples:
   engram update
   engram update --yes
   engram update --check
+  engram update --check --without-pack
   engram update --only claude,codex,agy --yes
   engram update --only python --yes
+  engram update --only python-versions --offline --check --json
   engram update --only python --to 3.14.8 --yes
   engram update -o python --latest -y
   engram update -o nodejs --latest
@@ -301,7 +331,7 @@ Examples:
 
 Exit codes:
   0   success or nothing to do; --check completed all requested checks
-  1   a component/state write failed, or --check found something unchecked
+  1   a write failed, --check found an unchecked item, or packs are unresolved
   2   usage error (unknown option or component)
   3   declined at the prompt
   10-14  managed environment codes; 11 is preflight refusal before mutation
@@ -323,6 +353,105 @@ digest; unpinned Python archives are fetched over HTTPS from python.org.
 
 Bootstrap installs only the validated `runtimes.json` pin. Its newer-version notice points to
 `engram update --check`; `--skip-update` skips that notice check for compatibility.
+
+#### engram python
+
+```text
+engram python - manage local Python runtimes
+
+Usage: engram python ACTION --help
+       engram python list [--json]
+       engram python where [3.MINOR] [--json]
+       engram python where --app NAME [--json]
+       engram python doctor [3.MINOR] [--scan-processes] [--backup ZIP]
+                            [--json]
+       engram python run [3.MINOR] -- PYTHON_ARGS
+       engram python use [3.MINOR]
+       engram python install SERIES [SERIES ...] | --all-supported
+       engram python update [SERIES ...] [--check | --yes]
+       engram python pin SERIES [--json]
+       engram python unpin [--json]
+       engram python rebind --app NAME --lock REF --probe MODULE
+                           [--apply] [--json]
+       engram python rollback-app --app NAME --to-env ID --probe MODULE
+                                 [--apply] [--json]
+
+Description:
+  List the legacy binding and registered active builds. Where prints the
+  executable selected for the current project and requested series.
+  Doctor reports missing builds and environments, recovery state and known
+  references. The optional process scan reports exact observed runtime
+  images. Explicit same-installation backups can also report a protected
+  build. This is a partial observation. Other references remain unknown.
+  Run launches that interpreter from the caller's directory and forwards
+  everything after -- as Python arguments, including --help. Without a
+  series, run uses the legacy venv unless the project has an exact Python
+  pin. A different series request conflicts with that pin. Install adds
+  stable Windows x64 builds. It
+  previews the candidates, asks for confirmation and checks each runtime
+  in an isolated test venv before publishing the registry.
+  Update checks installed extra series for newer compatible patches. The
+  prior build stays available to exact consumers and project pins.
+  Use opens a child CMD shell with the selected runtime and Windows system
+  paths. Type exit to return to the parent shell.
+  Pin selects the current exact build. Unpin removes this installation's pin.
+  Both use the nearest Git root or the current directory outside Git.
+  Rebind previews an opted-in app's new environment on its active patch.
+  Apply verifies its exact local wheel lock and import probe, then publishes
+  the new binding and keeps the previous environment.
+  Rollback-app verifies an earlier registered app environment and switches
+  the app binding. Where with --app and --json lists retained generations.
+
+Options:
+  --json           Print one JSON object for inventory, install or pins
+                   (default: off)
+  --all-supported  Select all eligible series in the current catalog
+                   (default: explicit series)
+  --offline        Use reviewed pins and cached archives (default: off)
+  --cache-dir DIR  Read archives from DIR (default: Engram's setup cache)
+  --dry-run        Show the plan without installing (default: off)
+  --scan-processes  Observe live runtime executable paths in doctor
+                   (default: off)
+  --backup ZIP     Observe references from a runtime ZIP in doctor;
+                   repeat up to 16 times (default: none)
+  --check          Preview extra-series update candidates (default: off)
+  --yes, -y        Approve the shown selection automatically (default: off)
+  --app NAME       Select a registered app
+                   (default: none)
+  --lock REF       Target patch wheel lock reference (default: none)
+  --to-env ID      Earlier registered environment for rollback-app
+                   (default: none)
+  --probe MODULE   Import a trusted module in the candidate (default: none)
+  --apply          Publish after app transition checks (default: preview)
+  -h, --help, /?   Show this help (default: off)
+
+Examples:
+  engram python list --json
+  engram python where
+  engram python where 3.14
+  engram python where --app demo --json
+  engram python doctor --scan-processes --json
+  engram python doctor --backup D:\backups\runtime.zip --json
+  engram python run --help
+  engram python run 3.14 -- --help
+  engram python run 3.14 -- -m venv .venv
+  engram python install 3.14 3.13 --dry-run
+  engram python use 3.14
+  engram python update 3.14 --check --json
+  engram python pin 3.14
+  engram python unpin
+
+Exit codes:
+  0   command completed
+  1   health finding, unavailable interpreter or incomplete plan
+  2   invalid arguments
+  10  install declined or confirmation unavailable
+  14  environment operation in progress or awaiting recovery
+  A started child returns its own process exit code.
+
+See also:
+  engram doctor     check environment health
+```
 
 #### engram doctor
 
@@ -432,6 +561,42 @@ See also:
 
 ### Health & repair
 
+#### engram media
+
+```text
+engram media - Review local media capabilities and file exceptions
+Usage: engram media INVENTORY (--output FILE | --watch-reports DIR) [options]
+
+Description:
+  Render an offline HTML snapshot or open a foreground loopback view of
+  published local converter reports, with file outcomes and exceptions.
+  Use contentflow media --help for OCR, transcription and speech synthesis
+  when the ContentFlow app is installed. This report reads local evidence.
+
+Options:
+  --output FILE             New offline HTML file (default: none).
+  --watch-reports DIR       View reports on 127.0.0.1 (default: off).
+  --findings FILE           Local normalized exceptions (default: none).
+  --markitdown-report FILE  Local-only results.json (default: none).
+  --enable CAPABILITY       Include an optional model (default: none).
+  --prefer-accelerator      Evaluate accelerators first (default: off).
+  --canary ID=SHA256        Select exact workload evidence (default: none).
+  --help, -h, /?            Show this help (default: off).
+
+Examples:
+  engram media host.json --output local-media.html
+  engram media host.json --markitdown-report results.json --output review.html
+  engram media host.json --watch-reports markdown\Reports
+
+Exit codes:
+  0  Snapshot created, live view stopped, or help printed.
+  1  Engram is not set up or a runtime failure occurred.
+  2  Invalid arguments, input evidence, or output path.
+
+See also:
+  docs/development/optional-pack/LOCAL_MEDIA_PORTAL.md
+```
+
 #### engram isolation
 
 ```text
@@ -508,7 +673,11 @@ Options:
   --yes, -y        Do not ask for confirmation with --apply (default: ask;
                    without a terminal --yes is required)
   --only LIST      Limit to: python,venv,registry,state,ai-state,manifest,
-                   packages (comma-separated; default: everything found)
+                   packages (comma-separated; default: legacy checks).
+                   Use python-versions alone to rebuild missing extra builds
+                   from exact archives in Engram's local Python cache.
+                   Use python-envs alone to rebuild missing managed venvs
+                   from their exact lock and wheel cache.
   --offline        Never download anything (default: off)
   --remap-ai-state Also rewrite folder paths inside AI CLI state after a move
                    (default: off)
@@ -523,6 +692,7 @@ Examples:
   engram repair
   engram repair --apply
   engram repair --apply --yes --only venv
+  engram repair --only python-versions --offline --dry-run
   engram repair --json
   engram repair --resume
   engram repair --rollback
@@ -575,7 +745,9 @@ Options:
                    without a terminal --yes is required)
   --remap-ai-state Also rewrite folder paths in AI CLI state (default: off)
   --only LIST      Limit to: python,venv,registry,state,ai-state,manifest,
-                   packages (default: everything found)
+                   packages (default: legacy checks).
+                   Use python-envs alone to rebuild stale managed venvs
+                   from their exact lock and wheel cache.
   --offline        Never download anything (default: off)
   --resume         Continue an interrupted operation (default: off;
                    mutually exclusive with --rollback)
@@ -588,6 +760,7 @@ Examples:
   engram relocate --apply
   engram relocate --from D:\old\Engram --apply --yes
   engram relocate --apply --remap-ai-state
+  engram relocate --only python-envs --offline --dry-run
 
 Exit codes:
   0   ok, nothing to do, or preview shown
@@ -710,6 +883,7 @@ See also:
 engram backup - back up personal AI data to a zip archive
 
 Usage: engram backup [--out PATH] [--include-uncovered]
+       engram backup --only python-runtime --out PATH [--include-artifacts]
 
 Description:
   Packs the durable part of .engram/ (memory, settings, rules, skills,
@@ -721,6 +895,10 @@ Description:
   Existing archives are replaced atomically after the new archive is ready.
   This is not the environment backup registry: for replaced Python/venv
   copies see 'engram snapshots'.
+  The python-runtime scope saves the exact registry and referenced wheel
+  locks to a new ZIP. It requires an explicit .zip path and saves metadata
+  by default. Add --include-artifacts to bundle all referenced interpreter
+  archives and wheels from the managed offline cache.
 
 Options:
   --out PATH           Where to write the archive (default:
@@ -728,6 +906,10 @@ Options:
                        a trailing \ or / means "a folder, use the default name"
   --include-uncovered  Also package discovered extra dotfolders and project
                        configs such as .peerhub (default: off)
+  --only SCOPE        Select the python-runtime metadata scope (default:
+                       personal data). Use it with an explicit --out ZIP.
+  --include-artifacts  Include verified local interpreter archives and
+                       wheels with --only python-runtime (default: off)
   -h, --help, /?       Show this help (default: off)
 
 Examples:
@@ -735,6 +917,7 @@ Examples:
   engram backup --out D:\backups\engram.zip
   engram backup --out D:\backups\
   engram backup --include-uncovered
+  engram backup --only python-runtime --out D:\backups\runtime.zip
 
 Exit codes:
   0   archive written
@@ -757,6 +940,8 @@ removed.
 engram restore - restore personal AI data from a backup archive
 
 Usage: engram restore PATH [--apply] [--dry-run] [--force]
+       engram restore PATH --only python-runtime [--apply] [--dry-run]
+       engram restore PATH --only python-runtime --adopt [--apply]
 
 Description:
   Restores .engram/ (and any extra items the archive recorded) from a .zip
@@ -765,6 +950,12 @@ Description:
   CLI is running, and takes an automatic safety snapshot of the current
   destinations it will overwrite, including extras, unless --force is given.
   Secret files stay excluded. Redirected source/destination paths are refused.
+  The python-runtime scope validates the metadata ZIP and needs the original
+  installation identity. It fills missing registry and lock files and
+  refuses conflicting destinations. A full pack also fills its referenced
+  offline cache files. Preview and apply are offline. Explicit --adopt
+  uses the current installation identity and requires vacant program
+  paths and no conflicting registry.
 
 Options:
   PATH             Backup .zip or bundle folder to restore (required)
@@ -772,12 +963,17 @@ Options:
   --dry-run        Preview only; wins over --apply (default: on)
   --force, -f      Overwrite existing live session/project data and skip the
                    automatic pre-restore snapshot (default: off)
+  --only SCOPE     Select the python-runtime metadata scope (default:
+                   personal data). Conflicting runtime files stay protected.
+  --adopt          Adopt Python metadata into a replacement installation
+                   identity with --only python-runtime (default: off)
   -h, --help, /?   Show this help (default: off)
 
 Examples:
   engram restore D:\backups\engram.zip
   engram restore D:\backups\engram.zip --apply
   engram restore D:\backups\engram.zip --apply --force
+  engram restore D:\backups\runtime.zip --only python-runtime --apply
 
 Exit codes:
   0   restored, or preview shown
@@ -904,6 +1100,8 @@ Description:
   list. --purge-data additionally asks you to type the folder name, even with
   --yes. It refuses if a link under a target points outside the folder. The
   actual deletion is done by a helper that waits for Engram to exit.
+  Optional package recovery state blocks uninstall before files are removed.
+  Managed Python runtimes, locks and recovery files stay when detected.
   --apply is accepted for consistency with other verbs and changes nothing.
 
 Options:

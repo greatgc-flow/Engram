@@ -1,19 +1,35 @@
 engram update - check for and apply updates
 
-Usage: engram update [--yes] [--check | --dry-run] [--refresh] [--only NAMES]
+Usage: engram update [--yes] [--check | --dry-run] [--refresh]
+                     [--only NAMES | --without-pack]
        engram update --only python|venv|packages [options]
+       engram update --only python-versions [--check | --dry-run | --yes]
+                     [--offline] [--json]
        engram update -o python|nodejs --latest [-y] [options]
 
 Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
-  Python, venv and packages need their own -o invocation, without tool names.
+  Unscoped update includes managed app packs. It verifies the shipped
+  signed catalog, each installed program and its offline release archive.
+  Confirmed updates apply same-minor patches and restore changed programs,
+  one journal per pack. An interrupted pack change is finished when its
+  last step completed and rolled back otherwise. Unresolved packs appear
+  under "Not checked".
+  --without-pack excludes that scope from the unscoped update.
+  Use --only packages for Python libraries in the managed venv.
   Anything that cannot be checked is listed under "Not checked" and is never
   counted as up to date. Unlike tidy/repair, update is plan + prompt rather
   than dry-run + --apply: --yes is what skips the prompt.
   python, venv and packages are managed environment components: they run
   through the journaled repair engine (a backup is taken before the swap,
   dry-run by default, --yes applies) and cannot be mixed with tool names.
+  python-versions alone uses the extra Python patch planner. It includes all
+  registered extra series. The default is a preview and --yes applies.
+  Core and tool apply uses the shared environment lock. Exit 14 means
+  another operation holds it or environment recovery is pending.
+  Online checks already fetch fresh metadata. Offline mode uses the local
+  archive cache and the reviewed pins; --refresh requires online mode.
   --latest requires --only python or --only nodejs and defaults to a dry-run
   plan; add --yes to apply. It cannot be combined with --to.
 
@@ -93,7 +109,9 @@ Options:
                    Core cache hits show the UTC check time (or unknown),
                    including when no core update is available.
   --only, -o LIST  Update only these components, comma- or space-separated;
-                   aliases cc, cx, ag work (default: everything)
+                   aliases cc, cx, ag work (default: unscoped update)
+  --without-pack   Exclude managed app packs from an unscoped update
+                   (default: off).
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
@@ -108,17 +126,20 @@ Options:
   --force          With --only python: reinstall even when already current;
                    override minor planning readiness checks (default: off).
                    Restore preflight and pip check remain mandatory.
-  --json           With python/venv/packages: print a machine-readable result
-                   (default: off)
-  --offline        With --only python: use only local files (default: off)
+  --json           With python, venv, packages or python-versions: print a
+                   machine-readable result (default: off)
+  --offline        With --only python or python-versions: use only local
+                   files and metadata (default: off)
   -h, --help, /?   Show this help (default: off)
 
 Examples:
   engram update
   engram update --yes
   engram update --check
+  engram update --check --without-pack
   engram update --only claude,codex,agy --yes
   engram update --only python --yes
+  engram update --only python-versions --offline --check --json
   engram update --only python --to 3.14.8 --yes
   engram update -o python --latest -y
   engram update -o nodejs --latest
@@ -126,7 +147,7 @@ Examples:
 
 Exit codes:
   0   success or nothing to do; --check completed all requested checks
-  1   a component/state write failed, or --check found something unchecked
+  1   a write failed, --check found an unchecked item, or packs are unresolved
   2   usage error (unknown option or component)
   3   declined at the prompt
   10-14  managed environment codes; 11 is preflight refusal before mutation

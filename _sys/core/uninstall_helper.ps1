@@ -61,6 +61,42 @@ if ($parentPid) {
     }
 }
 
+function Test-RecoveryMarker {
+    param([string[]]$Paths)
+    if (-not $sysDir) { return $false }
+    foreach ($relative in $Paths) {
+        try {
+            $null = Get-Item -LiteralPath (Join-Path $sysDir $relative) -Force -ErrorAction Stop
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            continue
+        } catch {
+            Write-Warning 'Could not verify managed recovery state.'
+        }
+        return $true
+    }
+    return $false
+}
+
+# Recheck both kinds of recovery state after the parent exits.
+if (Test-RecoveryMarker @('data\state\package-registry.json', 'data\state\fixture-packs')) {
+    Update-Journal -Status 'FAILED_RECOVERABLE' -Step 'package_recovery_guard' -ErrorRecoverable $true
+    Write-Warning 'Optional package recovery state blocks uninstall.'
+    exit 1
+}
+
+$keepPython = Test-RecoveryMarker @('data\state\python-registry.json', 'env\python-versions', 'env\python-envs', 'AI\apps')
+if ($keepPython) {
+    $protected = @((Join-Path $sysDir 'env'), (Join-Path $sysDir 'data'))
+    foreach ($target in $targets) {
+        $full = [System.IO.Path]::GetFullPath($target).TrimEnd('\')
+        if ($full -in $protected) {
+            Update-Journal -Status 'FAILED_RECOVERABLE' -Step 'python_recovery_guard' -ErrorRecoverable $true
+            Write-Warning 'Managed Python recovery state changed the removal plan. Review a fresh plan.'
+            exit 1
+        }
+    }
+}
+
 # 2. Re-run link guard and remove targets
 #
 # File reparse points are expected in some Python 3.14 virtual environments
@@ -152,7 +188,7 @@ foreach ($target in $targets) {
 }
 
 # 3. Prune empty directories under sys_dir bottom-up
-if ($sysDir -and (Test-Path -LiteralPath $sysDir -PathType Container)) {
+if (-not $keepPython -and $sysDir -and (Test-Path -LiteralPath $sysDir -PathType Container)) {
     Get-ChildItem -LiteralPath $sysDir -Recurse -Directory -Force -ErrorAction SilentlyContinue |
         Sort-Object -Property { $_.FullName.Length } -Descending |
         ForEach-Object {
