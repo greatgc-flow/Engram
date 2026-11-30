@@ -67,3 +67,45 @@ are the command and tool sources. PeerHub is a standalone integration.
 The Media and AI evidence and the exact release branches are linked in
 [ContentFlow's integrated verification](https://github.com/greatgc-flow/ContentFlow/pull/11)
 and the [Engram handoff](RESUME_HANDOFF.md).
+
+## Native portable install receipt (2026-11-30)
+
+[ContentFlow #12](https://github.com/greatgc-flow/ContentFlow/pull/12)
+adds `tools/probe_portable_install.py`. It builds both wheels from the
+#11 tree offline and installs each into its own venv under a root whose
+path has a space and Korean characters. Each console script runs from
+an unrelated folder with a minimal environment. Neither venv can import
+the other package. The probe then moves the whole root.
+
+| Interpreter | ContentFlow | Local AI pack |
+| --- | --- | --- |
+| CPython 3.12.14 | PASS, wheel `4863fc4d…bb53d` | PASS, wheel `97b45225…bfe36e` |
+| CPython 3.13.17 | Refused by `requires-python <3.13` | PASS, same wheel digest |
+| CPython 3.14.10 | Not applicable | PASS. The wheel digest differs because zlib-ng compresses identical members differently. |
+| CPython 3.12.10, hosted `windows-latest` | PASS, same wheel digest ([run](https://github.com/greatgc-flow/ContentFlow/actions/runs/46399372974/job/141781527169)) | PASS, same wheel digest |
+
+After a move, the pip console launchers fail because they embed the old
+interpreter path. `python -I -m <module>` from the moved venv still
+works. Rebuilding the venvs from the unchanged wheels passed for both
+packages. Treat a moved portable root as **rebuild required**: keep the
+wheels or signed program generations, and recreate the venvs through the
+verified relocation path.
+
+Observed Windows requirements on the Windows 11 build 26300 host
+(standard user, ANSI code page 949):
+
+- The Python archives ship `vcruntime140.dll` and `vcruntime140_1.dll`
+  but not `msvcp140.dll`. The host had the VC++ 14.52 x64 redistributable.
+  A clean image without it is not yet qualified.
+- The longest installed path was 246 characters before the move and
+  268 after it. Paths over 259 characters worked only because
+  `LongPathsEnabled=1`. The public pack apply refuses paths of 260 or
+  more, so keep the portable root short.
+- No media or AI engine (FFmpeg, Tesseract, Poppler, whisper.cpp,
+  eSpeak NG, Ollama) was on PATH. The packs rely on separately staged
+  folder-local copies.
+- The GPU was an NVIDIA RTX 3060. No GPU workload was qualified here.
+
+Not yet verified: moving the base interpreter itself, the Basic User
+token for this probe, a host with long paths disabled, and a host
+without the VC++ redistributable.
