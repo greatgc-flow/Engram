@@ -373,6 +373,12 @@ def test_changed_program_is_restored_from_signed_archive(update_root, installed_
     assert (quarantined / "bin/app.py").read_bytes() == b"tampered"
     capsys.readouterr()
 
+    shutil.rmtree(pack.generation)
+    _check(capsys, 0, "contentflow/lite: PROGRAM_CHANGED (1.2.3)")
+    assert updater.run({"args": ["--yes"]})["status"] == "success"
+    assert _tree(pack.generation) == pack.program
+    capsys.readouterr()
+
     member.write_bytes(b"tampered again")
     for archive in (update_root / "data/packages/artifacts").glob("*.zip"):
         archive.unlink()

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+from subprocess import TimeoutExpired
 import time
 
 from core import env_manifest, env_ops
@@ -128,6 +129,8 @@ def _steps(root, action, prepared=None):
     def quarantine(ctx):
         data = ctx.data
         source = _plain(root, data["generation_rel"])
+        if not source.exists():
+            return  # A deleted program leaves nothing to keep; staging rebuilds it.
         target = _plain(root, data["quarantine_rel"])
         target.parent.mkdir(parents=True, exist_ok=True)
         _rename(source, target)
@@ -207,7 +210,7 @@ def apply(root, catalog, findings, raw, *, now, crash_after=None):
         try:
             result = env_ops.execute(root, KIND, _steps(root, action, prepared), op_id=op_id,
                                      prepare=prepare, crash_after=crash_after)
-        except (OSError, ValueError, env_ops.JournalError) as exc:
+        except (OSError, ValueError, TimeoutExpired, env_ops.JournalError) as exc:
             result = {"phase": None, "detail": str(exc), "op_id": op_id}
         results.append((finding, result))
         if result.get("phase") != "COMMITTED":
