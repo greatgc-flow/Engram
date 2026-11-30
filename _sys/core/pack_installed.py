@@ -1,9 +1,12 @@
 """Read-only inspection of managed pack generations against the shipped catalog."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
+from io import BytesIO
 import os
 import re
+import stat
+from zipfile import BadZipFile, ZipFile
 
 from core import env_lock, env_ops, python_registry
 from core.pack_update_catalog import _ID, _KEY_ID, _SHA256, _WINDOWS_DEVICE, _matches, _ordinary, _require
@@ -21,6 +24,13 @@ _MAX_METADATA = 1024 * 1024
 _MAX_PROGRAM = 64 * 1024 * 1024
 _COMPAT_SLOTS = {"ai": "AI", "contentflow": "ContentFlow"}
 _SETTLED = {"CURRENT", "DATA_RETAINED", "ABSENT"}
+# States that the confirmed public update can resolve through pack_apply.
+ACTIONABLE = {"PATCH_CANDIDATE", "PROGRAM_CHANGED"}
+_MANIFEST_FIELDS = {"fixture_only", "schema_version", "manager_protocol", "host", "package_id", "profile",
+                    "signing_key_id", "version", "runtime_lock_sha256", "license_evidence_ref",
+                    "workspace_schema", "artifact_sha256", "artifact_bytes", "members"}
+# Offline release archives are addressed by digest; the signed catalog binds that digest.
+ARTIFACT_DIRS = ("defaults/packages/artifacts", "data/packages/artifacts")
 
 
 @dataclass(frozen=True)
@@ -30,6 +40,8 @@ class Finding:
     state: str
     installed: str = ""
     candidate: str = ""
+    installed_manifest: str = field(default="", compare=False)
+    candidate_manifest: str = field(default="", compare=False)
 
     def display(self):
         version = self.installed
@@ -42,9 +54,11 @@ class Finding:
 @dataclass(frozen=True)
 class Release:
     version: str
-    compatibility: tuple[str, str, str]
+    compatibility: tuple[str, str, str, int]
     members: dict
     directories: set[str]
+    manifest_sha256: str
+    artifact: tuple[str, int]
 
 
 def _generation(value):
@@ -119,18 +133,60 @@ def _release(root, reference):
     raw = read_metadata(root, f"defaults/packages/manifests/{digest}.json", _MAX_METADATA)
     _require(sha256(raw).hexdigest() == digest, "release manifest digest does not match")
     doc = decode_metadata(raw)
-    _require(type(doc) is dict and doc.get("fixture_only") is False and doc.get("schema_version") == "1.0"
-             and doc.get("manager_protocol") == "1.0" and doc.get("host") == "windows-x64"
-             and doc.get("package_id") == reference["package_id"] and doc.get("profile") == reference["profile"]
-             and doc.get("signing_key_id") == reference["publisher_key_id"]
-             and _matches(_VERSION, doc.get("version")) and _matches(_SHA256, doc.get("runtime_lock_sha256"))
-             and _matches(_KEY_ID, doc.get("license_evidence_ref")), "release manifest identity mismatch")
-    return Release(doc["version"], (doc["signing_key_id"], doc["runtime_lock_sha256"], doc["license_evidence_ref"]),
-                   *_inventory(doc.get("members")))
+    _require(type(doc) is dict and doc.keys() == _MANIFEST_FIELDS and doc["fixture_only"] is False
+             and doc["schema_version"] == "1.0"
+             and doc["manager_protocol"] == "1.0" and doc["host"] == "windows-x64"
+             and doc["package_id"] == reference["package_id"] and doc["profile"] == reference["profile"]
+             and doc["signing_key_id"] == reference["publisher_key_id"]
+             and _matches(_VERSION, doc["version"]) and _matches(_SHA256, doc["runtime_lock_sha256"])
+             and _matches(_KEY_ID, doc["license_evidence_ref"])
+             and type(doc["workspace_schema"]) is int and 0 <= doc["workspace_schema"] <= 2**31
+             and _matches(_SHA256, doc["artifact_sha256"]) and type(doc["artifact_bytes"]) is int
+             and 0 < doc["artifact_bytes"] <= _MAX_PROGRAM + _MAX_METADATA, "release manifest identity mismatch")
+    compatibility = (doc["signing_key_id"], doc["runtime_lock_sha256"], doc["license_evidence_ref"],
+                     doc["workspace_schema"])
+    return Release(doc["version"], compatibility, *_inventory(doc["members"]), digest,
+                   (doc["artifact_sha256"], doc["artifact_bytes"]))
 
 
-def _program(root, relative, release):
+def load_artifact(root, release):
+    """Return the exact program members from the first matching offline release archive."""
+    digest, size = release.artifact
+    raw = None
+    for folder in ARTIFACT_DIRS:
+        try:
+            raw = read_metadata(root, f"{folder}/{digest}.zip", size)
+        except FileNotFoundError:
+            continue
+        break
+    _require(raw is not None, "release archive is not available offline")
+    _require(len(raw) == size and sha256(raw).hexdigest() == digest, "release archive digest differs")
+    members = {}
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            _require(len(entries) == len(release.members)
+                     and {entry.filename for entry in entries} == release.members.keys(),
+                     "archive members differ from the signed inventory")
+            for entry in entries:
+                expected_size, expected_digest = release.members[entry.filename]
+                _require(entry.orig_filename == entry.filename and not entry.flag_bits & 1
+                         and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                         and entry.file_size == expected_size, "unsupported archive member")
+                with archive.open(entry) as stream:
+                    data = stream.read(expected_size + 1)
+                _require(len(data) == expected_size and sha256(data).hexdigest() == expected_digest,
+                         "archive member differs from the signed inventory")
+                members[entry.filename] = data
+    except (BadZipFile, RuntimeError, NotImplementedError, EOFError) as exc:
+        raise ValueError("invalid release archive") from exc
+    return members
+
+
+def verify_program(root, relative, release):
+    """Require exactly the approved program files at a generation path."""
     generation = _plain(root, relative)
+    _require(generation.is_dir() and _ordinary_directory(generation), "program generation is missing")
     seen = set()
     pending = [(generation, "")]
     while pending:
@@ -158,6 +214,12 @@ def _program(root, relative, release):
     _require(seen == release.members.keys(), "program member is missing")
 
 
+def _ordinary_directory(path):
+    info = path.lstat()
+    return stat.S_ISDIR(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def _finding(root, owner, row, catalog):
     scope = (row["package_id"], row["profile"])
     slot = row["slot_rel"]
@@ -174,9 +236,17 @@ def _finding(root, owner, row, catalog):
         reference = candidate if candidate and candidate["manifest_sha256"] == digest else catalog.historical.get((*scope, digest))
         _require(reference is not None, "installed manifest was not approved")
         installed = _release(root, reference)
-        _program(root, slot + "/app/generations/" + row["active_generation"], installed)
     except (OSError, ValueError):
         return Finding(*scope, "RECOVERY_REQUIRED")
+    try:
+        verify_program(root, slot + "/app/generations/" + row["active_generation"], installed)
+    except (OSError, ValueError):
+        # Registry, owner and release are trusted; only the program bytes need the signed archive.
+        try:
+            load_artifact(root, installed)
+        except (OSError, ValueError):
+            return Finding(*scope, "RECOVERY_REQUIRED", installed.version)
+        return Finding(*scope, "PROGRAM_CHANGED", installed.version, installed_manifest=digest)
     if candidate is None:
         return Finding(*scope, "UNAVAILABLE", installed.version)
     if candidate == reference:
@@ -187,7 +257,14 @@ def _finding(root, owner, row, catalog):
         return Finding(*scope, "CANDIDATE_UNVERIFIED", installed.version)
     old, new = (tuple(map(int, release.version.split("."))) for release in (installed, update))
     compatible = installed.compatibility == update.compatibility and new[:2] == old[:2] and new > old
-    return Finding(*scope, "PATCH_CANDIDATE" if compatible else "MIGRATION_REQUIRED", installed.version, update.version)
+    if not compatible:
+        return Finding(*scope, "MIGRATION_REQUIRED", installed.version, update.version)
+    try:
+        load_artifact(root, update)
+    except (OSError, ValueError):
+        return Finding(*scope, "ARTIFACT_UNVERIFIED", installed.version, update.version)
+    return Finding(*scope, "PATCH_CANDIDATE", installed.version, update.version,
+                   installed_manifest=digest, candidate_manifest=update.manifest_sha256)
 
 
 def _idle(root):
@@ -215,7 +292,7 @@ def _idle(root):
 
 
 def inspect_installed(root, catalog):
-    """Return advisory rows and the unresolved portion of this read-only check."""
+    """Return rows, the unresolved portion of this read-only check and the inspected registry bytes."""
     journal = _idle(root)
     raw = read_metadata(root, _REGISTRY, _MAX_METADATA)
     owner, rows = _registry(root, catalog, raw)
@@ -235,5 +312,5 @@ def inspect_installed(root, catalog):
         findings.append(Finding(*scope, "RECOVERY_REQUIRED"))
     _require(journal == _idle(root) and owner == python_registry._installation(root)
              and raw == read_metadata(root, _REGISTRY, _MAX_METADATA), "package state changed during inspection")
-    unresolved = sum(finding.state not in _SETTLED for finding in findings)
-    return findings, f"{unresolved} pack entries require review or application" if unresolved else None
+    unresolved = sum(finding.state not in _SETTLED | ACTIONABLE for finding in findings)
+    return findings, f"{unresolved} pack entries require review" if unresolved else None, raw

@@ -21,8 +21,10 @@ _KEY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _WINDOWS_DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.IGNORECASE)
 _TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
-_TRUST_FIELDS = {"schema_version", "key_id", "public_key_pem", "valid_until",
-                 "minimum_sequence", "catalog_sha256", "verifier_sha256", "approved_publishers"}
+_TRUST_FIELDS = {"schema_version", "key_id", "public_key_pem", "valid_until", "minimum_sequence",
+                 "catalog_sha256", "verifier_sha256", "verifier_dependencies", "approved_publishers"}
+_VERIFIER_DIR = "core/pack-verifier"
+_DLL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}\.dll", re.IGNORECASE)
 _CATALOG_FIELDS = {"fixture_only", "schema_version", "sequence", "expires_at", "signing_key_id", "releases"}
 _PUBLISHER_FIELDS = {"package_id", "profile", "publisher_key_id"}
 _RELEASE_FIELDS = _PUBLISHER_FIELDS | {"manifest_sha256"}
@@ -79,6 +81,25 @@ def verify_ed25519(executable, executable_sha256, public_pem, message, signature
             cwd=root, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=15)
         _require(result.returncode == 0, "detached signature verification failed")
+
+
+def _verifier_folder(root, dependencies):
+    """Pin every file the verifier can load from its own folder."""
+    _require(type(dependencies) is dict and len(dependencies) <= 256
+             and all(_matches(_DLL, name) and _matches(_SHA256, digest) for name, digest in dependencies.items())
+             and len({name.casefold() for name in dependencies}) == len(dependencies),
+             "invalid verifier dependency pins")
+    folder = _plain(root, _VERIFIER_DIR)
+    expected = {name.casefold(): digest for name, digest in dependencies.items()}
+    expected["openssl.exe"] = None
+    names = {child.name.casefold() for child in folder.iterdir()}
+    _require(names == expected.keys(), "verifier folder differs from its pinned file list")
+    for name, digest in dependencies.items():
+        path = _plain(root, f"{_VERIFIER_DIR}/{name}")
+        _require(_ordinary(path), "verifier dependency is not an ordinary file")
+        with path.open("rb") as stream:
+            _require(file_digest(stream, "sha256").hexdigest() == digest, "verifier dependency pin mismatch")
+    return _plain(root, f"{_VERIFIER_DIR}/openssl.exe")
 
 
 def read_metadata(root, relative, limit):
@@ -162,7 +183,7 @@ def verify_shipped_catalog(root, *, now):
         publisher = approved.get(scope[:2], {}).get("publisher_key_id")
         _require(publisher == release["publisher_key_id"], "release publisher is not approved")
     signature = read_metadata(root, base + "update-catalog.sig", 64)
-    executable = _plain(root, "core/pack-verifier/openssl.exe")
+    executable = _verifier_folder(root, trust["verifier_dependencies"])
     verify_ed25519(executable, trust["verifier_sha256"], trust["public_key_pem"].encode("ascii"),
                    _DOMAIN + raw, signature)
     return UpdateCatalog(sequence, approved, candidates, historical)

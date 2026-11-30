@@ -1,0 +1,289 @@
+"""Journaled application of signed managed-pack patches and program restores.
+
+The confirmed public update runs one journal per package. A patch stages the
+approved release beside the active generation and then publishes the registry
+pointer. A restore quarantines a changed active program and stages the exact
+installed release in its place. Previous generations are never deleted here.
+"""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import shutil
+import time
+
+from core import env_manifest, env_ops
+from core.pack_installed import (_COMPAT_SLOTS, _MAX_METADATA, _REGISTRY, ACTIONABLE, Finding, _finding,
+                                 _ordinary_directory, _registry, _release, load_artifact, verify_program)
+from core.pack_update_catalog import _SHA256, _matches, _require, decode_metadata, read_metadata
+from core.pack_update_catalog import verify_shipped_catalog
+from core.python_registry import _plain
+
+KIND = "pack-release-apply"
+QUARANTINE = "quarantine-changed-program"
+STAGE = "stage-signed-generation"
+PUBLISH = "publish-pack-registry"
+_STEPS = {"patch": (STAGE, PUBLISH), "restore": (QUARANTINE, STAGE)}
+# Windows MAX_PATH including the terminator; many tools still ignore the long path opt-in.
+_MAX_PATH = 260
+_FREE_MARGIN = 16 * 1024 * 1024
+
+
+def _rename(source, target, *, attempts=5, sleep=time.sleep):
+    """Rename a directory, retrying briefly while scanners hold freshly written files."""
+    for attempt in range(attempts):
+        try:
+            os.rename(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            sleep(0.2 * (attempt + 1))
+
+
+def _wire(doc):
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def _layout(package, action, manifest, op_id):
+    """Return the only journal paths an operation on this package may touch."""
+    slot = _COMPAT_SLOTS.get(package, f"packages/{package}")
+    generation = f"gen-{manifest}"
+    return {"slot_rel": slot,
+            "generation_rel": f"{slot}/app/generations/{generation}",
+            "staging_rel": f"{slot}/app/staging/{op_id}",
+            "quarantine_rel": f"{slot}/app/quarantine/{op_id}/{generation}" if action == "restore" else None}
+
+
+def _transition(before_raw, package, manifest):
+    """Derive the registry after-image of a patch from its before-image."""
+    after = deepcopy(decode_metadata(before_raw.encode("ascii")))
+    entries = [row for row in after["entries"] if row["package_id"] == package]
+    _require(len(entries) == 1 and entries[0]["state"] == "INSTALLED", "patch target is not installed")
+    row = entries[0]
+    row.update(previous_generation=row["active_generation"], active_generation=f"gen-{manifest}",
+               release_manifest_sha256=manifest)
+    after["revision"] += 1
+    return _wire(after)
+
+
+def _reconcile(root, before, after, *, undo=False):
+    """Write one registry image; accept only the recorded images or a torn prefix of this write."""
+    path = _plain(root, _REGISTRY)
+    current = read_metadata(root, _REGISTRY, _MAX_METADATA)
+    old, new = before.encode("ascii"), after.encode("ascii")
+    target = old if undo else new
+    if current == target:
+        return
+    _require(current in (old, new) or target.startswith(current), "package registry diverged from the journal")
+    env_manifest._atomic_write_text(path, target.decode("ascii"))
+
+
+def _remove_tree(root, relative):
+    path = _plain(root, relative)
+    try:
+        _require(_ordinary_directory(path), "refusing to remove a link or non-directory")
+    except FileNotFoundError:
+        return
+    shutil.rmtree(path)
+
+
+def _steps(root, action, prepared=None):
+    """Build the fixed step list from the journaled intent in ctx.data.
+
+    Recovery passes no prepared release, so it can only undo or finish.
+    """
+    def program():
+        _require(prepared and "release" in prepared,
+                 "interrupted staging cannot resume; run engram update to roll it back")
+        return prepared["release"]
+
+    def stage(ctx):
+        data = ctx.data
+        if data["reuse"]:
+            verify_program(root, data["generation_rel"], program())
+            return
+        members = load_artifact(root, program())
+        staging = _plain(root, data["staging_rel"])
+        staging.mkdir(parents=True)
+        for name, payload in sorted(members.items()):
+            path = _plain(root, data["staging_rel"] + "/" + name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        verify_program(root, data["staging_rel"], program())
+        generation = _plain(root, data["generation_rel"])
+        generation.parent.mkdir(parents=True, exist_ok=True)
+        _rename(staging, generation)
+        verify_program(root, data["generation_rel"], program())
+
+    def unstage(ctx):
+        data = ctx.data
+        _remove_tree(root, data["staging_rel"])
+        if not data["reuse"]:
+            _remove_tree(root, data["generation_rel"])
+
+    def quarantine(ctx):
+        data = ctx.data
+        source = _plain(root, data["generation_rel"])
+        target = _plain(root, data["quarantine_rel"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _rename(source, target)
+
+    def unquarantine(ctx):
+        data = ctx.data
+        source = _plain(root, data["quarantine_rel"])
+        target = _plain(root, data["generation_rel"])
+        if source.exists():
+            _require(not target.exists(), "both quarantined and active programs exist")
+            _rename(source, target)
+
+    def publish(ctx):
+        _reconcile(root, ctx.data["before"], ctx.data["after"])
+
+    def unpublish(ctx):
+        _reconcile(root, ctx.data["before"], ctx.data["after"], undo=True)
+
+    built = {QUARANTINE: env_ops.Step(QUARANTINE, quarantine, undo=unquarantine),
+             STAGE: env_ops.Step(STAGE, stage, undo=unstage),
+             PUBLISH: env_ops.Step(PUBLISH, publish, undo=unpublish)}
+    return [built[name] for name in _STEPS[action]]
+
+
+def _plan(root, catalog, finding, raw, op_id, now):
+    """Recheck the displayed row under the lifecycle lock and return its journal intent."""
+    _require(verify_shipped_catalog(root, now=now) == catalog, "shipped catalog changed; review a fresh update plan")
+    current = read_metadata(root, _REGISTRY, _MAX_METADATA)
+    _require(current == raw, "package registry changed; review a fresh update plan")
+    owner, rows = _registry(root, catalog, raw)
+    row = rows.get(finding.package)
+    _require(row is not None and row["profile"] == finding.profile, "package registry changed")
+    observed = _finding(root, owner, row, catalog)
+    _require(observed == finding and observed.installed_manifest == finding.installed_manifest
+             and observed.candidate_manifest == finding.candidate_manifest,
+             "package state changed; review a fresh update plan")
+    scope = (finding.package, finding.profile)
+    action = "patch" if finding.state == "PATCH_CANDIDATE" else "restore"
+    manifest = finding.candidate_manifest if action == "patch" else finding.installed_manifest
+    publisher = catalog.publishers[scope]["publisher_key_id"]
+    release = _release(root, {"package_id": scope[0], "profile": scope[1],
+                              "publisher_key_id": publisher, "manifest_sha256": manifest})
+    data = {"action": action, "package": scope[0], "profile": scope[1], "manifest_sha256": manifest,
+            "before": raw.decode("ascii"), "after": None, "reuse": False, **_layout(scope[0], action, manifest, op_id)}
+    _require(row["slot_rel"] == data["slot_rel"], "registry slot differs from the package layout")
+    bases = [data["generation_rel"], data["staging_rel"]] + [data["quarantine_rel"]] * (action == "restore")
+    longest = max(len(str(Path(root, base, name))) for base in bases for name in release.members)
+    _require(longest < _MAX_PATH, f"pack path needs {longest} characters; move Engram to a shorter folder")
+    needed = sum(size for size, _ in release.members.values()) + _FREE_MARGIN
+    _require(shutil.disk_usage(root).free >= needed, f"pack staging needs {needed} free bytes")
+    if action == "patch":
+        data["after"] = _transition(data["before"], scope[0], manifest)
+        try:
+            _plain(root, data["generation_rel"]).lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            # Only an exact copy of the approved release may be adopted; anything else stays untouched.
+            verify_program(root, data["generation_rel"], release)
+            data["reuse"] = True
+    return data, release
+
+
+def apply(root, catalog, findings, raw, *, now, crash_after=None):
+    """Apply actionable rows in order and stop at the first incomplete transaction."""
+    pending = [finding for finding in findings if finding.state in ACTIONABLE]
+    results = []
+    for index, finding in enumerate(pending):
+        op_id = env_ops.new_op_id(KIND)
+        prepared = {}
+
+        def prepare(finding=finding, op_id=op_id):
+            prepared["data"], prepared["release"] = _plan(root, catalog, finding, raw, op_id, now)
+            return prepared["data"]
+
+        action = "patch" if finding.state == "PATCH_CANDIDATE" else "restore"
+        try:
+            result = env_ops.execute(root, KIND, _steps(root, action, prepared), op_id=op_id,
+                                     prepare=prepare, crash_after=crash_after)
+        except (OSError, ValueError, env_ops.JournalError) as exc:
+            result = {"phase": None, "detail": str(exc), "op_id": op_id}
+        results.append((finding, result))
+        if result.get("phase") != "COMMITTED":
+            results.extend((rest, {"phase": "NOT_ATTEMPTED"}) for rest in pending[index + 1:])
+            break
+        if prepared["data"]["after"] is not None:
+            raw = prepared["data"]["after"].encode("ascii")
+    return results
+
+
+def _validated(active):
+    """Rebuild and check a journal intent so recovery touches only its own paths."""
+    data = active["data"]
+    action = data.get("action")
+    _require(active["kind"] == KIND and action in _STEPS, "unexpected pack recovery operation")
+    package, manifest = data.get("package"), data.get("manifest_sha256")
+    _require(type(package) is str and _matches(_SHA256, manifest)
+             and type(active["op_id"]) is str and "/" not in active["op_id"] and "\\" not in active["op_id"],
+             "invalid pack recovery identity")
+    _require(all(data.get(key) == value for key, value in _layout(package, action, manifest, active["op_id"]).items())
+             and type(data.get("before")) is str and type(data.get("reuse")) is bool,
+             "pack recovery paths differ from the package layout")
+    if action == "patch":
+        _require(data.get("after") == _transition(data["before"], package, manifest), "registry images differ")
+    else:
+        _require(data.get("after") is None and data["reuse"] is False, "restore journal changes the registry")
+    return data
+
+
+def recovery_steps(root, active, mode):
+    """Return undo-capable steps; resume is allowed only once every step finished."""
+    try:
+        if not active["data"] and not active["steps"] and active["phase"] == "PLANNED":
+            if mode == "rollback":
+                return []
+            raise ValueError("The operation has no recoverable intent. Run repair --rollback.")
+        data = _validated(active)
+        names = _STEPS[data["action"]]
+        if mode == "resume" and any(active["steps"].get(name) != "done" for name in names):
+            raise ValueError("An interrupted pack transaction can only be rolled back.")
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError) as exc:
+        raise env_ops.JournalError(str(exc)) from exc
+    return _steps(root, data["action"])
+
+
+def interrupted(root):
+    """Describe an unfinished pack journal without changing it."""
+    active = env_ops.active_journal(root)
+    if active is None or active.get("kind") != KIND:
+        return None
+    data = active.get("data") or {}
+    names = _STEPS.get(data.get("action"), ())
+    finished = bool(names) and active["phase"] in ("PLANNED", "STEPS_RUNNING") and all(
+        active["steps"].get(name) == "done" for name in names)
+    return {"op_id": active["op_id"], "package": data.get("package", "unknown"),
+            "profile": data.get("profile", "unknown"), "action": data.get("action", "unknown"),
+            "mode": "resume" if finished else "rollback"}
+
+
+def recover(root):
+    """Finish a transaction that reached its last step; roll back anything else."""
+    state = interrupted(root)
+    if state is None:
+        return {"phase": None, "detail": "no interrupted pack transaction"}
+
+    def steps_for(locked):
+        if locked["op_id"] != state["op_id"] or locked["kind"] != KIND:
+            raise env_ops.JournalError("Active operation changed before recovery")
+        return recovery_steps(root, locked, state["mode"])
+
+    try:
+        runner = env_ops.resume if state["mode"] == "resume" else env_ops.rollback
+        result = runner(root, steps_for)
+    except env_ops.JournalError as exc:
+        result = {"phase": None, "detail": str(exc)}
+    return {**result, **{key: state[key] for key in ("op_id", "package", "profile", "action", "mode")}}
+
+
+__all__ = ["KIND", "Finding", "apply", "interrupted", "recover", "recovery_steps"]

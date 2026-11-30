@@ -194,9 +194,12 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh]
 Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
-  Unscoped update includes managed app packs. The shipped signed catalog
-  can be verified locally. Pack application requires installed release and
-  transaction support. Unresolved packs appear under "Not checked".
+  Unscoped update includes managed app packs. It verifies the shipped
+  signed catalog, each installed program and its offline release archive.
+  Confirmed updates apply same-minor patches and restore changed programs,
+  one journal per pack. An interrupted pack change is finished when its
+  last step completed and rolled back otherwise. Unresolved packs appear
+  under "Not checked".
   --without-pack excludes that scope from the unscoped update.
   Use --only packages for Python libraries in the managed venv.
   Anything that cannot be checked is listed under "Not checked" and is never

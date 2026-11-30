@@ -734,6 +734,9 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
             if locked["kind"] == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
+            from core import pack_apply
+            if locked["kind"] == pack_apply.KIND:
+                return pack_apply.recovery_steps(sys_dir, locked, mode)
             return steps_from_spec(sys_dir, base_dir, spec, **seams)
 
         try:

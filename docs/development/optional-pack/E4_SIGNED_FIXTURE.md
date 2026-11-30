@@ -113,6 +113,7 @@ The future core release must supply these reviewed inputs together.
 | `defaults/packages/update-catalog.json` | Canonical ASCII JSON (sorted keys, compact separators) with `fixture_only: false`, `schema_version: "1.0"`, `sequence`, UTC `expires_at`, `signing_key_id` and `releases`. A release extends its corresponding approved publisher row with `manifest_sha256`. |
 | `defaults/packages/update-catalog.sig` | Detached 64-byte Ed25519 signature over ASCII `ENGRAM-PACK-UPDATE-CATALOG-1`, one NUL byte and the exact catalog bytes. |
 | `core/pack-verifier/openssl.exe` | Exact reviewed verifier executable from the core distribution. The binary is pinned in the policy. The core release must qualify its native dependencies and redistribution. |
+| `verifier_dependencies` in the trust policy | Map of every DLL in `core/pack-verifier/` to its SHA-256. Any unlisted file in that folder refuses the catalog, because the verifier loads DLLs from its own folder first. Use `{}` for a statically linked verifier. |
 
 The catalog and policy are fixed by the containing core release. Writable
 state and workspace files cannot supply either input. This preflight has
@@ -148,3 +149,84 @@ provider. A compatible patch candidate still needs artifact and workspace
 schema admission, a trusted runtime binding, exact approval and a
 production journal transaction. These remain gated on approved deployment
 inputs and tests of the production transaction.
+
+## Public pack apply and recovery
+
+Branch `feat/pack-signed-update-apply` connects the verified catalog
+and installed preview to confirmed application. `engram update --check`
+and `--dry-run` remain read-only. A confirmed update (`engram update`
+then `y`, or `--yes`) applies managed pack changes before core and tool
+apply. Each pack runs in its own `pack-release-apply` journal under the
+existing lifecycle lock. The batch stops at the first incomplete pack,
+and the result lists the remaining packs as `NOT_ATTEMPTED`.
+
+| Finding | Confirmed action |
+| --- | --- |
+| `PATCH_CANDIDATE` | Same package, profile, signer, runtime lock, license reference and `workspace_schema`, same major.minor and a higher patch, with the offline archive verified. Stage the exact members into `<slot>/app/staging/<op>`, verify them, rename to `<slot>/app/generations/gen-<manifest>`, then publish the registry with `revision + 1`, the new active generation and the old one as `previous_generation`. |
+| `PROGRAM_CHANGED` | The registry, owner receipt and trusted manifest are valid, but the active program bytes differ, and the installed release archive is available. Move the changed program to `<slot>/app/quarantine/<op>/` and stage the exact release at the active path. The registry is unchanged. |
+| `ARTIFACT_UNVERIFIED`, `MIGRATION_REQUIRED`, `CANDIDATE_UNVERIFIED`, `UNAVAILABLE`, `RECOVERY_REQUIRED` | No change. The pack appears under **Not checked** and the command exits 1. |
+
+Production release manifests now have a closed field set:
+`fixture_only`, `schema_version`, `manager_protocol`, `host`,
+`package_id`, `profile`, `signing_key_id`, `version`,
+`runtime_lock_sha256`, `license_evidence_ref`, `workspace_schema`,
+`artifact_sha256`, `artifact_bytes` and `members`. The archive is a ZIP
+holding exactly the declared program members. The update looks it up by
+digest in `defaults/packages/artifacts/` and then in
+`data/packages/artifacts/`. The writable folder carries no trust of its
+own: the signed catalog binds the manifest digest, and the manifest binds
+the archive digest and every member digest.
+
+Under the lock, the transaction verifies the catalog again. It requires
+the registry bytes that were displayed and the same finding and manifest
+digests. It refuses an occupied candidate generation unless that folder
+already holds exactly the approved files. It also refuses paths of 260
+characters or more, because many Windows tools still ignore the long-path
+opt-in, and staging without the release size plus 16 MiB free. Directory
+renames retry briefly on `PermissionError` while scanners hold new files.
+Old and previous generations are never deleted.
+
+Recovery is offered by `engram update` and `engram repair`:
+
+- `engram update --check` shows `INTERRUPTED (<action> <op>; confirmed update will resume|rollback)`.
+  A confirmed update finishes a journal only when all of its steps are `done`. It rolls
+  back anything else: removing the staged generation, moving the quarantined program back
+  and restoring the exact registry before-image. It then reports the fresh state and asks
+  for another run before applying further pack changes.
+- `engram repair --resume` and `--rollback` dispatch the same kind. Recovery rebuilds the
+  only permitted paths from the package ID, manifest digest and operation ID, and refuses
+  any journal whose paths or registry images differ.
+
+Native Windows regression (`_sys/tests/unit/test_default_pack_update.py`,
+14 tests) covers patch apply, archive tampering, a stale registry plan,
+the path-length refusal, an unpinned verifier DLL, a crash after staging
+(rolled back, then re-applied), a crash after registry publication
+(resumed), and program restore with and without the archive.
+
+### Open design points
+
+- **No production launcher or first install.** No core code launches from
+  `app/generations` or creates the production registry. An apply changes
+  the generation a future launcher will select. Running processes keep
+  their old generation because it is never removed. A restore rolls
+  back if Windows holds a program file open.
+- **One root of trust.** The core catalog key signs the manifest digests.
+  `publisher_key_id` is an approved label, not a second signature. Adding
+  per-publisher manifest signatures is an owner decision.
+- **Pack updates ride core releases.** The catalog and its sequence floor
+  are shipped with core. There is no remote catalog refresh or separate
+  pack channel, and archives must be supplied offline.
+- **Retention.** Superseded generations and quarantined programs
+  accumulate until a reference-aware reclamation policy exists.
+
+### Approval required before production use
+
+| Gate | Owner approval needed for |
+| --- | --- |
+| Catalog signing key | Generating the production Ed25519 key, its custody, `key_id`, rotation, `valid_until` and the `minimum_sequence` policy. Test keys live only in temporary roots. |
+| Publisher approvals | The `approved_publishers` rows for `contentflow` and `ai` profiles, and whether manifests also carry publisher signatures. |
+| Verifier binary | The exact `openssl.exe` build, its DLL pins (or a static build), and its redistribution license inside the core ZIP. |
+| Release inputs | Building the ContentFlow and AI release archives from the reviewed tree (ContentFlow #11 or its successor), with runtime lock, SBOM and license evidence, then signing the catalog that names them. |
+| Distribution | Whether archives ship inside the core ZIP or as separate release assets, and publishing any GitHub release or tag. Nothing on this branch publishes, signs or uploads. |
+| Merge | Merging this branch or its predecessors (#179, #180, #181) to `main`. |
+| Host changes | GPU drivers, WSL2, Windows Sandbox, VC++ redistributables or `LongPathsEnabled`. These change the Windows host and are never applied by Engram. |
