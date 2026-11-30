@@ -2,7 +2,66 @@ import json
 import subprocess
 import os
 from pathlib import Path
+import pytest
 from _sys.core.root import find_root
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows detached helper")
+@pytest.mark.parametrize(("name", "staged_version", "current_version", "slot_overlay", "allowed"), [
+    ("_sys", "3.11.13", "3.11.14", False, False),
+    ("_sys", "3.11.14", "3.11.14", False, False),
+    ("renamed_system", None, "3.11.14", False, False),
+    ("renamed_system", "3.11.15", "3.11.14", True, False),
+    ("renamed_system", "3.11.15", "3.11.15", False, False),
+    ("renamed_system", "3.11.15", "3.11.14", False, True),
+])
+def test_managed_core_update_helper_rechecks_handoff(tmp_path, name, staged_version, current_version,
+                                                    slot_overlay, allowed):
+    target, staged = tmp_path / "target", tmp_path / "staged"
+    live = target / name
+    (live / "core").mkdir(parents=True)
+    installed = live / "core/version.json"
+    installed.write_text(json.dumps({"version": current_version}), encoding="utf-8")
+    launcher = target / "Engram.exe"
+    launcher.write_bytes(b"original launcher")
+    marker = live / "data/state/fixture-packs/gamma/package.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b"synthetic recovery state")
+    workspace = live / "ContentFlow/workspaces/fixture.txt"
+    workspace.parent.mkdir(parents=True)
+    workspace.write_bytes(b"original workspace bytes")
+    (staged / "_sys/core").mkdir(parents=True)
+    (staged / "Engram.exe").write_bytes(b"candidate launcher")
+    if staged_version:
+        (staged / "_sys/core/version.json").write_text(json.dumps({"version": staged_version}),
+                                                        encoding="utf-8")
+    if slot_overlay:
+        foreign = staged / "_sys/cOnTeNtFlOw/workspaces/fixture.txt"
+        foreign.parent.mkdir(parents=True)
+        foreign.write_bytes(b"unexpected package bytes")
+    journal, plan, backup = (tmp_path / n for n in ("journal.json", "plan.json", "backup"))
+    plan.write_text(json.dumps({"target_dir": str(target), "staged_dir": str(staged),
+                                "backup_dir": str(backup), "journal_path": str(journal),
+                                "parent_pid": 999999, "sys_dir_name": name,
+                                "current_version": "3.11.14", "target_version": staged_version or "3.11.15"}),
+                    encoding="utf-8")
+    baseline = {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+    helper = find_root(__file__) / "core/core_update_helper.ps1"
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                             "-File", str(helper), "-PlanPath", str(plan)],
+                            capture_output=True, timeout=25)
+    receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
+    if allowed:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert receipt["status"] == "COMPLETED"
+        assert json.loads(installed.read_text(encoding="utf-8"))["version"] == staged_version
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert receipt["status"] == "REFUSED_UNSAFE_PLAN"
+        assert {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()} == baseline
+        assert not backup.exists()
+    assert marker.read_bytes() == b"synthetic recovery state"
+    assert workspace.read_bytes() == b"original workspace bytes"
 
 def test_core_update_helper_rollback_byte_identical(tmp_path):
     sys_dir = find_root(__file__)

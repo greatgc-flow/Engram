@@ -24,6 +24,8 @@ from typing import Iterable, Optional
 
 HELP_DIR = Path(__file__).resolve().parent / "help"
 HELP_FLAGS = ("-h", "--help", "/?")
+PYTHON_ACTIONS = ("list", "where", "doctor", "run", "use", "install", "update", "pin", "unpin",
+                  "rebind", "rollback-app")
 SECTIONS = ("Usage:", "Description:", "Options:", "Examples:", "Exit codes:", "See also:")
 _FLAG_RE = re.compile(r"--?[A-Za-z][\w-]*")
 
@@ -56,6 +58,12 @@ def wants_help(args: Iterable[str]) -> bool:
     """True for -h/--help// ? anywhere, or the word 'help' as the first argument."""
     args = list(args)
     return any(a in HELP_FLAGS for a in args) or bool(args and args[0].lower() == "help")
+
+
+def wants_python_action_help(args: list[str]) -> bool:
+    """Recognize action help before Python receives the child argument boundary."""
+    return (len(args) == 2 and args[0] in PYTHON_ACTIONS
+            and args[1].lower() in (*HELP_FLAGS, "help"))
 
 
 def section(verb: str, name: str) -> list[str]:

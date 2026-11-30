@@ -13,6 +13,11 @@ CREDENTIAL_SHAPED_NAMES = frozenset({
 def state_dir(sys_dir: Path) -> Path:
     return sys_dir / "data" / "state"
 
+
+def package_recovery_markers(sys_dir: Path) -> tuple[Path, Path]:
+    state = state_dir(sys_dir)
+    return state / "package-registry.json", state / "fixture-packs"
+
 def register_state(sys_dir: Path) -> Path:
     return state_dir(sys_dir) / REGISTER_STATE_FILENAME
 

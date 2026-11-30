@@ -4,8 +4,10 @@ Usage:
 
 Daily use:
   engram open        Open a workspace (the default when no command is given)
-  engram update      Check for and apply runtime, tool and Python updates
+  engram update      Check and apply Engram and component updates
+  engram python      Manage and select local Python runtimes
   engram doctor      Report environment health (read-only, no network)
+  engram media       View local media reports and file exceptions
   engram menu        Manage the Explorer right-click "Open in Engram" entry
   engram version     Print the Engram version
 
@@ -47,19 +49,20 @@ Safety model (shared flags and execution rules):
   move into a backup registry, never deleted outright.
 
 Common workflows:
-  First time in a new folder:       engram
-  Keep everything up to date:       engram update --yes
-  Update only the AI CLIs:          engram update --only claude,codex,agy --yes
-  Update only the embedded Python:  engram update --only python --yes
-  Something feels broken:           engram doctor ; engram repair --apply
-  Folder moved or renamed:          engram relocate --apply
-  See or protect env backups:       engram snapshots list | pin NAME
-  Reclaim disk space:               engram tidy --apply
-  Remove leftover *_old folders:    engram tidy --adopt-legacy --apply
-  ...and delete them right away:    engram tidy --purge-legacy --apply
-  Back up / restore your AI data:   engram backup ; engram restore PATH --apply
-  Start over, keep the programs:    engram reset --apply
-  Remove Engram:                    engram uninstall --dry-run, then uninstall
+  Open the default workspace:  engram
+  Check for updates:           engram update --check
+  Update embedded Python:      engram update --only python --yes
+  Diagnose the environment:    engram doctor
+  Preview repairs:             engram repair
+  Re-anchor a moved folder:    engram relocate --apply
+  List environment backups:    engram snapshots list
+  Reclaim disk space:          engram tidy --apply
+  Adopt leftover _old folders: engram tidy --adopt-legacy --apply
+  Purge legacy backups:        engram tidy --purge-legacy --apply
+  Back up personal AI data:    engram backup
+  Preview a data restore:      engram restore PATH
+  Start over with a backup:    engram reset --apply
+  Preview program removal:     engram uninstall --dry-run
 
 Exit codes (common): 0 ok, 1 failed (including "Engram is not set up" when
 initialization is required), 2 usage error (unknown command or option),
@@ -67,3 +70,7 @@ initialization is required), 2 usage error (unknown command or option),
 10), 10-14 environment operations (see 'engram repair --help'). Command
 help adds verb-specific meanings.
 Full reference: docs/cli_reference.md
+
+Separate app commands (when installed):
+  Media execution:             contentflow media --help
+  Local AI checks:             engram-ai --help

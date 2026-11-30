@@ -43,21 +43,78 @@ function Get-Sha256 {
 }
 
 function Write-Journal {
-    param([string]$Status)
+    param([string]$Status, [string]$Reason)
     $journal = @{ status = $Status; created_files = @($CreatedFiles) }
+    if ($Reason) { $journal.reason = $Reason }
     $journal | ConvertTo-Json | Set-Content -Path $JournalPath -Encoding UTF8
+}
+
+function ConvertTo-CoreVersion {
+    param($Value)
+    $parsed = $null
+    if ($Value -is [string] -and $Value.Trim() -match '^v?[0-9]+\.[0-9]+\.[0-9]+$' -and
+        [version]::TryParse($Value.Trim().TrimStart('v', 'V'), [ref]$parsed)) {
+        return $parsed
+    }
+}
+
+function Read-CoreVersion {
+    param([string]$Path)
+    try {
+        $metadata = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        ConvertTo-CoreVersion $metadata.version
+    } catch {
+        return $null
+    }
 }
 
 $CreatedFiles = @()
 $OriginalHashes = @{}
 $BackedUpFiles = @()
 $ExeRenamed = $false
+
+# Recheck independently after the parent exits and before touching the live tree.
+try {
+    $StagedFiles = @(Get-ChildItem -LiteralPath $StagedDir -Recurse -File -Force)
+    foreach ($File in $StagedFiles) {
+        $parts = $File.FullName.Substring($StagedDir.Length + 1) -split '[\\/]'
+        if ($parts.Length -ge 2 -and $parts[0] -in @('_sys', $SysDirName) -and
+            $parts[1].TrimEnd(' ', '.') -in @('ai', 'contentflow', 'packages')) {
+            throw 'The staged update overlaps an optional package slot.'
+        }
+    }
+
+    $liveSys = Join-Path $TargetDir $SysDirName
+    $state = Join-Path $liveSys 'data\state'
+    $managed = (Test-Path -LiteralPath (Join-Path $state 'package-registry.json')) -or
+               (Test-Path -LiteralPath (Join-Path $state 'fixture-packs'))
+    $versioned = $null -ne $Plan.PSObject.Properties['target_version'] -or
+                 $null -ne $Plan.PSObject.Properties['current_version']
+    if ($managed -or $versioned) {
+        $current = Read-CoreVersion (Join-Path $liveSys 'core\version.json')
+        $next = Read-CoreVersion (Join-Path $StagedDir '_sys\core\version.json')
+        if ($null -eq $next -or ($managed -and $null -eq $current)) {
+            throw 'Core version metadata is missing or unreadable.'
+        }
+        if ($versioned -and (($next -ne (ConvertTo-CoreVersion $Plan.target_version)) -or
+            ($current -ne (ConvertTo-CoreVersion $Plan.current_version)))) {
+            throw 'Core versions changed after the update was planned.'
+        }
+        if ($null -ne $current -and $next -le $current) {
+            throw 'The staged core version must be newer than the installed core.'
+        }
+    }
+} catch {
+    Write-Journal 'REFUSED_UNSAFE_PLAN' $_.Exception.Message
+    Write-Warning $_.Exception.Message
+    exit 1
+}
+
 Write-Journal "IN_PROGRESS"
 
 try {
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     
-    $StagedFiles = Get-ChildItem -Path $StagedDir -Recurse -File
     foreach ($File in $StagedFiles) {
         $RelPath = $File.FullName.Substring($StagedDir.Length + 1)
         if ($SysDirName -ne "_sys" -and ($RelPath -like "_sys\*" -or $RelPath -like "_sys/*")) {

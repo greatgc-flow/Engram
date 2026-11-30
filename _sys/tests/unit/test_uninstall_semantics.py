@@ -748,3 +748,115 @@ def test_uninstaller_discovers_dotdirs_for_purge(tmp_path):
     assert peerhub_dir in plan_purge.targets
 
 
+
+
+def test_whole_uninstall_refuses_unexported_package_state(uninstall_fixture, capsys):
+    from core import uninstaller
+
+    ctx, _, _ = uninstall_fixture
+    ctx["args"] = ["--apply", "--yes"]
+    registry = ctx["sys_dir"] / "data/state/package-registry.json"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_bytes(b"package recovery evidence, even if format is unknown")
+    with pytest.raises(SystemExit) as exc:
+        uninstaller.run(ctx)
+    assert exc.value.code == 1
+    assert "package" in capsys.readouterr().out.lower()
+    assert registry.read_bytes() == b"package recovery evidence, even if format is unknown"
+    assert (ctx["base_dir"] / "Engram.exe").is_file()
+
+
+@pytest.mark.parametrize("marker", [
+    "data/state/python-registry.json",
+    "env/python-versions/retained/python.exe",
+    "env/python-envs/app/prior/pyvenv.cfg",
+    "AI/apps/app/envs/prior/pyvenv.cfg",
+])
+@pytest.mark.parametrize("purge", [False, True])
+def test_uninstall_keeps_managed_python_recovery_roots(uninstall_fixture, marker, purge):
+    from core.uninstaller import plan_uninstall
+
+    ctx, *_ = uninstall_fixture
+    root = ctx["sys_dir"]
+    evidence = root / marker
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_bytes(b"synthetic runtime evidence")
+    backup = root / "data/backups/python-offline.zip"
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(b"synthetic backup")
+    before = _build_dir_manifest(ctx["base_dir"])
+    plan = plan_uninstall(ctx["base_dir"], root, purge_data=purge)
+    assert {root / "env", root / "data"}.isdisjoint(plan.targets)
+    assert {root / "env", root / "data"} <= {path for path, _ in plan.items_to_keep}
+    assert ctx["base_dir"] / "engram.cmd" in plan.targets
+    assert _build_dir_manifest(ctx["base_dir"]) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows uninstall helper")
+def test_detached_uninstall_completes_without_touching_managed_python(uninstall_fixture):
+    from core.uninstaller import plan_uninstall
+
+    ctx, localappdata, temp_dir = uninstall_fixture
+    root, base = ctx["sys_dir"], ctx["base_dir"]
+    runtime = root / "env/python-versions/retained/python.exe"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_bytes(b"retained interpreter")
+    backup = root / "data/backups/python-offline.zip"
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(b"retained recovery archive")
+    empty = root / "env/python-envs/app/pending"
+    empty.mkdir(parents=True)
+    plan = plan_uninstall(base, root)
+    assert base / "Engram.exe" in plan.targets
+    journal, document = localappdata / "journal.json", temp_dir / "plan.json"
+    journal.write_text(json.dumps({"status": "IN_PROGRESS", "steps": [], "error_recoverable": False}),
+                       encoding="utf-8")
+    document.write_text(json.dumps({"targets": [str(path) for path in plan.targets],
+                                    "base_dir": str(base), "sys_dir": str(root), "journal_path": str(journal),
+                                    "parent_pid": _get_dummy_exited_pid()}), encoding="utf-8")
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                             "-File", str(_SYS_DIR / "core/uninstall_helper.ps1"), "-PlanPath", str(document)],
+                            capture_output=True, timeout=25)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(journal.read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
+    assert not (base / "Engram.exe").exists()
+    assert runtime.read_bytes() == b"retained interpreter"
+    assert backup.read_bytes() == b"retained recovery archive"
+    assert empty.is_dir()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native Windows uninstall helper")
+@pytest.mark.parametrize("marker", [
+    "data/state/package-registry.json",
+    "data/state/fixture-packs/contentflow/package.json",
+    "data/state/python-registry.json",
+    "env/python-versions/retained/python.exe",
+    "AI/apps/app/envs/prior/pyvenv.cfg",
+])
+def test_detached_uninstall_refuses_package_state_added_after_planning(tmp_path, marker):
+    base_dir = tmp_path / "portable fixture"
+    sys_dir = base_dir / "_sys"
+    launcher = base_dir / "Engram.exe"
+    sys_dir.mkdir(parents=True)
+    launcher.write_bytes(b"launcher")
+    journal = tmp_path / "journal.json"
+    journal.write_text(json.dumps({"status": "IN_PROGRESS", "steps": [], "error_recoverable": False}),
+                       encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"targets": [str(launcher), str(sys_dir / "data")],
+                                "base_dir": str(base_dir), "sys_dir": str(sys_dir),
+                                "journal_path": str(journal), "parent_pid": _get_dummy_exited_pid()}),
+                    encoding="utf-8")
+    evidence = sys_dir / marker
+    evidence.parent.mkdir(parents=True)
+    evidence.write_bytes(b"optional recovery evidence")
+
+    proc = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                           "-File", str(_SYS_DIR / "core/uninstall_helper.ps1"), "-PlanPath", str(plan)],
+                          capture_output=True, timeout=20)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert launcher.read_bytes() == b"launcher"
+    assert evidence.read_bytes() == b"optional recovery evidence"
+    receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert receipt["status"] == "FAILED_RECOVERABLE"
+    assert receipt["error_recoverable"] is True
