@@ -389,16 +389,23 @@ def test_recovery_refuses_journal_paths_outside_the_package_layout(update_root, 
     from core import env_ops, pack_apply
 
     pack = installed_pack
+    op = "20261130T000000Z-pack-release-apply-0123abcd"
     data = {"action": "restore", "package": "contentflow", "profile": "lite",
             "manifest_sha256": pack.current["manifest_sha256"], "before": "{}", "after": None, "reuse": False,
             "slot_rel": "ContentFlow", "generation_rel": "ContentFlow/app/generations/../../data",
-            "staging_rel": "ContentFlow/app/staging/op", "quarantine_rel": "x"}
-    active = {"kind": pack_apply.KIND, "op_id": "op", "phase": "STEPS_RUNNING", "data": data,
+            "staging_rel": f"ContentFlow/app/staging/{op}", "quarantine_rel": "x"}
+    active = {"kind": pack_apply.KIND, "op_id": op, "phase": "STEPS_RUNNING", "data": data,
               "steps": {"quarantine-changed-program": "started"}}
     with pytest.raises(env_ops.JournalError, match="paths differ"):
         pack_apply.recovery_steps(update_root, active, "rollback")
     good = data | {"generation_rel": "ContentFlow/app/generations/" + pack.generation.name,
-                   "quarantine_rel": "ContentFlow/app/quarantine/op"}
+                   "quarantine_rel": f"ContentFlow/app/quarantine/{op}"}
+    # A dot segment would turn the op folders into the whole app folder.
+    dotted = good | {"staging_rel": "ContentFlow/app/staging/..", "quarantine_rel": "ContentFlow/app/quarantine/.."}
+    with pytest.raises(env_ops.JournalError, match="invalid pack recovery identity"):
+        pack_apply.recovery_steps(update_root, active | {"op_id": "..", "data": dotted}, "rollback")
+    with pytest.raises(env_ops.JournalError, match="invalid pack recovery identity"):
+        pack_apply.recovery_steps(update_root, active | {"data": good | {"package": "../x"}}, "rollback")
     with pytest.raises(env_ops.JournalError, match="only be rolled back"):
         pack_apply.recovery_steps(update_root, active | {"data": good}, "resume")
     assert [step.name for step in pack_apply.recovery_steps(update_root, active | {"data": good}, "rollback")] == [
@@ -423,3 +430,28 @@ def test_confirmed_tools_record_unchecked_pack_scope(update_root, monkeypatch):
     assert receipt["applied"] == ["jq"]
     assert receipt["managed_packs_unchecked"] == "trusted application update catalog is unavailable"
     assert registry.read_bytes() == b"protected registry evidence"
+
+
+def test_damaged_archive_copy_does_not_hide_a_valid_one(update_root, installed_pack, capsys):
+    pack = installed_pack
+    patch, files = pack.release("1.2.4")
+    pack.write_catalog(pack.base | {"releases": [patch]}, policy={"installed_manifests": [pack.current]})
+    manifest = json.loads((update_root / "defaults/packages/manifests" / f"{patch['manifest_sha256']}.json").read_bytes())
+    shipped = update_root / "defaults/packages/artifacts" / f"{manifest['artifact_sha256']}.zip"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_bytes(b"truncated")
+    _check(capsys, 0, "contentflow/lite: PATCH_CANDIDATE (1.2.3 -> 1.2.4)")
+    assert updater.run({"args": ["--yes"]})["status"] == "success"
+    assert _tree(pack.generation.parent / ("gen-" + patch["manifest_sha256"])) == files
+
+
+def test_recovery_already_finished_elsewhere_is_reported(update_root, installed_pack, monkeypatch, capsys):
+    from core import pack_apply
+
+    pack = installed_pack
+    pack.write_catalog(pack.base | {"releases": [pack.current]})
+    plan = {"recover": {"op_id": "op", "package": "contentflow", "profile": "lite",
+                        "action": "patch", "mode": "rollback"}}
+    lines, unresolved, failure = updater._apply_managed_packs(update_root, plan)
+    assert failure is None and lines[0] == "contentflow/lite: ALREADY_RECOVERED (op)"
+    assert "contentflow/lite: CURRENT (1.2.3)" in lines

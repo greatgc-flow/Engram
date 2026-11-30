@@ -9,6 +9,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from subprocess import TimeoutExpired
 import time
@@ -16,7 +17,7 @@ import time
 from core import env_manifest, env_ops
 from core.pack_installed import (_COMPAT_SLOTS, _MAX_METADATA, _REGISTRY, ACTIONABLE, Finding, _finding,
                                  _ordinary_directory, _registry, _release, load_artifact, verify_program)
-from core.pack_update_catalog import _SHA256, _matches, _require, decode_metadata, read_metadata
+from core.pack_update_catalog import _ID, _SHA256, _matches, _require, decode_metadata, read_metadata
 from core.pack_update_catalog import verify_shipped_catalog
 from core.python_registry import _plain
 
@@ -25,6 +26,7 @@ QUARANTINE = "quarantine-changed-program"
 STAGE = "stage-signed-generation"
 PUBLISH = "publish-pack-registry"
 _STEPS = {"patch": (STAGE, PUBLISH), "restore": (QUARANTINE, STAGE)}
+_OP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-" + re.escape(KIND) + r"-[0-9a-f]{8}")
 # Windows MAX_PATH including the terminator; many tools still ignore the long path opt-in.
 _MAX_PATH = 260
 _FREE_MARGIN = 16 * 1024 * 1024
@@ -69,15 +71,24 @@ def _transition(before_raw, package, manifest):
 
 
 def _reconcile(root, before, after, *, undo=False):
-    """Write one registry image; accept only the recorded images or a torn prefix of this write."""
+    """Write one registry image; the atomic replace leaves only the recorded before or after image."""
     path = _plain(root, _REGISTRY)
     current = read_metadata(root, _REGISTRY, _MAX_METADATA)
     old, new = before.encode("ascii"), after.encode("ascii")
     target = old if undo else new
     if current == target:
         return
-    _require(current in (old, new) or target.startswith(current), "package registry diverged from the journal")
+    _require(current in (old, new), "package registry diverged from the journal")
     env_manifest._atomic_write_text(path, target.decode("ascii"))
+
+
+def _exists(path):
+    """Report an existing entry without following links, so dangling junctions count."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _remove_tree(root, relative):
@@ -129,7 +140,7 @@ def _steps(root, action, prepared=None):
     def quarantine(ctx):
         data = ctx.data
         source = _plain(root, data["generation_rel"])
-        if not source.exists():
+        if not _exists(source):
             return  # A deleted program leaves nothing to keep; staging rebuilds it.
         target = _plain(root, data["quarantine_rel"])
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -139,8 +150,8 @@ def _steps(root, action, prepared=None):
         data = ctx.data
         source = _plain(root, data["quarantine_rel"])
         target = _plain(root, data["generation_rel"])
-        if source.exists():
-            _require(not target.exists(), "both quarantined and active programs exist")
+        if _exists(source):
+            _require(not _exists(target), "both quarantined and active programs exist")
             _rename(source, target)
 
     def publish(ctx):
@@ -189,7 +200,11 @@ def _plan(root, catalog, finding, raw, op_id, now):
             pass
         else:
             # Only an exact copy of the approved release may be adopted; anything else stays untouched.
-            verify_program(root, data["generation_rel"], release)
+            try:
+                verify_program(root, data["generation_rel"], release)
+            except ValueError as exc:
+                raise ValueError(f"{data['generation_rel']} exists but is not the approved release ({exc}); "
+                                 "move it aside and run the update again") from exc
             data["reuse"] = True
     return data, release
 
@@ -227,9 +242,8 @@ def _validated(active):
     action = data.get("action")
     _require(active["kind"] == KIND and action in _STEPS, "unexpected pack recovery operation")
     package, manifest = data.get("package"), data.get("manifest_sha256")
-    _require(type(package) is str and _matches(_SHA256, manifest)
-             and type(active["op_id"]) is str and "/" not in active["op_id"] and "\\" not in active["op_id"],
-             "invalid pack recovery identity")
+    _require(_matches(_ID, package) and _matches(_ID, data.get("profile")) and _matches(_SHA256, manifest)
+             and _matches(_OP_ID, active["op_id"]), "invalid pack recovery identity")
     _require(all(data.get(key) == value for key, value in _layout(package, action, manifest, active["op_id"]).items())
              and type(data.get("before")) is str and type(data.get("reuse")) is bool,
              "pack recovery paths differ from the package layout")
@@ -274,7 +288,7 @@ def recover(root):
     """Finish a transaction that reached its last step; roll back anything else."""
     state = interrupted(root)
     if state is None:
-        return {"phase": None, "detail": "no interrupted pack transaction"}
+        return {"phase": "ABSENT", "detail": "no interrupted pack transaction remains"}
 
     def steps_for(locked):
         if locked["op_id"] != state["op_id"] or locked["kind"] != KIND:

@@ -191,8 +191,9 @@ def _apply_managed_packs(sys_dir: Path, plan: dict):
     from core import pack_apply
     print("\nApplying managed app packs...")
     if "recover" in plan:
-        outcome = pack_apply.recover(sys_dir)
-        label = {"COMMITTED": "COMPLETED", "ROLLED_BACK": "ROLLED_BACK"}.get(outcome.get("phase"))
+        outcome = {**plan["recover"], **pack_apply.recover(sys_dir)}
+        label = {"COMMITTED": "COMPLETED", "ROLLED_BACK": "ROLLED_BACK",
+                 "ABSENT": "ALREADY_RECOVERED"}.get(outcome.get("phase"))
         line = f"{outcome['package']}/{outcome['profile']}: {label or 'RECOVERY_FAILED'} ({outcome['op_id']})"
         print(f"  {line}")
         if label is None:
@@ -223,7 +224,9 @@ def _apply_managed_packs(sys_dir: Path, plan: dict):
                 failure += "; run engram update or engram repair --rollback to recover"
     unresolved = None
     if not failure:
-        _, unresolved, _ = _managed_pack_report(sys_dir)
+        _, unresolved, fresh = _managed_pack_report(sys_dir)
+        if fresh is not None:
+            unresolved = unresolved or "run engram update again to review the remaining pack changes"
     return lines, unresolved, failure
 
 
@@ -639,6 +642,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         if has_actionable:
             print("  engram update     Apply core + tools after confirmation")
             print("  engram update -y  Apply core + tools without prompting")
+            if pack_changes:
+                print("  The same confirmation applies the managed app pack changes above.")
         elif pack_changes:
             print("  engram update     Apply managed app pack changes after confirmation")
             print("  engram update -y  Apply managed app pack changes without prompting")
@@ -702,6 +707,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                     "managed_pack_results": pack_results}
         if pack_failed:
             pack_unchecked = pack_failed
+            if env_ops.active_journal(sys_dir) is not None:
+                # Core and tool apply would refuse the pending journal; report the pack outcome instead.
+                return {"status": "failed", "detail": pack_failed, "exit_code": 14,
+                        "managed_pack_results": pack_results}
 
     try:
         lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))

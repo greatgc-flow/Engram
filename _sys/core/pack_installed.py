@@ -152,14 +152,19 @@ def _release(root, reference):
 def load_artifact(root, release):
     """Return the exact program members from the first matching offline release archive."""
     digest, size = release.artifact
-    raw = None
+    failure = ValueError("release archive is not available offline")
     for folder in ARTIFACT_DIRS:
         try:
-            raw = read_metadata(root, f"{folder}/{digest}.zip", size)
+            return _archive_members(read_metadata(root, f"{folder}/{digest}.zip", size), release)
         except FileNotFoundError:
             continue
-        break
-    _require(raw is not None, "release archive is not available offline")
+        except ValueError as exc:
+            failure = exc  # A damaged copy must not hide a valid one in the next folder.
+    raise failure
+
+
+def _archive_members(raw, release):
+    digest, size = release.artifact
     _require(len(raw) == size and sha256(raw).hexdigest() == digest, "release archive digest differs")
     members = {}
     try:

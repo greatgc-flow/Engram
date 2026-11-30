@@ -202,3 +202,29 @@ for the contract, open design points and the approval table.
   select `app/generations`; per-publisher manifest signatures if the
   owner wants a second root; and a reclamation policy for superseded
   generations and quarantined programs.
+
+## Code review and branch cleanup (2026-11-30)
+
+A high-effort review of the #182 increment found nine issues, all fixed
+with regression tests:
+
+- Recovery that is already finished elsewhere reports `ALREADY_RECOVERED`.
+- Journal identities must use the exact operation ID format and package
+  and profile IDs, so a `..` segment cannot redirect a rollback.
+- A failed pack journal returns the pack results before core and tool
+  apply.
+- Dangling links count as existing during quarantine.
+- A damaged archive copy no longer hides a valid one in the next folder.
+- A restore that leaves a patch pending asks for another run.
+- The next-steps text mentions pack changes.
+- Registry reconciliation accepts only the exact journal images.
+- A stale candidate generation folder gets an actionable message.
+
+Branch cleanup kept one open line per purpose. #182 is the single
+integration PR into `main`. #161 keeps the Windows PostgreSQL/pgvector
+and Hindsight evidence and absorbed #159. #148 is the dependabot update.
+`test/local-ai-wp0-windows` stays because [WP0](WP0.md) links to it. 33
+draft PRs (#144–#147, #149–#160, #162–#171, #175–#181) were closed
+because their commits or equivalent patches are in #182 or #161. Their
+branches were deleted, along with three branches that had no PR. Each
+closed PR keeps its page, CI receipts and a branch restore button.
