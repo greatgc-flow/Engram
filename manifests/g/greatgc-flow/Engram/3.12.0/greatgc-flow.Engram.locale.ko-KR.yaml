@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.12.0.schema.json
+
+PackageIdentifier: greatgc-flow.Engram
+PackageVersion: 3.12.0
+PackageLocale: ko-KR
+Publisher: greatgc-flow
+PublisherUrl: https://github.com/greatgc-flow
+PublisherSupportUrl: https://github.com/greatgc-flow/Engram/issues
+PackageName: Engram
+PackageUrl: https://github.com/greatgc-flow/Engram
+License: MIT
+LicenseUrl: https://github.com/greatgc-flow/Engram/blob/main/LICENSE
+Copyright: Copyright (c) 2026 greatgc-flow
+CopyrightUrl: https://github.com/greatgc-flow/Engram/blob/main/LICENSE
+ShortDescription: Windows용 무설치 포터블 개발 런타임 및 가상 환경 엔진
+Description: Engram은 호스트 설치나 레지스트리 수정 없이 격리된 Python/Node/Git 환경을 제공하는 Windows 전용 독립형 무설치 포터블 런타임 환경입니다. 서드파티 AI CLI 도구의 설치·업데이트·상태 확인을 선택적으로 지원하며, AI 간 협업 자체는 별도의 peerhub 패키지가 담당합니다.
+Tags:
+  - portable
+  - developer-tools
+  - workflow
+  - automation
+  - windows
+  - virtual-environment
+ReleaseNotes: |-
+  ### Added
+  
+  - `engram python` manages extra Windows x64 Python builds alongside the managed runtime: `list`, `where`, `doctor`, `run`, `use`, `install`, `update`, `pin`/`unpin`, `rebind` and `rollback-app`. Builds are verified before publication, recorded in a journaled registry, and exact builds stay available to the apps and projects that pin them (#145, #146, #149-#158, #162-#169).
+  - `engram update --only python-versions` patches the registered extra series. Retained builds, live process references and explicit backups protect builds that are still in use (#160, #163, #165).
+  - Offline recovery packs restore exact interpreter archives, wheels and registry metadata on another volume or a replacement installation (#155, #156, #157, #162, #164, #167).
+  - Unscoped `engram update` covers managed app packs (ContentFlow and the Local AI pack) when a verified core-shipped signed catalog is present. It verifies installed programs and offline release archives, applies same-minor patches and restores changed programs, one journal per pack. An interrupted pack change finishes or rolls back through `engram update` or `engram repair`. `--without-pack` skips the scope. This release ships no production pack catalog, so installs with pack state report the scope under "Not checked" (#176, #179-#182).
+  
+  ### Changed
+  
+  - Engram uninstall preserves managed Python lifecycle assets and refuses while package recovery state exists. Core updates coordinate with the runtime lifecycle lock (#170, #171).
+  - Release inputs exclude installed Python generations, managed venvs and local AI data (#168).
+  - Command help clarifies scopes and Python actions (#178).
+  - Validated runtime defaults refreshed: VS Code 1.148.0 (#184).
+  - Python dependencies: filelock 4.3.1, virtualenv 21.15.13 and hypothesis 6.170.17 (#148).
+  - Links to the deleted PeerHub `docs/HANDOFF.md` now point to the PeerHub README.
+  - Validated runtime defaults refreshed: Node.js 26.13.1 and VS Code 1.146.0 (the bot PR's change, re-applied on a branch that runs CI).
+  - ExifTool 13.64 (manual pin; SHA-256 of the oliverbetz.de 64-bit zip recomputed by hand, `ExifTool.exe -ver` prints 13.64).
+  - Baseline packages for fresh provisioning: filelock 4.2.10, pydantic 2.14.3 and virtualenv 21.15.6 (repair keeps its existing package policy; #132).
+  - Release tooling only: the weekly and manual sandbox gate now upgrades from the release before the checkout's version, so the scheduled run on `main` no longer HOLDs at `upgrade-gate` every week (#133).
+  
+  ### Fixed
+  
+  - Python bootstrap works from PowerShell 7 on Windows, including GitHub Actions runners. Failed ZIP extraction clears the archive and its checksum record (#140).
+ReleaseNotesUrl: https://github.com/greatgc-flow/Engram/releases/tag/v3.12.0
+ManifestType: locale
+ManifestVersion: 1.12.0
