@@ -221,8 +221,13 @@ with regression tests:
 - A stale candidate generation folder gets an actionable message.
 
 Branch cleanup kept one open line per purpose. #182 is the single
-integration PR into `main`. #161 keeps the Windows PostgreSQL/pgvector
-and Hindsight evidence and absorbed #159. #148 is the dependabot update.
+integration PR into `main` (merged as `626a85c`). #148 is the dependabot
+update. #161, which had absorbed #159, was closed after the merge. Its
+Hindsight proof now lives in ContentFlow `packs/ai` with the
+`ai-pack-qualification` workflow. The Windows PostgreSQL/pgvector probe
+remains a historical receipt in the closed #161 and #159. Database
+service provisioning is still an Engram responsibility, so restore that
+branch if the work resumes.
 `test/local-ai-wp0-windows` stays because [WP0](WP0.md) links to it. 33
 draft PRs (#144–#147, #149–#160, #162–#171, #175–#181) were closed
 because their commits or equivalent patches are in #182 or #161. Their
