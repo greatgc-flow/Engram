@@ -6,8 +6,22 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-01
+
+### Added
+
+- `engram python` manages extra Windows x64 Python builds alongside the managed runtime: `list`, `where`, `doctor`, `run`, `use`, `install`, `update`, `pin`/`unpin`, `rebind` and `rollback-app`. Builds are verified before publication, recorded in a journaled registry, and exact builds stay available to the apps and projects that pin them (#145, #146, #149-#158, #162-#169).
+- `engram update --only python-versions` patches the registered extra series. Retained builds, live process references and explicit backups protect builds that are still in use (#160, #163, #165).
+- Offline recovery packs restore exact interpreter archives, wheels and registry metadata on another volume or a replacement installation (#155, #156, #157, #162, #164, #167).
+- Unscoped `engram update` covers managed app packs (ContentFlow and the Local AI pack) when a verified core-shipped signed catalog is present. It verifies installed programs and offline release archives, applies same-minor patches and restores changed programs, one journal per pack. An interrupted pack change finishes or rolls back through `engram update` or `engram repair`. `--without-pack` skips the scope. This release ships no production pack catalog, so installs with pack state report the scope under "Not checked" (#176, #179-#182).
+
 ### Changed
 
+- Engram uninstall preserves managed Python lifecycle assets and refuses while package recovery state exists. Core updates coordinate with the runtime lifecycle lock (#170, #171).
+- Release inputs exclude installed Python generations, managed venvs and local AI data (#168).
+- Command help clarifies scopes and Python actions (#178).
+- Validated runtime defaults refreshed: VS Code 1.148.0 (#184).
+- Python dependencies: filelock 4.3.1, virtualenv 21.15.13 and hypothesis 6.170.17 (#148).
 - Links to the deleted PeerHub `docs/HANDOFF.md` now point to the PeerHub README.
 - Validated runtime defaults refreshed: Node.js 26.13.1 and VS Code 1.146.0 (the bot PR's change, re-applied on a branch that runs CI).
 - ExifTool 13.64 (manual pin; SHA-256 of the oliverbetz.de 64-bit zip recomputed by hand, `ExifTool.exe -ver` prints 13.64).
