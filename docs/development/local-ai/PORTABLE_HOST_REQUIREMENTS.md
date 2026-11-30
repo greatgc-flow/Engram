@@ -84,6 +84,11 @@ the other package. The probe then moves the whole root.
 | CPython 3.14.10 | Not applicable | PASS. The wheel digest differs because zlib-ng compresses identical members differently. |
 | CPython 3.12.10, hosted `windows-latest` | PASS, same wheel digest ([run](https://github.com/greatgc-flow/ContentFlow/actions/runs/46399372974/job/141781527169)) | PASS, same wheel digest |
 
+Installing both wheels into one venv also passed all four console
+commands (`together: PASS`). On the Engram side, `test_ai_and_contentflow_update_together_and_independently`
+patches AI and ContentFlow in one confirmed update and then updates AI
+alone while ContentFlow stays byte-identical.
+
 After a move, the pip console launchers fail because they embed the old
 interpreter path. `python -I -m <module>` from the moved venv still
 works. Rebuilding the venvs from the unchanged wheels passed for both

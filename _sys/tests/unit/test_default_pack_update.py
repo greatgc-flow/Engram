@@ -164,15 +164,15 @@ def installed_pack(update_root, catalog_inputs):
     owner.parent.mkdir(parents=True)
     owner.write_bytes(receipt)
 
-    def release(version, *, schema=1, archive=True):
-        files = {"bin/app.py": f"print('contentflow {version}')\n".encode(), "lib/data.txt": b"shared bytes"}
+    def release(version, *, schema=1, archive=True, package_id="contentflow"):
+        files = {"bin/app.py": f"print('{package_id} {version}')\n".encode(), "lib/data.txt": b"shared bytes"}
         bundle = BytesIO()
         with ZipFile(bundle, "w") as zipped:
             for name, data in files.items():
                 zipped.writestr(name, data)
         raw = bundle.getvalue()
         data = wire({"schema_version": "1.0", "fixture_only": False, "host": "windows-x64",
-                     "manager_protocol": "1.0", "package_id": "contentflow", "profile": "lite",
+                     "manager_protocol": "1.0", "package_id": package_id, "profile": "lite",
                      "signing_key_id": package["publisher_key_id"], "version": version,
                      "runtime_lock_sha256": "b" * 64, "license_evidence_ref": "approved-license",
                      "workspace_schema": schema, "artifact_sha256": sha256(raw).hexdigest(),
@@ -185,7 +185,7 @@ def installed_pack(update_root, catalog_inputs):
         store.mkdir(parents=True, exist_ok=True)
         if archive:
             (store / f"{sha256(raw).hexdigest()}.zip").write_bytes(raw)
-        return package | {"manifest_sha256": digest}, files
+        return package | {"package_id": package_id, "manifest_sha256": digest}, files
 
     current, program = release("1.2.3")
     active = "gen-" + current["manifest_sha256"]
@@ -455,3 +455,55 @@ def test_recovery_already_finished_elsewhere_is_reported(update_root, installed_
     lines, unresolved, failure = updater._apply_managed_packs(update_root, plan)
     assert failure is None and lines[0] == "contentflow/lite: ALREADY_RECOVERED (op)"
     assert "contentflow/lite: CURRENT (1.2.3)" in lines
+
+
+def _publishers(*releases):
+    return [{name: release[name] for name in ("package_id", "profile", "publisher_key_id")} for release in releases]
+
+
+def test_ai_and_contentflow_update_together_and_independently(update_root, installed_pack, capsys):
+    pack = installed_pack
+    ai_current, ai_files = pack.release("0.4.0", package_id="ai")
+    ai_generation = update_root / "AI/app/generations" / ("gen-" + ai_current["manifest_sha256"])
+    for name, data in ai_files.items():
+        (ai_generation / name).parent.mkdir(parents=True, exist_ok=True)
+        (ai_generation / name).write_bytes(data)
+    receipt = wire({"installation_id": "update-test", "package_id": "ai", "slot_rel": "AI"})
+    (update_root / "AI/state").mkdir(parents=True)
+    (update_root / "AI/state/ownership.json").write_bytes(receipt)
+    ai_row = pack.row | {"package_id": "ai", "slot_rel": "AI", "active_generation": ai_generation.name,
+                         "release_manifest_sha256": ai_current["manifest_sha256"],
+                         "ownership_receipt_sha256": sha256(receipt).hexdigest()}
+    pack.index.write_bytes(wire(pack.installed | {"entries": [ai_row, pack.row]}))
+
+    cf_patch, cf_files = pack.release("1.2.4")
+    ai_patch, ai_patch_files = pack.release("0.4.1", package_id="ai")
+    history = [pack.current, ai_current]
+    pack.write_catalog(pack.base | {"releases": [ai_patch, cf_patch]},
+                       policy={"approved_publishers": _publishers(ai_patch, cf_patch), "installed_manifests": history})
+    output = _check(capsys, 0, "ai/lite: PATCH_CANDIDATE (0.4.0 -> 0.4.1)")
+    assert "contentflow/lite: PATCH_CANDIDATE (1.2.3 -> 1.2.4)" in output
+    result = updater.run({"args": ["--yes"]})
+    assert result["status"] == "success", result
+    assert result["managed_pack_results"] == ["ai/lite: APPLIED (0.4.0 -> 0.4.1)",
+                                              "contentflow/lite: APPLIED (1.2.3 -> 1.2.4)"]
+    registry = json.loads(pack.index.read_bytes())
+    rows = {row["package_id"]: row for row in registry["entries"]}
+    assert registry["revision"] == 3
+    assert _tree(ai_generation.parent / rows["ai"]["active_generation"]) == ai_patch_files
+    assert _tree(pack.generation.parent / rows["contentflow"]["active_generation"]) == cf_files
+    capsys.readouterr()
+
+    # A later AI-only release leaves ContentFlow untouched.
+    ai_next, ai_next_files = pack.release("0.4.2", package_id="ai")
+    pack.write_catalog(pack.base | {"releases": [ai_next, cf_patch]},
+                       policy={"approved_publishers": _publishers(ai_next, cf_patch),
+                               "installed_manifests": [*history, ai_patch]})
+    output = _check(capsys, 0, "contentflow/lite: CURRENT (1.2.4)")
+    assert "ai/lite: PATCH_CANDIDATE (0.4.1 -> 0.4.2)" in output
+    assert updater.run({"args": ["--yes"]})["status"] == "success"
+    after = {row["package_id"]: row for row in json.loads(pack.index.read_bytes())["entries"]}
+    assert after["contentflow"] == rows["contentflow"]
+    assert after["ai"]["previous_generation"] == rows["ai"]["active_generation"]
+    assert _tree(ai_generation.parent / after["ai"]["active_generation"]) == ai_next_files
+    assert _tree(pack.generation.parent / rows["contentflow"]["active_generation"]) == cf_files
