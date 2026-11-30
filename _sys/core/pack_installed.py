@@ -1,0 +1,239 @@
+"""Read-only inspection of managed pack generations against the shipped catalog."""
+
+from dataclasses import dataclass
+from hashlib import sha256
+import os
+import re
+
+from core import env_lock, env_ops, python_registry
+from core.pack_update_catalog import _ID, _KEY_ID, _SHA256, _WINDOWS_DEVICE, _matches, _ordinary, _require
+from core.pack_update_catalog import decode_metadata, read_metadata
+from core.python_registry import _plain
+
+_REGISTRY = "data/state/package-registry.json"
+_HEADER = {"fixture_only", "schema_version", "installation_id", "revision", "entries"}
+_ENTRY = {"package_id", "profile", "slot_rel", "state", "active_generation", "previous_generation",
+          "release_manifest_sha256", "runtime_binding_ids", "ownership_receipt_sha256"}
+_VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
+_MEMBER = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*")
+_MEMBER_FIELDS = {"path_rel", "bytes", "sha256", "asset_class"}
+_MAX_METADATA = 1024 * 1024
+_MAX_PROGRAM = 64 * 1024 * 1024
+_COMPAT_SLOTS = {"ai": "AI", "contentflow": "ContentFlow"}
+_SETTLED = {"CURRENT", "DATA_RETAINED", "ABSENT"}
+
+
+@dataclass(frozen=True)
+class Finding:
+    package: str
+    profile: str
+    state: str
+    installed: str = ""
+    candidate: str = ""
+
+    def display(self):
+        version = self.installed
+        if self.candidate:
+            version += " -> " + self.candidate
+        suffix = f" ({version})" if version else ""
+        return f"{self.package}/{self.profile}: {self.state}{suffix}"
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    compatibility: tuple[str, str, str]
+    members: dict
+    directories: set[str]
+
+
+def _generation(value):
+    return type(value) is str and value.startswith("gen-") and _matches(_SHA256, value[4:])
+
+
+def _registry(root, catalog, raw):
+    doc = decode_metadata(raw)
+    _require(type(doc) is dict and doc.keys() == _HEADER and doc["fixture_only"] is False
+             and doc["schema_version"] == "1.0" and type(doc["revision"]) is int
+             and 1 <= doc["revision"] <= 2**53 - 1 and type(doc["entries"]) is list
+             and len(doc["entries"]) <= 128, "invalid managed pack registry")
+    owner = python_registry._installation(root)
+    _require(doc["installation_id"] == owner, "foreign installation identity")
+    indexed = {}
+    for row in doc["entries"]:
+        _require(type(row) is dict and row.keys() == _ENTRY, "invalid registry entry")
+        package, profile = row["package_id"], row["profile"]
+        _require(_matches(_ID, package) and _matches(_ID, profile) and package not in indexed,
+                 "invalid or duplicate registry package")
+        _require((package, profile) in catalog.publishers, "unapproved installed package profile")
+        slot = _COMPAT_SLOTS.get(package, f"packages/{package}")
+        _require(row["slot_rel"] == slot and _matches(_SHA256, row["ownership_receipt_sha256"]),
+                 "invalid registry slot or owner digest")
+        state = row["state"]
+        active, previous, digest = (row[key] for key in
+                                    ("active_generation", "previous_generation", "release_manifest_sha256"))
+        bindings = row["runtime_binding_ids"]
+        _require(state in ("INSTALLED", "DATA_RETAINED", "PARTIAL")
+                 and (active is None or _generation(active)) and (previous is None or _generation(previous))
+                 and (active is None or active != previous)
+                 and (digest is None or _matches(_SHA256, digest))
+                 and type(bindings) is list and len(bindings) <= 64
+                 and all(_matches(_KEY_ID, item) for item in bindings)
+                 and len({item.casefold() for item in bindings}) == len(bindings),
+                 "invalid registry state or references")
+        _require(state != "INSTALLED" or (digest is not None and active == "gen-" + digest),
+                 "installed release does not match its active generation")
+        _require(state != "DATA_RETAINED" or (active is None and previous is None and digest is None and not bindings),
+                 "retained data has managed references")
+        indexed[package] = row
+    return owner, indexed
+
+
+def _inventory(members):
+    _require(type(members) is list and 0 < len(members) <= 256, "invalid release member list")
+    inventory = {}
+    names = {}
+    total = 0
+    for member in members:
+        _require(type(member) is dict and member.keys() == _MEMBER_FIELDS and member["asset_class"] == "PROGRAM"
+                 and _matches(_SHA256, member["sha256"]) and type(member["bytes"]) is int
+                 and 0 <= member["bytes"] <= _MAX_PROGRAM, "invalid program member")
+        name = member["path_rel"]
+        _require(type(name) is str and 0 < len(name) <= 240 and name not in inventory, "invalid member name")
+        parts = name.split("/")
+        _require(all(_matches(_MEMBER, part) and not part.endswith(".")
+                     and not _WINDOWS_DEVICE.fullmatch(part.split(".", 1)[0]) for part in parts), "unsafe member path")
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            identity = (prefix, index == len(parts))
+            _require(names.setdefault(prefix.casefold(), identity) == identity, "overlapping program members")
+        inventory[name] = (member["bytes"], member["sha256"])
+        total += member["bytes"]
+    _require(total <= _MAX_PROGRAM, "program exceeds inspection byte limit")
+    directories = {name for name, is_file in names.values() if not is_file}
+    return inventory, directories
+
+
+def _release(root, reference):
+    digest = reference["manifest_sha256"]
+    raw = read_metadata(root, f"defaults/packages/manifests/{digest}.json", _MAX_METADATA)
+    _require(sha256(raw).hexdigest() == digest, "release manifest digest does not match")
+    doc = decode_metadata(raw)
+    _require(type(doc) is dict and doc.get("fixture_only") is False and doc.get("schema_version") == "1.0"
+             and doc.get("manager_protocol") == "1.0" and doc.get("host") == "windows-x64"
+             and doc.get("package_id") == reference["package_id"] and doc.get("profile") == reference["profile"]
+             and doc.get("signing_key_id") == reference["publisher_key_id"]
+             and _matches(_VERSION, doc.get("version")) and _matches(_SHA256, doc.get("runtime_lock_sha256"))
+             and _matches(_KEY_ID, doc.get("license_evidence_ref")), "release manifest identity mismatch")
+    return Release(doc["version"], (doc["signing_key_id"], doc["runtime_lock_sha256"], doc["license_evidence_ref"]),
+                   *_inventory(doc.get("members")))
+
+
+def _program(root, relative, release):
+    generation = _plain(root, relative)
+    seen = set()
+    pending = [(generation, "")]
+    while pending:
+        directory, rel = pending.pop()
+        with os.scandir(directory) as contents:
+            for child in contents:
+                child_rel = rel + child.name
+                path = _plain(root, relative + "/" + child_rel)
+                if child_rel in release.directories:
+                    _require(child.is_dir(follow_symlinks=False), "program directory is missing")
+                    pending.append((path, child_rel + "/"))
+                else:
+                    _require(child_rel in release.members and _ordinary(path), "unexpected program member")
+                    size, digest = release.members[child_rel]
+                    info = path.lstat()
+                    _require(info.st_size == size and info.st_nlink == 1, "program member changed or linked")
+                    with path.open("rb") as stream:
+                        remaining = size + 1
+                        observed = sha256()
+                        while remaining and (chunk := stream.read(min(remaining, 1024 * 1024))):
+                            observed.update(chunk)
+                            remaining -= len(chunk)
+                        _require(remaining == 1 and observed.hexdigest() == digest, "program member digest differs")
+                    seen.add(child_rel)
+    _require(seen == release.members.keys(), "program member is missing")
+
+
+def _finding(root, owner, row, catalog):
+    scope = (row["package_id"], row["profile"])
+    slot = row["slot_rel"]
+    try:
+        receipt = read_metadata(root, slot + "/state/ownership.json", 4096)
+        _require(sha256(receipt).hexdigest() == row["ownership_receipt_sha256"]
+                 and decode_metadata(receipt) == {"installation_id": owner, "package_id": scope[0], "slot_rel": slot},
+                 "ownership receipt differs")
+        if row["state"] == "DATA_RETAINED":
+            return Finding(*scope, "DATA_RETAINED")
+        _require(row["state"] == "INSTALLED", "registry reports partial installation")
+        digest = row["release_manifest_sha256"]
+        candidate = catalog.candidates.get(scope)
+        reference = candidate if candidate and candidate["manifest_sha256"] == digest else catalog.historical.get((*scope, digest))
+        _require(reference is not None, "installed manifest was not approved")
+        installed = _release(root, reference)
+        _program(root, slot + "/app/generations/" + row["active_generation"], installed)
+    except (OSError, ValueError):
+        return Finding(*scope, "RECOVERY_REQUIRED")
+    if candidate is None:
+        return Finding(*scope, "UNAVAILABLE", installed.version)
+    if candidate == reference:
+        return Finding(*scope, "CURRENT", installed.version)
+    try:
+        update = _release(root, candidate)
+    except (OSError, ValueError):
+        return Finding(*scope, "CANDIDATE_UNVERIFIED", installed.version)
+    old, new = (tuple(map(int, release.version.split("."))) for release in (installed, update))
+    compatible = installed.compatibility == update.compatibility and new[:2] == old[:2] and new > old
+    return Finding(*scope, "PATCH_CANDIDATE" if compatible else "MIGRATION_REQUIRED", installed.version, update.version)
+
+
+def _idle(root):
+    lock = _plain(root, "data/state/" + env_lock.LOCK_FILENAME)
+    try:
+        _require(_ordinary(lock) and lock.lstat().st_size <= 4096, "invalid lifecycle lock")
+        _require(env_lock.inspect(root)["state"] != "held", "environment lifecycle is busy")
+    except FileNotFoundError:
+        pass
+    except (TypeError, OverflowError) as exc:
+        raise ValueError("invalid lifecycle lock") from exc
+    try:
+        raw = read_metadata(root, "data/state/" + env_ops.JOURNAL_FILENAME, _MAX_METADATA)
+    except FileNotFoundError:
+        return None
+    records, end = env_ops._scan_journal(raw)
+    try:
+        journal = env_ops._parse_journal(records)
+    except (KeyError, TypeError) as exc:
+        raise ValueError("invalid environment journal") from exc
+    _require(end == len(raw) and journal is not None and (
+        journal["phase"] == "ROLLED_BACK" or journal["phase"] == "COMMITTED" and not journal["pending_post"]
+    ), "environment journal requires recovery")
+    return sha256(raw).digest()
+
+
+def inspect_installed(root, catalog):
+    """Return advisory rows and the unresolved portion of this read-only check."""
+    journal = _idle(root)
+    raw = read_metadata(root, _REGISTRY, _MAX_METADATA)
+    owner, rows = _registry(root, catalog, raw)
+    findings = [_finding(root, owner, rows[package], catalog) for package in sorted(rows)]
+    for scope in sorted(catalog.candidates):
+        package, _ = scope
+        if package in rows:
+            continue
+        slot = _COMPAT_SLOTS.get(package, f"packages/{package}")
+        try:
+            _plain(root, slot).lstat()
+        except FileNotFoundError:
+            findings.append(Finding(*scope, "ABSENT"))
+            continue
+        except (OSError, ValueError):
+            pass
+        findings.append(Finding(*scope, "RECOVERY_REQUIRED"))
+    _require(journal == _idle(root) and owner == python_registry._installation(root)
+             and raw == read_metadata(root, _REGISTRY, _MAX_METADATA), "package state changed during inspection")
+    unresolved = sum(finding.state not in _SETTLED for finding in findings)
+    return findings, f"{unresolved} pack entries require review or application" if unresolved else None

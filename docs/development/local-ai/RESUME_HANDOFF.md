@@ -154,3 +154,15 @@ registry-to-journal patch transaction. Use the exact ContentFlow and AI
 package builds from [ContentFlow #11](https://github.com/greatgc-flow/ContentFlow/pull/11)
 as independent verification inputs. Do not substitute the test publisher
 or toolchain for released assets.
+
+## Installed pack and portability checkpoint
+
+Branch `feat/pack-installed-update-preview` connects the verified
+catalog to read-only package comparison. It tests owned and unchanged
+programs, same-minor patch candidates, migration-bound releases,
+retained data, a missing third pack, changed files and incomplete
+lifecycle journals. The output is advisory until the production release
+admission and patch transaction are connected.
+
+See the [portability matrix](PORTABLE_HOST_REQUIREMENTS.md) for local
+components, separately staged provider assets, and OS-level prerequisites.

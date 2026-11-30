@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from checks import check_tool_updates
-from core import layout_migration, updater, version, version_resolver
+from core import env_manifest, layout_migration, updater, version, version_resolver
 from test_pack_signed_release import signing, wire
 
 
@@ -66,7 +66,8 @@ def test_explicit_pack_exclusion_and_python_selector(update_root, capsys):
     assert updater.run({"args": ["--only", "packages"]}) == {"components": {"packages"}}
 
 
-def test_public_pack_preflight_requires_production_signature(update_root, capsys, signing):
+@pytest.fixture
+def catalog_inputs(update_root, signing):
     openssl, public_pem, sign = signing
     verifier = update_root / "core" / "pack-verifier" / "openssl.exe"
     verifier.parent.mkdir(parents=True)
@@ -75,9 +76,6 @@ def test_public_pack_preflight_requires_production_signature(update_root, capsys
         for dependency in openssl.parent.glob("*.dll"):
             shutil.copy2(dependency, verifier.parent)
 
-    registry = update_root / "data" / "state" / "package-registry.json"
-    registry.parent.mkdir(parents=True)
-    registry.write_bytes(b"test inventory that the preflight must not adopt")
     defaults = update_root / "defaults" / "packages"
     defaults.mkdir(parents=True)
     expiry = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -96,6 +94,17 @@ def test_public_pack_preflight_requires_production_signature(update_root, capsys
         trust_file.write_bytes(wire(trust | {"catalog_sha256": sha256(raw).hexdigest()} | (policy or {})))
         catalog_file.write_bytes(raw)
         signature_file.write_bytes(sign(domain + raw))
+
+    return defaults, catalog, write_package_inputs
+
+
+def test_public_pack_preflight_requires_production_signature(update_root, capsys, catalog_inputs):
+    registry = update_root / "data" / "state" / "package-registry.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_bytes(b"test inventory that the preflight must not adopt")
+    defaults, catalog, write_package_inputs = catalog_inputs
+    catalog_file = defaults / "update-catalog.json"
+    signature_file = defaults / "update-catalog.sig"
 
     def check_message(expected):
         with pytest.raises(SystemExit) as result:
@@ -134,6 +143,90 @@ def test_public_pack_preflight_requires_production_signature(update_root, capsys
     with pytest.raises(SystemExit) as result:
         updater.run({"args": ["--check", "--without-pack"]})
     assert result.value.code == 0
+
+
+def test_public_update_reports_installed_pack_release(update_root, catalog_inputs, capsys):
+    defaults, base, write_catalog = catalog_inputs
+    metadata = defaults / "manifests"
+    metadata.mkdir()
+    env_manifest.write_manifest(update_root, {"schema_version": 1, "install_id": "update-test",
+                                              "root": str(update_root.parent)})
+    index = update_root / "data/state/package-registry.json"
+    package = base["releases"][0]
+    program = b"synthetic program bytes"
+    receipt = wire({"installation_id": "update-test", "package_id": "contentflow", "slot_rel": "ContentFlow"})
+    owner = update_root / "ContentFlow/state/ownership.json"
+    owner.parent.mkdir(parents=True)
+    owner.write_bytes(receipt)
+
+    def release(version):
+        data = wire({"schema_version": "1.0", "fixture_only": False, "host": "windows-x64",
+                     "manager_protocol": "1.0", "package_id": "contentflow", "profile": "lite",
+                     "signing_key_id": package["publisher_key_id"], "version": version,
+                     "runtime_lock_sha256": "b" * 64, "license_evidence_ref": "approved-license",
+                     "members": [{"path_rel": "bin/app.py", "sha256": sha256(program).hexdigest(),
+                                  "bytes": len(program), "asset_class": "PROGRAM"}]})
+        digest = sha256(data).hexdigest()
+        (metadata / f"{digest}.json").write_bytes(data)
+        return package | {"manifest_sha256": digest}
+
+    current = release("1.2.3")
+    patch = release("1.2.4")
+    minor = release("1.3.0")
+    digest = current["manifest_sha256"]
+    active = "gen-" + digest
+    member = update_root / "ContentFlow/app/generations" / active / "bin/app.py"
+    member.parent.mkdir(parents=True)
+    member.write_bytes(program)
+    row = {"package_id": "contentflow", "profile": "lite", "slot_rel": "ContentFlow", "state": "INSTALLED",
+           "active_generation": active, "previous_generation": None, "release_manifest_sha256": digest,
+           "runtime_binding_ids": [], "ownership_receipt_sha256": sha256(receipt).hexdigest()}
+    installed = {"schema_version": "1.0", "fixture_only": False, "installation_id": "update-test",
+                 "revision": 1, "entries": [row]}
+    index.write_bytes(wire(installed))
+
+    def run_check(code, expected):
+        with pytest.raises(SystemExit) as exc:
+            updater.run({"args": ["--check"]})
+        assert exc.value.code == code
+        output = capsys.readouterr().out
+        assert expected in output
+
+    write_catalog(base | {"releases": [patch]}, policy={"installed_manifests": [current]})
+    run_check(1, "contentflow/lite: PATCH_CANDIDATE (1.2.3 -> 1.2.4)")
+    assert updater.run({"args": ["--yes"]})["status"] == "incomplete"
+    assert member.read_bytes() == program and index.read_bytes() == wire(installed)
+    capsys.readouterr()
+
+    write_catalog(base | {"releases": [minor]}, policy={"installed_manifests": [current]})
+    run_check(1, "contentflow/lite: MIGRATION_REQUIRED (1.2.3 -> 1.3.0)")
+    write_catalog(base | {"releases": [current]})
+    run_check(0, "contentflow/lite: CURRENT (1.2.3)")
+    journal = index.parent / "env-op.journal.jsonl"
+    journal.write_bytes(b"incomplete test journal")
+    run_check(1, "environment journal requires recovery")
+    assert journal.read_bytes() == b"incomplete test journal"
+    journal.unlink()
+    member.write_bytes(b"x" * len(program))
+    run_check(1, "contentflow/lite: RECOVERY_REQUIRED")
+    member.write_bytes(program)
+    index.write_bytes(wire(installed | {"fixture_only": True}))
+    run_check(1, "package registry rejected")
+    index.write_bytes(wire(installed))
+    owner.write_bytes(b"wrong owner")
+    run_check(1, "contentflow/lite: RECOVERY_REQUIRED")
+    owner.write_bytes(receipt)
+    gamma = package | {"package_id": "gamma"}
+    write_catalog(base | {"releases": [current, gamma]}, policy={"approved_publishers": [
+        {name: current[name] for name in ("package_id", "profile", "publisher_key_id")},
+        {name: gamma[name] for name in ("package_id", "profile", "publisher_key_id")},
+    ]})
+    run_check(0, "gamma/lite: ABSENT")
+    assert not (update_root / "packages/gamma").exists()
+    retained = row | {"state": "DATA_RETAINED", "active_generation": None, "release_manifest_sha256": None}
+    index.write_bytes(wire(installed | {"entries": [retained]}))
+    run_check(0, "contentflow/lite: DATA_RETAINED")
+    assert member.read_bytes() == program
 
 
 def test_confirmed_tools_record_unchecked_pack_scope(update_root, monkeypatch):

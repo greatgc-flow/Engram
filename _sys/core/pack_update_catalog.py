@@ -1,10 +1,10 @@
 """Verify the local pack catalog shipped with the Engram core release."""
 from base64 import b64decode
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
@@ -18,12 +18,21 @@ _ED25519_SPKI = bytes.fromhex("302a300506032b6570032100")
 _ID = re.compile(r"[a-z][a-z0-9-]{0,47}")
 _KEY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
+_WINDOWS_DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.IGNORECASE)
 _TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _TRUST_FIELDS = {"schema_version", "key_id", "public_key_pem", "valid_until",
                  "minimum_sequence", "catalog_sha256", "verifier_sha256", "approved_publishers"}
 _CATALOG_FIELDS = {"fixture_only", "schema_version", "sequence", "expires_at", "signing_key_id", "releases"}
 _PUBLISHER_FIELDS = {"package_id", "profile", "publisher_key_id"}
 _RELEASE_FIELDS = _PUBLISHER_FIELDS | {"manifest_sha256"}
+
+
+@dataclass(frozen=True)
+class UpdateCatalog:
+    sequence: int
+    publishers: dict
+    candidates: dict
+    historical: dict
 
 
 def _require(condition, message):
@@ -71,29 +80,34 @@ def verify_ed25519(executable, executable_sha256, public_pem, message, signature
         _require(result.returncode == 0, "detached signature verification failed")
 
 
-def _read(root, name, limit):
-    path = _plain(root, "defaults/packages/" + name)
-    _require(_ordinary(path), "expected ordinary shipped catalog metadata")
+def read_metadata(root, relative, limit):
+    path = _plain(root, relative)
+    _require(_ordinary(path), "expected ordinary pack metadata")
     with path.open("rb") as stream:
         raw = stream.read(limit + 1)
-    _require(len(raw) <= limit, "shipped catalog metadata exceeds its size limit")
+    _require(len(raw) <= limit, "pack metadata exceeds its size limit")
     return raw
 
 
 def _unique(pairs):
     record = {}
     for key, value in pairs:
-        _require(key not in record, "duplicate shipped catalog metadata key")
+        _require(key not in record, "duplicate pack metadata key")
         record[key] = value
     return record
 
 
-def _document(raw, fields, error):
+def decode_metadata(raw):
     try:
-        doc = json.loads(raw.decode("ascii"), object_pairs_hook=_unique)
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise ValueError(error) from exc
-    _require(type(doc) is dict and doc.keys() == fields and doc["schema_version"] == "1.0", error)
+        raise ValueError("invalid pack JSON metadata") from exc
+
+
+def _document(raw, fields, error, *, optional=()):
+    doc = decode_metadata(raw)
+    _require(type(doc) is dict and fields <= doc.keys() <= fields.union(optional)
+             and doc["schema_version"] == "1.0", error)
     return doc
 
 
@@ -102,32 +116,37 @@ def _expiry(value):
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
-def _publishers(rows, *, releases):
+def _publishers(rows, *, releases, historical=False):
     _require(type(rows) is list and len(rows) <= 128, "invalid shipped publisher list")
     indexed = {}
     for row in rows:
         fields = _RELEASE_FIELDS if releases else _PUBLISHER_FIELDS
         _require(type(row) is dict and row.keys() == fields
                  and _matches(_ID, row["package_id"]) and _matches(_ID, row["profile"])
+                 and not _WINDOWS_DEVICE.fullmatch(row["package_id"])
                  and _matches(_KEY_ID, row["publisher_key_id"])
                  and (not releases or _matches(_SHA256, row["manifest_sha256"])),
                  "invalid shipped publisher entry")
         scope = (row["package_id"], row["profile"])
-        _require(scope not in indexed, "duplicate shipped publisher scope")
-        indexed[scope] = row["publisher_key_id"]
+        key = (*scope, row["manifest_sha256"]) if historical else scope
+        _require(key not in indexed, "duplicate shipped publisher scope")
+        indexed[key] = row
     return indexed
 
 
 def verify_shipped_catalog(root, *, now):
-    """Return the verified sequence. This preflight grants no application authority."""
-    trust = _document(_read(root, "update-trust.json", 65536), _TRUST_FIELDS, "invalid core catalog trust policy")
+    """Read only the release references covered by shipped policy and signature."""
+    base = "defaults/packages/"
+    trust = _document(read_metadata(root, base + "update-trust.json", 65536),
+                      _TRUST_FIELDS, "invalid core catalog trust policy", optional=("installed_manifests",))
     _require(_matches(_KEY_ID, trust["key_id"]) and type(trust["public_key_pem"]) is str
              and _matches(_SHA256, trust["verifier_sha256"]) and _matches(_SHA256, trust["catalog_sha256"]),
              "invalid core catalog trust policy")
     deadline = _expiry(trust["valid_until"])
     _require(now < deadline, "core catalog trust has expired")
     approved = _publishers(trust["approved_publishers"], releases=False)
-    raw = _read(root, "update-catalog.json", 65536)
+    historical = _publishers(trust.get("installed_manifests", []), releases=True, historical=True)
+    raw = read_metadata(root, base + "update-catalog.json", 65536)
     _require(sha256(raw).hexdigest() == trust["catalog_sha256"], "catalog digest does not match core policy")
     doc = _document(raw, _CATALOG_FIELDS, "invalid production catalog")
     _require(doc["fixture_only"] is False and doc["signing_key_id"] == trust["key_id"], "invalid production catalog")
@@ -137,10 +156,12 @@ def verify_shipped_catalog(root, *, now):
     _require(type(sequence) is int and type(floor) is int and 0 < floor <= sequence <= 2**53 - 1,
              "catalog sequence is stale or invalid")
     _require(now < _expiry(doc["expires_at"]) <= deadline, "catalog has expired or outlasts core trust")
-    _require(approved.items() >= _publishers(doc["releases"], releases=True).items(),
-             "release publisher is not approved")
-    signature = _read(root, "update-catalog.sig", 64)
+    candidates = _publishers(doc["releases"], releases=True)
+    for scope, release in (*historical.items(), *candidates.items()):
+        publisher = approved.get(scope[:2], {}).get("publisher_key_id")
+        _require(publisher == release["publisher_key_id"], "release publisher is not approved")
+    signature = read_metadata(root, base + "update-catalog.sig", 64)
     executable = _plain(root, "core/pack-verifier/openssl.exe")
     verify_ed25519(executable, trust["verifier_sha256"], trust["public_key_pem"].encode("ascii"),
                    _DOMAIN + raw, signature)
-    return sequence
+    return UpdateCatalog(sequence, approved, candidates, historical)

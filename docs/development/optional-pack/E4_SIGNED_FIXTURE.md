@@ -121,3 +121,30 @@ Production application still needs approved deployment assets, signer
 and revocation governance, and the installed-release and journaled
 transaction wiring. Tests generate disposable signing keys and insert
 the full production-shaped input only inside their scratch installation.
+
+## Installed pack preview
+
+After the shipped catalog passes, unscoped `engram update` reads a
+production-shaped registry and checks its installation ID against
+Engram's environment manifest. The slot, active generation and ownership
+receipt must match the registry and reviewed package/profile scope.
+The active program must contain exactly the approved files with the
+matching byte lengths and hashes. The preview observes the lifecycle
+lock and journal around the read. It leaves registry, program and user
+data untouched.
+
+Core may include `installed_manifests` in its shipped trust policy. Each
+historical entry uses the same fields as a catalog release and is scoped
+by package, profile and manifest SHA-256. Current and historical manifest
+bytes are read from `defaults/packages/manifests/<sha256>.json` and must
+match their exact trusted digest. Older policy files without the optional
+field can resolve only the current digest. This supports existing installs
+only when the core release carries their approved historical evidence.
+
+The preview reports current, retained and absent packs, patch candidates,
+migration requirements and unresolved installations. It does not adopt a
+fixture marker, recreate an absent pack, stage an artifact or start a
+provider. A compatible patch candidate still needs artifact and workspace
+schema admission, a trusted runtime binding, exact approval and a
+production journal transaction. These remain gated on approved deployment
+inputs and tests of the production transaction.

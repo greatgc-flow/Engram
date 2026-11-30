@@ -132,8 +132,8 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
         return _run_update(ctx, lifecycle)
 
 
-def _managed_pack_check_reason(sys_dir: Path) -> str | None:
-    """Preflight shipped metadata without treating recovery state as an installed registry."""
+def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None]:
+    """Return pack comparison results and any unresolved portion of the scope."""
     registry, fixture = state_paths.package_recovery_markers(sys_dir)
     try:
         info = registry.lstat()
@@ -141,25 +141,38 @@ def _managed_pack_check_reason(sys_dir: Path) -> str | None:
         try:
             fixture.lstat()
         except FileNotFoundError:
-            return None
+            return [], None
         except OSError:
-            return "package state could not be inspected"
-        return "test fixture state requires a separate recovery review"
+            return [], "package state could not be inspected"
+        return [], "test fixture state requires a separate recovery review"
     except OSError:
-        return "package state could not be inspected"
+        return [], "package state could not be inspected"
     if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-        return "package registry is not an ordinary file"
+        return [], "package registry is not an ordinary file"
 
     from core.pack_update_catalog import verify_shipped_catalog
     try:
-        sequence = verify_shipped_catalog(sys_dir, now=datetime.now(timezone.utc))
+        catalog = verify_shipped_catalog(sys_dir, now=datetime.now(timezone.utc))
     except FileNotFoundError:
-        return "trusted application update catalog is unavailable"
+        return [], "trusted application update catalog is unavailable"
     except (OSError, TimeoutExpired):
-        return "shipped catalog or verifier could not be read or run"
+        return [], "shipped catalog or verifier could not be read or run"
     except ValueError as exc:
-        return f"shipped catalog rejected: {exc}"
-    return f"catalog sequence {sequence} verified; installed release verification and application are unavailable"
+        return [], f"shipped catalog rejected: {exc}"
+    from core.pack_installed import inspect_installed
+    try:
+        fixture.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return [], "package state could not be inspected"
+    else:
+        return [], "test fixture state requires a separate recovery review"
+    try:
+        findings, unresolved = inspect_installed(sys_dir, catalog)
+    except (OSError, ValueError, env_ops.JournalError) as exc:
+        return [], f"catalog sequence {catalog.sequence} verified; package registry rejected: {exc}"
+    return [finding.display() for finding in findings], unresolved
 
 
 def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
@@ -353,9 +366,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     not_checked = list(payload.get("not_checked", []))
     could_not_check = list(payload.get("could_not_check", []))
+    pack_lines = []
     pack_unchecked = None
     if only_set is None and not args.without_pack:
-        pack_unchecked = _managed_pack_check_reason(sys_dir)
+        pack_lines, pack_unchecked = _managed_pack_report(sys_dir)
         if pack_unchecked is not None:
             not_checked.append({"component": "Managed app packs", "reason": pack_unchecked})
     python_status = None
@@ -546,6 +560,11 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         print("\nNotices / Manual update advisories:")
         for n in notices:
             print(f"  - {n.get('component')}: {n.get('detail')}")
+
+    if pack_lines:
+        print("\nManaged app packs:")
+        for line in pack_lines:
+            print(f"  {line}")
 
     if not_checked:
         print("\nNot checked:")
@@ -742,6 +761,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     }
     if pack_unchecked is not None:
         receipt["managed_packs_unchecked"] = pack_unchecked
+    if pack_lines:
+        receipt["managed_pack_findings"] = pack_lines
     receipt_dir = _SYS_DIR / "data" / "state" / "update" / "receipts"
     receipt_dir.mkdir(parents=True, exist_ok=True)
     stamp = Path(artifact_dir).name
