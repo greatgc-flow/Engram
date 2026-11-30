@@ -23,17 +23,17 @@
             "sha256": "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7"
         },
         "git": {
-            "version": "2.56.1.windows.1",
-            "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/PortableGit-2.56.1-64-bit.7z.exe",
+            "version": "2.56.1.windows.2",
+            "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe",
             "install_mechanism": "sfx_exe",
             "discovery_provider": "github_releases_exact",
             "discovery_id": "git-for-windows/git",
             "asset_pattern": "^PortableGit-[0-9.]+.*-64-bit\\.7z\\.exe$",
-            "sha256": "9dd04a608ceb5f6ab32a73709e0ecb159d211da71b697c45ff81f6dd0c6b49c7"
+            "sha256": "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391"
         },
         "vscode": {
-            "version": "1.146.0",
-            "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/69047191fc427f2f92828279aae1d90d8eeda7ab/VSCode-win32-x64-1.146.0.zip",
+            "version": "1.148.0",
+            "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/661626d0e72f97806550790a98fb87116c9db825/VSCode-win32-x64-1.148.0.zip",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
             "strip_components": 0,
@@ -42,7 +42,7 @@
             ],
             "discovery_provider": "vscode_official",
             "discovery_id": "win32-x64-archive",
-            "sha256": "0d47f5bbff72499c6a4a92f6d72dd8cc5ba4606185f624465032626614119d61"
+            "sha256": "56ee0e1f9bd36c55c84bfc435971c9a95802a80197f7cc13c009bf686187abc7"
         },
         "pwsh": {
             "version": "7.7.0",
