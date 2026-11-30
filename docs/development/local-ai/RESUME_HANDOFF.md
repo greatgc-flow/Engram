@@ -191,6 +191,9 @@ for the contract, open design points and the approval table.
   restore quarantine path needed 261 characters, and the MAX_PATH guard
   refused it. The quarantine folder is now `<slot>/app/quarantine/<op>`
   without the nested 68-character generation name.
+- The [corrected Windows CI run](https://github.com/greatgc-flow/Engram/actions/runs/46400188519/job/141784339442)
+  at `47e36d4` passed 2,856 tests and 173 subtests with 3 skips. The
+  native provider proof also passed.
 - Reproduce with `python -m pytest -q _sys/tests/unit/test_default_pack_update.py`
   using `requirements-dev.txt`. Git for Windows supplies the OpenSSL CLI
   used by the signing fixture.
