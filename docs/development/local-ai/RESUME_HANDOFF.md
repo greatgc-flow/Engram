@@ -166,3 +166,30 @@ admission and patch transaction are connected.
 
 See the [portability matrix](PORTABLE_HOST_REQUIREMENTS.md) for local
 components, separately staged provider assets, and OS-level prerequisites.
+
+## Public pack apply and recovery checkpoint (2026-11-30)
+
+Branch `feat/pack-signed-update-apply`, [draft #182](https://github.com/greatgc-flow/Engram/pull/182),
+continues #181 at `8e9fd410`. A confirmed unscoped `engram update`
+applies verified same-minor pack patches and restores changed programs
+from the offline release archive. Each pack runs in one
+`pack-release-apply` journal under the lifecycle lock. An interrupted
+pack journal is finished when every step completed and rolled back
+otherwise, through `engram update` or `engram repair --resume/--rollback`.
+The design review added verifier DLL pins, path-length and disk-space
+checks before staging, and rename retries. See
+[public pack apply and recovery](../optional-pack/E4_SIGNED_FIXTURE.md#public-pack-apply-and-recovery)
+for the contract, open design points and the approval table.
+
+- Local Windows 11 run of `_sys/tests/unit/test_default_pack_update.py`:
+  14 passed. The full local suite had 2,849 passed, 9 skipped and one
+  environment failure: the uv-created venv lacks `distlib` for
+  `test_venv_repair.py::test_regenerate_console_scripts`.
+- Reproduce with `python -m pytest -q _sys/tests/unit/test_default_pack_update.py`
+  using `requirements-dev.txt`. Git for Windows supplies the OpenSSL CLI
+  used by the signing fixture.
+- Next steps: approval of the production signer, verifier and release
+  inputs; a production launcher and first-install transaction that
+  select `app/generations`; per-publisher manifest signatures if the
+  owner wants a second root; and a reclamation policy for superseded
+  generations and quarantined programs.
