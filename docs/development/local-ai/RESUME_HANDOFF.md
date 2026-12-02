@@ -293,3 +293,14 @@ Still owner-gated, in order:
 Open: the Hindsight closure is not shipped (dependency-free AI wheel
 only); running pack processes are not detected before removal; superseded
 generations and quarantined programs have no reclamation policy yet.
+
+## Agent context (moved from assistant memory, 2026-12-03)
+
+- Current baseline: Engram v3.12.0 shipped; ContentFlow `contentflow-v0.1.0` and AI `ai-v0.1.0` archives are published. Their signed production catalog and trusted verifier are not yet shipped in an Engram core release.
+- Owner approved the v3.13.0 train: Engram #190 merged; ContentFlow #16 is being reworked as 0.2.0 with receipts, canary-gated install, no pruning, remove-as-retire, and link-only pip tools. Next gates are offline key backup, catalog sequence 2 for ContentFlow 0.2.0 + AI 0.1.0 (retain the 0.1.0 manifest in installed manifests), then Engram v3.13.0; no WinGet submission.
+- Production key custody decision currently permits encrypted PKCS#8 keys and DPAPI-protected passphrases in a per-user folder outside checkouts, with an offline backup recommended. The earlier decision required offline-only custody; follow the newer owner-approved procedure in [PACK_SIGNING.md](../optional-pack/PACK_SIGNING.md). Never put keys or passphrases in Git or CI.
+- ContentFlow and AI releases are separate GitHub release assets; Engram catalog is their single root of trust, with no publisher signatures. Verifier is static OpenSSL 3.5.10. Both packs are MIT licensed.
+- `pack_catalog.py sign` accepts a passphrase environment variable via `--passin-env`; use the DPAPI recipe in PACK_SIGNING.md, which removes the variable afterward. Do not use the old recipe that expects an interactive passphrase prompt.
+- Local suite quirk: an uv-created development venv may lack `distlib`, failing only `test_venv_repair.py::test_regenerate_console_scripts`; embedded host Python also lacks `venv`, so use a uv CPython 3.14 scratch venv with `requirements-dev.txt` when needed. ContentFlow's audit rejects CRLF checkouts; use LF sources for packaged archive digest comparisons.
+- Peer capacity is not guaranteed: the 2026-12-02 design review had only one available non-rest seat and other tiers exhausted. Review/merge and release gates remain owner decisions; do not infer approval from green CI.
+- Owner also requested a user install guide covering ContentFlow standalone and inside Engram by use case. Existing guides are [ContentFlow INSTALL](https://github.com/greatgc-flow/ContentFlow/blob/main/docs/INSTALL.md) and [Engram packs guide](../../packs_guide.md); check whether they fully cover that requested use-case split.
