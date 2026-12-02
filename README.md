@@ -143,10 +143,10 @@ engram update --only nodejs,vscode
 
 ## AI-to-AI collaboration → peerhub
 
-Engram's job ends at "the AI CLI binary is installed, current, and reachable." Everything past that — inter-peer messaging, consensus rounds, quota-aware routing, governance directives — lives in the separate [**peerhub**](https://github.com/greatgc-flow/peerhub) package. Engram never installs it, pins its version, invokes it, or injects PeerHub-specific environment variables. PeerHub owns its installation, configuration, CLI discovery, and runtime state, and works without Engram:
+Engram's job ends at "the AI CLI binary is installed, current, and reachable." Everything past that — inter-peer messaging, consensus rounds, quota-aware routing, governance directives — lives in the separate [**peerhub**](https://github.com/greatgc-flow/peerhub) package. Engram installs it into the managed venv as a baseline package (pinned in `_sys/defaults/requirements-runtime.txt`, so the `peerhub` command is on the Engram terminal PATH) but never invokes it or injects PeerHub-specific environment variables. PeerHub owns its configuration, CLI discovery, and runtime state, and works without Engram:
 
 ```bash
-pip install peerhub
+pip install peerhub        # only needed outside an Engram venv
 peerhub adapter discover   # you can run this yourself to confirm which AI CLIs Engram installed are reachable
 ```
 

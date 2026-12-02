@@ -13,6 +13,7 @@ from _sys.core.root import find_root
 
 sys.path.insert(0, str(find_root(__file__)))
 from core import env_ops, repair, python_manager  # noqa: E402
+from core.baseline_packages import BASELINE_PACKAGES  # noqa: E402
 
 
 
@@ -151,7 +152,7 @@ def test_package_upgrade_steps_use_real_baseline_names_and_the_venv_python(tmp_p
     argv = calls[0]
     assert argv[0].endswith("python.exe") and "venv" in argv[0]
     assert argv[1:5] == ["-m", "pip", "install", "--upgrade"]
-    assert set(argv[5:]) == {"filelock", "psutil", "pydantic", "pywinpty"}
+    assert set(argv[5:]) == {"filelock", "peerhub", "psutil", "pydantic", "pywinpty"}
     assert not any("engram" in a for a in argv)
 
 
@@ -169,6 +170,7 @@ def test_all_packages_adds_requested_non_editable_packages(tmp_path):
                                    runner=lambda argv, t: calls.append(argv) or (0, ""))
     steps[1].do(env_ops.OpContext(sys_dir, "op", "update", {}, {}))
     names = set(calls[0][5:])
+    # An editable (developer) checkout of the baseline peerhub package is not replaced by the PyPI build.
     assert "pytest" in names and "peerhub" not in names and "pluggy" not in names
     assert {"filelock", "psutil", "pydantic", "pywinpty"} <= names
 
@@ -317,7 +319,7 @@ def test_refresh_is_forwarded_through_update_dispatch(tmp_path, monkeypatch):
 def _resolve(target="3.15.2", *, code=0, output="", fetch=None, run=None):
     return repair._python_minor_preflight(
         target, "embed", managed_python=Path("managed/python.exe"),
-        specs=("filelock", "psutil==7.0", "pydantic", "pywinpty"),
+        specs=("filelock", "peerhub", "psutil==7.0", "pydantic", "pywinpty"),
         fetch=fetch or (lambda *a, **k: None),
         run=run or (lambda *a, **k: SimpleNamespace(returncode=code, stdout="", stderr=output)))
 
@@ -340,7 +342,7 @@ def test_minor_preflight_resolves_target_patch_and_complete_baseline_once():
     assert argv[argv.index("--abi") + 1] == "cp315"
     assert argv[argv.index("--platform") + 1] == "win_amd64"
     assert argv[argv.index("--implementation") + 1] == "cp"
-    assert tuple(argv[-4:]) == result.specs
+    assert tuple(argv[-len(result.specs):]) == result.specs and len(result.specs) == len(BASELINE_PACKAGES)
     assert options["timeout"] == 120
 
 

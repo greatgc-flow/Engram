@@ -320,9 +320,11 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
 
             def do_upgrade_packages(ctx):
                 venv_python = sys_dir / "env" / "venv" / "Scripts" / "python.exe"
-                names = sorted(_BASELINE_PIP_NAMES)
+                latest = venv_manager.latest_snapshot(sys_dir) or {"packages": []}
+                # A developer's editable checkout of a baseline package (e.g. peerhub) is never replaced by the PyPI build.
+                editable = {p["name"].lower() for p in latest["packages"] if p.get("editable")}
+                names = sorted(_BASELINE_PIP_NAMES - editable)
                 if all_packages:
-                    latest = venv_manager.latest_snapshot(sys_dir) or {"packages": []}
                     names += sorted(
                         p["name"] for p in latest["packages"]
                         if p.get("requested") and not p.get("editable") and p["name"].lower() not in _BASELINE_PIP_NAMES

@@ -6,6 +6,10 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ## [Unreleased]
 
+### Added
+
+- PeerHub (`peerhub` 0.30.1, PyPI) is a managed baseline package of the Engram venv. Fresh installs pin it in `_sys/defaults/requirements-runtime.txt`, and its `peerhub` console script lands in the venv `Scripts` folder on the Engram terminal PATH. Repair, restore and the import-readiness probe treat it like the other baseline packages.
+
 ## [3.12.0] - 2026-12-01
 
 ### Added
