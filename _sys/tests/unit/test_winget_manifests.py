@@ -25,6 +25,35 @@ collect_package_files = _BUILD_PACKAGE.collect_package_files
 create_portable_archive = _BUILD_PACKAGE.create_portable_archive
 ROOT_FILES_ALLOW = _BUILD_PACKAGE.ROOT_FILES_ALLOW
 
+
+def test_collect_package_files_ships_only_reviewed_pack_inputs(tmp_path):
+    shipped = {
+        "_sys/defaults/packages/update-trust.json",
+        "_sys/defaults/packages/update-catalog.json",
+        "_sys/defaults/packages/update-catalog.sig",
+        f"_sys/defaults/packages/manifests/{'a' * 64}.json",
+        "_sys/core/pack-verifier/openssl.exe",
+    }
+    excluded = {
+        "_sys/defaults/packages/artifacts/pack.zip",
+        "_sys/defaults/packages/Artifacts/nested/pack.zip",
+        "_sys/defaults/packages/draft.json",
+        "_sys/defaults/packages/manifests/readme.txt",
+        "_sys/defaults/packages/manifests/nested/manifest.json",
+        "_sys/defaults/manifests/unrelated.json",
+        "_sys/core/pack-verifier/unpinned.dll",
+        "_sys/tools/release/pack_catalog.py",
+        "manifests/winget.yaml",
+        "tools/release/pack_catalog.py",
+    }
+    for relative in shipped | excluded:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+
+    assert {name for _, name in collect_package_files(tmp_path)} == shipped
+
+
 def test_manifest_generation():
     version = "3.9.0"
     sha256 = "1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF"

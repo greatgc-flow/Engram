@@ -1,0 +1,153 @@
+"""Exercise the offline catalog tool against the production wire contract."""
+
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from core.pack_update_catalog import canonical_catalog_bytes, verify_shipped_catalog
+from tools.release import pack_catalog
+
+
+def _timestamp(days):
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_json(path, doc):
+    path.write_bytes(json.dumps(doc, indent=2).encode("utf-8"))
+
+
+@pytest.fixture
+def release_inputs(tmp_path):
+    root = tmp_path / "engram"
+    defaults = root / "_sys/defaults/packages"
+    defaults.mkdir(parents=True)
+    manifests = tmp_path / "reviewed"
+    manifests.mkdir()
+    publisher = {"package_id": "contentflow", "profile": "lite", "publisher_key_id": "contentflow-owner"}
+    manifest = {"fixture_only": False, "schema_version": "1.0", "manager_protocol": "1.0", "host": "windows-x64",
+                "package_id": "contentflow", "profile": "lite", "signing_key_id": "contentflow-owner",
+                "version": "1.0.1", "runtime_lock_sha256": "a" * 64, "license_evidence_ref": "reviewed-license",
+                "workspace_schema": 1, "artifact_sha256": "b" * 64, "artifact_bytes": 1024,
+                "members": [{"path_rel": "bin/app.py", "bytes": 12, "sha256": "c" * 64, "asset_class": "PROGRAM"}]}
+    source = manifests / "contentflow-lite.json"
+    draft = tmp_path / "draft.json"
+    trust = defaults / "update-trust.json"
+    policy = {"schema_version": "1.0", "key_id": "primary", "public_key_pem": "", "valid_until": _timestamp(2),
+              "minimum_sequence": 7, "verifier_sha256": "d" * 64, "verifier_dependencies": {},
+              "approved_publishers": [publisher]}
+    _write_json(trust, policy)
+
+    def write_draft(*, sequence=8, expires_at=None, changes=None):
+        raw = json.dumps(manifest | (changes or {}), indent=2).replace("\n", "\r\n").encode("utf-8")
+        source.write_bytes(raw)
+        digest = sha256(raw).hexdigest()
+        _write_json(draft, {"sequence": sequence, "expires_at": expires_at or _timestamp(1),
+                            "releases": [publisher | {"manifest_sha256": digest}]})
+        return raw, digest
+
+    def build():
+        return pack_catalog.main(["build", "--root", str(root), "--draft", str(draft), "--manifests", str(manifests)])
+
+    return root, defaults, build, write_draft
+
+
+def test_build_sign_and_verify(release_inputs, tmp_path):
+    root, defaults, build, write_draft = release_inputs
+    executable = shutil.which("openssl")
+    if executable is None and os.name == "nt" and (git := shutil.which("git")):
+        candidate = Path(git).parents[1] / "usr/bin/openssl.exe"
+        if candidate.is_file():
+            executable = candidate
+    if executable is None:
+        pytest.skip("OpenSSL CLI is unavailable")
+    openssl = Path(executable).resolve()
+    private = tmp_path / "disposable.key.pem"
+    subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", private], check=True, timeout=15)
+    public = subprocess.check_output([openssl, "pkey", "-in", private, "-pubout"], timeout=15).decode("ascii")
+
+    verifier = root / "_sys/core/pack-verifier/openssl.exe"
+    verifier.parent.mkdir(parents=True)
+    shutil.copy2(openssl, verifier)
+    dependencies = {}
+    if os.name == "nt":
+        for dll in openssl.parent.glob("*.dll"):
+            shutil.copy2(dll, verifier.parent)
+            dependencies[dll.name] = sha256(dll.read_bytes()).hexdigest()
+    trust = defaults / "update-trust.json"
+    policy = json.loads(trust.read_bytes()) | {"public_key_pem": public, "verifier_dependencies": dependencies,
+                                              "verifier_sha256": sha256(verifier.read_bytes()).hexdigest()}
+    _write_json(trust, policy)
+
+    manifest, digest = write_draft()
+    assert build() == 0
+    raw = (defaults / "update-catalog.json").read_bytes()
+    assert raw == canonical_catalog_bytes(json.loads(raw))
+    assert json.loads(trust.read_bytes())["catalog_sha256"] == sha256(raw).hexdigest()
+    assert (defaults / "manifests" / f"{digest}.json").read_bytes() == manifest
+    assert pack_catalog.main(["sign", "--root", str(root), "--key", str(private), "--openssl", str(openssl)]) == 0
+    assert (defaults / "update-catalog.sig").stat().st_size == 64
+    verified = verify_shipped_catalog(root / "_sys", now=datetime.now(timezone.utc))
+    assert verified.sequence == 8
+    assert verified.candidates["contentflow", "lite"]["manifest_sha256"] == digest
+
+
+@pytest.mark.parametrize("sequence", [7, 8])
+def test_refuse_stale_sequence_across_key_rotation(release_inputs, capsys, sequence):
+    _, defaults, build, write_draft = release_inputs
+    write_draft()
+    assert build() == 0
+    previous = (defaults / "update-catalog.json").read_bytes()
+    trust = defaults / "update-trust.json"
+    _write_json(trust, json.loads(trust.read_bytes()) | {"key_id": "standby"})
+    write_draft(sequence=sequence)
+
+    with pytest.raises(SystemExit) as error:
+        build()
+
+    assert error.value.code == 1
+    assert "sequence must exceed" in capsys.readouterr().err
+    assert (defaults / "update-catalog.json").read_bytes() == previous
+
+
+def test_refuse_expiry_beyond_trust(release_inputs, capsys):
+    _, defaults, build, write_draft = release_inputs
+    write_draft(expires_at=_timestamp(3))
+
+    with pytest.raises(SystemExit) as error:
+        build()
+
+    assert error.value.code == 1
+    assert "outlasts core trust" in capsys.readouterr().err
+    assert not (defaults / "update-catalog.json").exists()
+
+
+def test_refuse_unknown_manifest_field(release_inputs, capsys):
+    _, defaults, build, write_draft = release_inputs
+    write_draft(changes={"unexpected": "value"})
+
+    with pytest.raises(SystemExit) as error:
+        build()
+
+    assert error.value.code == 1
+    assert "release manifest identity mismatch" in capsys.readouterr().err
+    assert not (defaults / "manifests").exists()
+
+
+@pytest.mark.parametrize("suffix", ["key.pem", "pub.pem"])
+def test_keygen_refuses_existing_file(tmp_path, monkeypatch, suffix):
+    existing = tmp_path / f"primary.{suffix}"
+    existing.write_bytes(b"existing file")
+    monkeypatch.setattr(pack_catalog.subprocess, "run", lambda *args, **kwargs: pytest.fail("opened OpenSSL"))
+
+    with pytest.raises(SystemExit) as error:
+        pack_catalog.main(["keygen", "--out", str(tmp_path), "--key-id", "primary"])
+
+    assert error.value.code == 1
+    assert existing.read_bytes() == b"existing file"
+    assert list(tmp_path.iterdir()) == [existing]

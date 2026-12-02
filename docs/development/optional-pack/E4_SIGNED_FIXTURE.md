@@ -112,8 +112,8 @@ The future core release must supply these reviewed inputs together.
 | `defaults/packages/update-trust.json` | Schema `1.0` with `key_id`, Ed25519 `public_key_pem`, UTC `valid_until`, `minimum_sequence`, `catalog_sha256`, `verifier_sha256` and `approved_publishers`. An approval row has `package_id`, `profile` and `publisher_key_id`. |
 | `defaults/packages/update-catalog.json` | Canonical ASCII JSON (sorted keys, compact separators) with `fixture_only: false`, `schema_version: "1.0"`, `sequence`, UTC `expires_at`, `signing_key_id` and `releases`. A release extends its corresponding approved publisher row with `manifest_sha256`. |
 | `defaults/packages/update-catalog.sig` | Detached 64-byte Ed25519 signature over ASCII `ENGRAM-PACK-UPDATE-CATALOG-1`, one NUL byte and the exact catalog bytes. |
-| `core/pack-verifier/openssl.exe` | Exact reviewed verifier executable from the core distribution. The binary is pinned in the policy. The core release must qualify its native dependencies and redistribution. |
-| `verifier_dependencies` in the trust policy | Map of every DLL in `core/pack-verifier/` to its SHA-256. Any unlisted file in that folder refuses the catalog, because the verifier loads DLLs from its own folder first. Use `{}` for a statically linked verifier. |
+| `core/pack-verifier/openssl.exe` | Exact reviewed Windows executable built from the official OpenSSL 3.x LTS source tarball. `pack-verifier.yml` builds it with `no-shared no-module`, checks its Windows DLL imports and records the binary digest for the policy. |
+| `verifier_dependencies` in the trust policy | `{}` for the production static build. `core/pack-verifier/` then contains only `openssl.exe`. |
 
 The catalog and policy are fixed by the containing core release. Writable
 state and workspace files cannot supply either input. This preflight has
@@ -210,23 +210,18 @@ the path-length refusal, an unpinned verifier DLL, a crash after staging
   the generation a future launcher will select. Running processes keep
   their old generation because it is never removed. A restore rolls
   back if Windows holds a program file open.
-- **One root of trust.** The core catalog key signs the manifest digests.
-  `publisher_key_id` is an approved label, not a second signature. Adding
-  per-publisher manifest signatures is an owner decision.
-- **Pack updates ride core releases.** The catalog and its sequence floor
-  are shipped with core. There is no remote catalog refresh or separate
-  pack channel, and archives must be supplied offline.
 - **Retention.** Superseded generations and quarantined programs
   accumulate until a reference-aware reclamation policy exists.
 
 ### Approval required before production use
 
-| Gate | Owner approval needed for |
-| --- | --- |
-| Catalog signing key | Generating the production Ed25519 key, its custody, `key_id`, rotation, `valid_until` and the `minimum_sequence` policy. Test keys live only in temporary roots. |
-| Publisher approvals | The `approved_publishers` rows for `contentflow` and `ai` profiles, and whether manifests also carry publisher signatures. |
-| Verifier binary | The exact `openssl.exe` build, its DLL pins (or a static build), and its redistribution license inside the core ZIP. |
-| Release inputs | Building the ContentFlow and AI release archives from the reviewed tree (ContentFlow #11 or its successor), with runtime lock, SBOM and license evidence, then signing the catalog that names them. |
-| Distribution | Whether archives ship inside the core ZIP or as separate release assets, and publishing any GitHub release or tag. Nothing on this branch publishes, signs or uploads. |
-| Merge | Merging this branch or its predecessors (#179, #180, #181) to `main`. |
-| Host changes | GPU drivers, WSL2, Windows Sandbox, VC++ redistributables or `LongPathsEnabled`. These change the Windows host and are never applied by Engram. |
+| Gate | Owner decision on 2026-12-02 | Pending approval |
+| --- | --- | --- |
+| Catalog signing key | The owner holds the passphrase-encrypted Ed25519 key offline and signs locally. CI builds the verifier and uses disposable smoke-test keys. | Generate the production keys and approve the trust policy values. |
+| Root of trust | Each core release trusts one catalog key. Catalog signatures bind exact manifest digests. `publisher_key_id` labels an approved publisher scope. | Approve the `approved_publishers` rows and catalog contents, including the reviewed manifests, runtime lock, SBOM and license evidence. |
+| Verifier source | CI builds a static Windows executable from an official, SHA-256-pinned OpenSSL 3.x LTS source tarball. `verifier_dependencies` is `{}`. | Review the resulting binary digest and redistribution evidence before including the verifier in a release. |
+| Distribution | Pack archives are separate ContentFlow GitHub release assets. Core carries the trust policy, signed catalog and approved manifests. The current updater reads archives from its local cache. | Publish the approved release assets and corresponding core release or tag. |
+
+The [owner signing ceremony](PACK_SIGNING.md) covers key custody, rotation
+and compromise response. Merge approval and approval for Windows host
+changes remain separate gates.

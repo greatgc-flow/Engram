@@ -144,6 +144,11 @@ GLOBAL_EXCLUDE_PATTERNS = set(VENDOR_CACHE_DIRS) | {
     "manifests",
 }
 
+_PACK_DEFAULTS = ("_sys", "defaults", "packages")
+_PACK_MANIFESTS = (*_PACK_DEFAULTS, "manifests")
+_PACK_VERIFIER = ("_sys", "core", "pack-verifier")
+_PACK_METADATA = {"update-trust.json", "update-catalog.json", "update-catalog.sig"}
+
 
 def compute_sha256(file_path: Path) -> str:
     """Compute uppercase SHA256 hex digest of a file."""
@@ -174,10 +179,25 @@ def collect_package_files(repo_root: Path) -> list[tuple[Path, str]]:
         for root, dirs, files in os.walk(sys_dir):
             rel_root = Path(root).relative_to(repo_root)
 
+            relative = tuple(part.casefold() for part in rel_root.parts)
+            global_exclusions = GLOBAL_EXCLUDE_PATTERNS
+            # Keep the manifest exception on the reviewed pack metadata path.
+            if relative in (_PACK_DEFAULTS, _PACK_MANIFESTS):
+                global_exclusions = GLOBAL_EXCLUDE_PATTERNS - {"manifests"}
+            if relative == _PACK_DEFAULTS:
+                dirs[:] = [name for name in dirs if name.casefold() == "manifests"]
+                files = [name for name in files if name.casefold() in _PACK_METADATA]
+            elif relative == _PACK_MANIFESTS:
+                dirs.clear()
+                files = [name for name in files if name.endswith(".json")]
+            elif relative == _PACK_VERIFIER:
+                dirs.clear()
+                files = [name for name in files if name.casefold() == "openssl.exe"]
+
             # Filter out excluded directory segments
             parts = set(rel_root.parts)
-            runtime_exclusions = _RUNTIME_EXCLUDE.get(tuple(p.casefold() for p in rel_root.parts), ())
-            if parts.intersection(GLOBAL_EXCLUDE_PATTERNS):
+            runtime_exclusions = _RUNTIME_EXCLUDE.get(relative, ())
+            if parts.intersection(global_exclusions):
                 dirs.clear()
                 continue
             if any(p in parts for p in SYS_EXCLUDE_DIR_PATTERNS):
@@ -192,7 +212,7 @@ def collect_package_files(repo_root: Path) -> list[tuple[Path, str]]:
             dirs[:] = [
                 d for d in dirs
                 if d not in SYS_EXCLUDE_DIR_PATTERNS
-                and d not in GLOBAL_EXCLUDE_PATTERNS
+                and d not in global_exclusions
                 and d.casefold() not in runtime_exclusions
                 and not d.startswith(".")
             ]

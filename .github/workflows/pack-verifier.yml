@@ -1,0 +1,90 @@
+name: Build pack catalog verifier
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/pack-verifier.yml'
+
+permissions:
+  contents: read
+
+env:
+  # Latest 3.x LTS as of 2026-12-02. The digest is for the official release asset.
+  # https://github.com/openssl/openssl/releases/expanded_assets/openssl-3.5.10
+  OPENSSL_VERSION: '3.5.10'
+  OPENSSL_SHA256: '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03'
+
+jobs:
+  build-verifier:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Download and verify the OpenSSL source tarball
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = "openssl-$env:OPENSSL_VERSION"
+          $archive = Join-Path $env:RUNNER_TEMP "$release.tar.gz"
+          $url = "https://github.com/openssl/openssl/releases/download/$release/$release.tar.gz"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ine $env:OPENSSL_SHA256) {
+            throw "SHA-256 mismatch for $release.tar.gz"
+          }
+          tar.exe -xzf $archive -C $env:RUNNER_TEMP
+
+      - name: Build the static executable and verify its Ed25519 support and imports
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco.exe install strawberryperl nasm --yes --no-progress
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $env:Path = "C:\Strawberry\perl\bin;$env:Path;$machinePath;$userPath"
+          $perl = 'C:\Strawberry\perl\bin\perl.exe'
+          nasm.exe -v
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC build tools are unavailable' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          Set-Location (Join-Path $env:RUNNER_TEMP "openssl-$env:OPENSSL_VERSION")
+          # OpenSSL 3.5 links VC-WIN64A release executables with /MT under no-shared.
+          & $perl Configure VC-WIN64A no-shared no-module
+          nmake.exe /nologo build_sw
+
+          $output = Join-Path $env:RUNNER_TEMP 'pack-verifier'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          $verifier = Join-Path $output 'openssl.exe'
+          Copy-Item 'apps\openssl.exe' $verifier
+          $smoke = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'pack-verifier-smoke')
+          Set-Location $smoke.FullName
+          $env:OPENSSL_CONF = (New-Item -ItemType File -Path 'openssl.cnf').FullName
+          & $verifier version -a
+          [IO.File]::WriteAllBytes((Join-Path $smoke.FullName 'message.bin'), [byte[]](1, 2, 3))
+          & $verifier genpkey -algorithm ed25519 -out smoke.key.pem
+          & $verifier pkey -in smoke.key.pem -pubout -outform DER -out smoke.pub.der
+          & $verifier pkeyutl -sign -rawin -inkey smoke.key.pem -in message.bin -out signature.bin
+          & $verifier pkeyutl -verify -rawin -pubin -keyform DER -inkey smoke.pub.der -in message.bin -sigfile signature.bin
+
+          $imports = & dumpbin.exe /nologo /dependents $verifier
+          $imports | Write-Output
+          $dlls = @($imports | ForEach-Object { if ($_ -match '^\s+([\w.-]+\.dll)\s*$') { $Matches[1] } })
+          $systemDlls = @('ADVAPI32.dll', 'BCRYPT.dll', 'CRYPT32.dll', 'GDI32.dll', 'KERNEL32.dll', 'USER32.dll', 'WS2_32.dll')
+          $unexpected = @($dlls | Where-Object { $_ -notin $systemDlls })
+          if (!$dlls.Count -or $unexpected.Count) {
+            throw "Expected only Windows system DLL imports. Found: $($dlls -join ', ')"
+          }
+          $digest = (Get-FileHash -Algorithm SHA256 $verifier).Hash.ToLowerInvariant()
+          "$digest  openssl.exe" | Set-Content (Join-Path $output 'openssl.exe.sha256') -Encoding ascii
+
+      - name: Upload the verifier and its SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pack-verifier-openssl-${{ env.OPENSSL_VERSION }}-windows-x64
+          path: ${{ runner.temp }}/pack-verifier/
+          if-no-files-found: error
