@@ -254,3 +254,42 @@ both wheels into one venv and runs all four commands (`together: PASS`).
 Engram's `test_ai_and_contentflow_update_together_and_independently`
 patches both packs in one update and then AI alone, leaving the
 ContentFlow row and bytes unchanged.
+
+## Pack production path checkpoint (2026-12-02)
+
+Owner decisions: the catalog key is an offline, passphrase-encrypted
+Ed25519 PKCS#8 file, signed by a local owner-run script and never in CI;
+ContentFlow and AI archives are separate ContentFlow release assets; one
+root of trust (no publisher signatures); the verifier is a static
+OpenSSL 3.5.10 `openssl.exe` built from source in CI; ContentFlow and the
+AI pack are MIT.
+
+Merged to `main`:
+
+- [#187](https://github.com/greatgc-flow/Engram/pull/187): portable ZIP
+  keeps `_sys/defaults/packages` and `_sys/core/pack-verifier`;
+  `tools/release/pack_catalog.py` (keygen, build, sign with self-verify);
+  `pack-verifier.yml` (static build, artifact only). See
+  [PACK_SIGNING.md](../optional-pack/PACK_SIGNING.md).
+- [#188](https://github.com/greatgc-flow/Engram/pull/188):
+  `engram pack list|install|remove`, first-install and removal journals,
+  venv build on install, patch and restore, relocate rebuild (move and
+  copy), `<root>\bin` shims on the Engram terminal PATH, download through
+  a signed `source_url`, CPython 3.12.16 offline pin, and the user guide
+  [packs_guide.md](../../packs_guide.md). Pre-merge review: three rounds
+  (batches `pack-prod-merge-review-20261202`,
+  `pack-prod-merge-recheck-20261202`, then a cc.effort recheck), final
+  AGREE.
+
+Still owner-gated, in order:
+
+1. Generate the primary and standby keys (`pack_catalog.py keygen`).
+2. Approve and place the verifier artifact in `_sys/core/pack-verifier/`.
+3. Tag ContentFlow `contentflow-v0.1.0` and `ai-v0.1.0`, review the draft
+   releases and publish them.
+4. Build the catalog draft with the published digests and `source_url`
+   values, sign it, and ship it in the next Engram core release.
+
+Open: the Hindsight closure is not shipped (dependency-free AI wheel
+only); running pack processes are not detected before removal; superseded
+generations and quarantined programs have no reclamation policy yet.
