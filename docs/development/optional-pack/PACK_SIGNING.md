@@ -13,7 +13,7 @@
 
    Standby `pack-standby-2026` public PEM SHA-256 (exact file bytes) is `5f550ff9d8aca892c9131474ec1a606929d37d13169330f972586b9718e10d2a`.
 
-2. Review the verifier artifact from `pack-verifier.yml`, including its SHA-256, DLL imports and OpenSSL redistribution terms. Place the reviewed executable at `_sys/core/pack-verifier/openssl.exe`. Prepare `_sys/defaults/packages/update-trust.json` with the active `key_id`, its public PEM, the verifier SHA-256, `verifier_dependencies: {}`, and the approved publishers, `valid_until` and `minimum_sequence`. Use the [shipped policy contract](E4_SIGNED_FIXTURE.md#shipped-catalog-preflight) for the remaining fields. The build fills `catalog_sha256`.
+2. Review the verifier artifact from `pack-verifier.yml`, including its SHA-256, DLL imports and OpenSSL redistribution terms. Place the reviewed executable at `_sys/core/pack-verifier/openssl.exe` and its license at `_sys/core/licenses/OpenSSL-LICENSE.txt`. Prepare `_sys/defaults/packages/update-trust.json` with the active `key_id`, its public PEM, the verifier SHA-256, `verifier_dependencies: {}`, and the approved publishers, `valid_until` and `minimum_sequence`. Use the [shipped policy contract](E4_SIGNED_FIXTURE.md#shipped-catalog-preflight) for the remaining fields. The build fills `catalog_sha256`.
 
 3. Review the release archives and exact manifest bytes. Create a draft with `sequence`, UTC `expires_at` in `YYYY-MM-DDTHH:MM:SSZ` format, and `releases`. Each release row has `package_id`, `profile`, `publisher_key_id` and the lowercase `manifest_sha256` of the input JSON file. Supply the current manifest files in a flat directory. Any trusted historical manifests must already be in the checkout or in that directory. Keep the previous catalog in the checkout as the sequence baseline and choose a higher sequence even when rotating keys. Set expiry at or before `valid_until`.
 
@@ -21,7 +21,7 @@
    python tools/release/pack_catalog.py build --draft E:/reviewed/draft.json --manifests E:/reviewed/manifests --root .
    ```
 
-4. Review the generated catalog and trust digest. Sign with the active key. OpenSSL reads the passphrase from the console by default. Use `--passin-env NAME` to read it from an environment variable. Signing succeeds only when the shipped verifier accepts the exact catalog and detached signature against the shipped trust policy. `sign --openssl PATH` selects an alternate local signing executable.
+4. Review the generated catalog and trust digest. Sign with the active key. OpenSSL reads the passphrase from the console by default. Use `--passin-env NAME` with a variable name matching `^ENGRAM_PACK_[A-Z0-9_]+$`. The OpenSSL child process inherits the variable, and the caller removes it afterwards. Signing succeeds only when the shipped verifier accepts the exact catalog and detached signature against the shipped trust policy. `sign --openssl PATH` selects an alternate local signing executable.
 
    ```powershell
    python tools/release/pack_catalog.py sign --key E:/engram-keys/pack-primary-2026.key.pem --root .

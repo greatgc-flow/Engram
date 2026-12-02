@@ -192,7 +192,7 @@ def collect_package_files(repo_root: Path) -> list[tuple[Path, str]]:
                 files = [name for name in files if name.endswith(".json")]
             elif relative == _PACK_VERIFIER:
                 dirs.clear()
-                files = [name for name in files if name.casefold() in {"openssl.exe", "license.txt"}]
+                files = [name for name in files if name.casefold() == "openssl.exe"]
 
             # Filter out excluded directory segments
             parts = set(rel_root.parts)

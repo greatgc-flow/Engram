@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -120,6 +121,8 @@ def build(root, draft, manifests):
 def sign(root, key, openssl, *, passin_env=None):
     passin = []
     if passin_env is not None:
+        catalog._require(re.fullmatch(r"ENGRAM_PACK_[A-Z0-9_]+", passin_env),
+                         "--passin-env NAME must match ^ENGRAM_PACK_[A-Z0-9_]+$")
         catalog._require(os.environ.get(passin_env), f"passphrase environment variable {passin_env!r} is missing or empty")
         passin = ["-passin", f"env:{passin_env}"]
     raw = catalog.read_metadata(root, _CATALOG, _LIMIT)

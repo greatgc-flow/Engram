@@ -22,6 +22,20 @@ def _write_json(path, doc):
     path.write_bytes(json.dumps(doc, indent=2).encode("utf-8"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the shipped pack verifier is a Windows executable")
+def test_verify_repository_shipped_catalog():
+    root = Path(__file__).resolve().parents[2]
+    verified = verify_shipped_catalog(root, now=datetime(2026, 12, 2, tzinfo=timezone.utc))
+
+    assert verified.sequence == 1
+    assert verified.candidates["contentflow", "lite"]["source_url"] == (
+        "https://github.com/greatgc-flow/ContentFlow/releases/download/contentflow-v0.1.0/contentflow-0.1.0.zip"
+    )
+    assert verified.candidates["ai", "lite"]["source_url"] == (
+        "https://github.com/greatgc-flow/ContentFlow/releases/download/ai-v0.1.0/ai-0.1.0.zip"
+    )
+
+
 @pytest.fixture
 def release_inputs(tmp_path):
     root = tmp_path / "engram"
@@ -71,7 +85,7 @@ def test_build_sign_and_verify(release_inputs, tmp_path, monkeypatch, capfd, enc
     private = tmp_path / "disposable.key.pem"
     encryption, read_passphrase, sign_passphrase = [], [], []
     if encrypted:
-        name, passphrase = "ENGRAM_TEST_PACK_PASSPHRASE", "disposable signing test passphrase"
+        name, passphrase = "ENGRAM_PACK_TEST_PASSPHRASE", "disposable signing test passphrase"
         monkeypatch.setenv(name, passphrase)
         encryption = ["-aes-256-cbc", "-pass", f"env:{name}"]
         read_passphrase = ["-passin", f"env:{name}"]
@@ -120,7 +134,7 @@ def test_sign_rejects_missing_or_empty_passphrase_env(release_inputs, monkeypatc
     root, defaults, build, write_draft = release_inputs
     write_draft()
     assert build() == 0
-    name = "ENGRAM_TEST_PACK_PASSPHRASE"
+    name = "ENGRAM_PACK_TEST_PASSPHRASE"
     monkeypatch.delenv(name, raising=False)
     if value is not None:
         monkeypatch.setenv(name, value)
@@ -132,6 +146,18 @@ def test_sign_rejects_missing_or_empty_passphrase_env(release_inputs, monkeypatc
     assert error.value.code == 1
     assert f"passphrase environment variable {name!r} is missing or empty" in capsys.readouterr().err
     assert not (defaults / "update-catalog.sig").exists()
+
+
+def test_sign_rejects_tmpdir_as_passphrase_env(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(pack_catalog, "TemporaryDirectory", lambda **kwargs: pytest.fail("opened a temp directory"))
+    monkeypatch.setattr(pack_catalog.subprocess, "run", lambda *args, **kwargs: pytest.fail("opened OpenSSL"))
+
+    with pytest.raises(SystemExit) as error:
+        pack_catalog.main(["sign", "--root", str(tmp_path), "--key", "unused.pem", "--passin-env", "TMPDIR"])
+
+    assert error.value.code == 1
+    assert "--passin-env NAME must match ^ENGRAM_PACK_[A-Z0-9_]+$" in capsys.readouterr().err
 
 
 def test_build_refuses_invalid_source_url(release_inputs, capsys):

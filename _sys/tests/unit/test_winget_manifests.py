@@ -33,7 +33,7 @@ def test_collect_package_files_ships_only_reviewed_pack_inputs(tmp_path):
         "_sys/defaults/packages/update-catalog.sig",
         f"_sys/defaults/packages/manifests/{'a' * 64}.json",
         "_sys/core/pack-verifier/openssl.exe",
-        "_sys/core/pack-verifier/LICENSE.txt",
+        "_sys/core/licenses/OpenSSL-LICENSE.txt",
     }
     excluded = {
         "_sys/defaults/packages/artifacts/pack.zip",
@@ -42,6 +42,7 @@ def test_collect_package_files_ships_only_reviewed_pack_inputs(tmp_path):
         "_sys/defaults/packages/manifests/readme.txt",
         "_sys/defaults/packages/manifests/nested/manifest.json",
         "_sys/defaults/manifests/unrelated.json",
+        "_sys/core/pack-verifier/LICENSE.txt",
         "_sys/core/pack-verifier/unpinned.dll",
         "_sys/tools/release/pack_catalog.py",
         "manifests/winget.yaml",
@@ -165,6 +166,7 @@ def test_portable_archive_matches_p1_10_contract(tmp_path):
         assert not any(n.endswith("wrapper.cs") for n in names)
 
         assert "_sys/core/release-manifest.json" in names
+        assert "_sys/core/licenses/OpenSSL-LICENSE.txt" in names
         with zipfile.ZipFile(zip_path) as zf:
             manifest_data = json.loads(zf.read("_sys/core/release-manifest.json"))
         assert manifest_data["version"] == version
