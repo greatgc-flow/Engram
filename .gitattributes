@@ -12,8 +12,9 @@
 *.yaml   text eol=lf
 *.yml    text eol=lf
 
-# Signed manifest digests and detached signatures cover exact file bytes.
+# Signed catalogs, manifest digests and detached signatures cover exact file bytes.
 /_sys/defaults/packages/manifests/*.json -text !eol
+/_sys/defaults/packages/update-catalog.json -text !eol
 /_sys/defaults/packages/update-catalog.sig binary
 
 # Binary

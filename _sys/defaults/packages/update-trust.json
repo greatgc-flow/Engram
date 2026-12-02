@@ -1,0 +1,22 @@
+{
+  "approved_publishers": [
+    {
+      "package_id": "contentflow",
+      "profile": "lite",
+      "publisher_key_id": "greatgc-flow-contentflow"
+    },
+    {
+      "package_id": "ai",
+      "profile": "lite",
+      "publisher_key_id": "greatgc-flow-ai"
+    }
+  ],
+  "catalog_sha256": "d38bf274142b99ec369c693ceacec9b1031ec7944934c23eb46e9a78ed944024",
+  "key_id": "pack-primary-2026",
+  "minimum_sequence": 1,
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAcnAtl69p1LrlKiArnHtl2qwMpAesOPCuQz6WX5lCPI4=\n-----END PUBLIC KEY-----\n",
+  "schema_version": "1.0",
+  "valid_until": "2027-12-31T23:59:59Z",
+  "verifier_dependencies": {},
+  "verifier_sha256": "1ea5a1bc8dff431b376c733e0b2dc5620a1208a4e709facde3ccc378ad4b4f2c"
+}
