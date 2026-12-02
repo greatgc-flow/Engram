@@ -1,5 +1,7 @@
 """Native selective installation proof for a disposable bootstrapped Windows checkout."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -27,6 +29,37 @@ def command(*argv, code=0, parse=True, cwd=ROOT, text_input=None):
     return json.loads(result.stdout) if parse else result.stdout
 
 
+def verify_online_install():
+    sys.path.insert(0, str(SYSTEM))
+    from core import env_manifest, python_cli
+
+    # A fresh registry forces discovery, and an empty cache forces download.
+    with tempfile.TemporaryDirectory(prefix="engram-online-") as temp:
+        base = Path(temp)
+        system = base / "_sys"
+        cache = base / "cache"
+        cache.mkdir()
+        env_manifest.write_manifest(system, {"schema_version": env_manifest.SCHEMA_VERSION,
+                                             "install_id": env_manifest.new_install_id(),
+                                             "root": {"physical": temp, "logical": temp}})
+        with redirect_stdout(StringIO()):
+            online = python_cli.run({"sys_dir": system, "args": ["install", "3.12", "--cache-dir",
+                                                                str(cache), "--yes", "--json"]})
+            assert online["exit_code"] == 0, online
+            inventory = python_cli.run({"sys_dir": system, "args": ["list", "--json"]})
+        selected, = online["plan"]
+        assert selected["series"] == "3.12" and selected["status"] == "INSTALLED"
+        assert inventory["exit_code"] == 0, inventory
+        assert online["revision"] == inventory["revision"] == 1
+        installed = inventory["series"]["3.12"]
+        executable = system / installed["executable_rel"]
+        version = subprocess.check_output([executable, "-I", "-B", "--version"],
+                                          cwd=base, text=True, timeout=30).strip()
+        assert installed["version"] == selected["version"]
+        assert version == f"Python {selected['version']}"
+        return selected["version"]
+
+
 def main(cache):
     if os.name != "nt" or not (SYSTEM / "env/python/python.exe").is_file():
         raise RuntimeError("Expected a disposable, bootstrapped Windows checkout.")
@@ -36,9 +69,10 @@ def main(cache):
     with tempfile.TemporaryDirectory(prefix="engram-install-") as empty:
         result = command("install", "3.14", "--offline", "--cache-dir", empty, "--yes", "--json", code=1)
         assert result["plan"][0]["status"] == "MISSING_CACHE"
+    supported = ("3.12", "3.13", "3.14")
     args = ("--offline", "--cache-dir", str(cache), "--yes", "--json")
     preview = command("install", "--all-supported", "--dry-run", *args)
-    assert {r["series"]: r["status"] for r in preview["plan"]} == {"3.13": "READY", "3.14": "READY"}
+    assert {r["series"]: r["status"] for r in preview["plan"]} == dict.fromkeys(supported, "READY")
     assert command("list", "--json") == old
     first = command("install", "3.14", *args)
     assert first["revision"] == old["revision"] + 1
@@ -46,10 +80,14 @@ def main(cache):
     assert set(current["series"]) == {"3.14"}
     added = command("install", "3.14", "3.13", *args)
     assert added["revision"] == first["revision"] + 1
-    assert command("install", "--all-supported", *args)["revision"] == added["revision"]
+    applied = command("install", "--all-supported", *args)
+    assert applied["revision"] == added["revision"] + 1
+    assert {r["series"]: r["status"] for r in applied["plan"]} == dict.fromkeys(supported, "INSTALLED")
+    assert command("install", "--all-supported", *args)["revision"] == applied["revision"]
     assert command("where", "--json")["executable"] == default
+    versions = {r["series"]: r["version"] for r in applied["plan"]}
     actual = {}
-    for series in ("3.13", "3.14"):
+    for series in supported:
         # The probe lives outside the installation and its source contains no test-only launcher code.
         with tempfile.TemporaryDirectory(prefix="engram-probe-") as temp:
             script = Path(temp) / "probe.py"
@@ -58,7 +96,7 @@ def main(cache):
         selected = Path(command("where", series, "--json")["executable"])
         assert selected.samefile(result["exe"]) and selected.parent.samefile(result["prefix"])
         assert selected.parent.samefile(result["base_prefix"])
-        assert result["version"].startswith(series + ".")
+        assert result["version"] == versions[series]
         actual[series] = result["version"]
     with tempfile.TemporaryDirectory(prefix="engram-isolated-") as temp:
         environments = {series: Path(temp) / ("isolated " + series) for series in actual}
@@ -100,17 +138,11 @@ def main(cache):
         assert command("unpin", "--json", cwd=child)["changed"]
         assert command("where", "--json", cwd=child)["executable"] == default
 
-    # The offline fixtures cover 3.13 and 3.14. Apply the current public 3.12
-    # selection separately so CI exercises discovery and download together.
-    online = command("install", "3.12", "--yes", "--json")
-    selected = online["plan"][0]
-    assert online["revision"] == added["revision"] + 1 and selected["status"] == "INSTALLED"
-    version = command("run", "3.12", "--", "--version", parse=False).strip()
-    assert version == f"Python {selected['version']}"
+    online_version = verify_online_install()
     assert command("where", "--json")["executable"] == default
-    print(json.dumps({"selective_install": "PASS", "installed": actual, "revision": added["revision"],
+    print(json.dumps({"selective_install": "PASS", "installed": actual, "revision": applied["revision"],
                       "parallel_project_venvs": True, "exact_project_pin": True, "child_shell": True,
-                      "online_installed": selected["version"],
+                      "online_installed": online_version,
                       "offline": True, "legacy_default_preserved": True}))
 
 
