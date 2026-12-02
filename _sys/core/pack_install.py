@@ -8,10 +8,12 @@ import subprocess
 
 from core import env_manifest, env_ops, pack_apply, pack_launch, python_cli, python_install, python_registry
 from core.pack_artifact import ensure_artifact, validate_artifact_source
-from core.pack_installed import (ARTIFACT_CACHE, _archive_members, _idle, _ordinary_directory, _registry_bytes,
-                                 _registry_entries, _release, _verify_owner, cached_artifact)
+from core.pack_installed import (ARTIFACT_CACHE, _archive_members, _compatible_patch, _idle,
+                                 _installed_reference, _migration_finding, _ordinary_directory,
+                                 _registry_bytes, _registry_entries, _release, _verify_owner, cached_artifact)
 from core.pack_update_catalog import _SHA256, _matches, _ordinary, _require, decode_metadata
 from core.pack_update_catalog import read_metadata, verify_shipped_catalog
+from core.python_artifact import verify_cached
 from core.python_registry import _plain
 
 KIND = pack_apply.INSTALL_KIND
@@ -62,6 +64,30 @@ def _managed_python(root, package):
     return None
 
 
+def _python_required(series, cache, row, detail):
+    asset = row.get("asset", "Python archive")
+    return ValueError(f"Managed Python {series} is required ({detail}). "
+                      f"Place the pinned {asset} in {cache}, or run engram python install {series}.")
+
+
+def _python_prerequisite(root, package):
+    interpreter = _managed_python(root, package)
+    if interpreter is not None:
+        return f"managed Python {interpreter}"
+    series = pack_launch.PACKS[package].python_series[0]
+    cache = _plain(root, _RUNTIME_CACHE)
+    plan = python_install.plan(root, [series], all_supported=False, offline=True, cache=cache)
+    row = plan.rows[0]
+    if not plan.staged:
+        raise _python_required(series, cache, row, row["status"])
+    _, artifact, source = plan.staged[0]
+    try:
+        verify_cached(source, artifact, artifact.identity())
+    except (OSError, ValueError) as exc:
+        raise _python_required(series, cache, row, str(exc)) from exc
+    return f"pinned Python {artifact.version} archive {source}"
+
+
 def _provision_python(root, package):
     if _managed_python(root, package) is not None:
         return
@@ -72,9 +98,7 @@ def _provision_python(root, package):
     if result["exit_code"]:
         row = result["plan"][0]
         detail = result.get("detail") or row["status"]
-        raise ValueError(f"Managed Python {series} is required ({detail}). "
-                         f"Place the pinned {row.get('asset', 'Python archive')} in {cache}, "
-                         f"or run engram python install {series}.")
+        raise _python_required(series, cache, row, detail)
 
 
 def _read_archive(source, package, release):
@@ -217,13 +241,18 @@ def _destination(root, package, release, op_id, *, retained):
     return data | {"new_slot": new_slot, "new_shim": new_shim}
 
 
-def install(root, package, source=None, *, dry_run, yes, confirm, crash_after=None):
+def install(root, package, source=None, *, dry_run, yes, confirm, verify_only=False, crash_after=None):
     source = validate_artifact_source(root, source)
     journal = _idle(root)
     catalog = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     reference = catalog.candidates.get((package, "lite"))
     _require(reference is not None, f"no approved Lite release for {package}")
     release = _release(root, reference)
+    label = f"{package} {release.version}"
+    if verify_only:
+        _require(source is not None, "--verify-only requires --from PATH")
+        _read_archive(source, package, release)
+        return {"exit_code": 0, "detail": f"Verified {label} from {source}"}
     before = _registry_bytes(root)
     owner = python_registry._installation(root)
     row = _registry_entries(owner, before, catalog).get(package) if before is not None else None
@@ -232,15 +261,18 @@ def install(root, package, source=None, *, dry_run, yes, confirm, crash_after=No
         _require(row["state"] in ("INSTALLED", "DATA_RETAINED") and row["profile"] == "lite",
                  f"{package} has existing pack state ({row['profile']}, {row['state']})")
         if row["state"] == "INSTALLED":
-            _require(row["release_manifest_sha256"] == release.manifest_sha256,
-                     f"{package} is already installed. Run engram update to change its release.")
+            if row["release_manifest_sha256"] != release.manifest_sha256:
+                installed = _release(root, _installed_reference(row, catalog))
+                if _compatible_patch(installed, release):
+                    raise ValueError(f"{package} is already installed. Run engram update to apply the compatible patch.")
+                raise ValueError(_migration_finding(package, row["profile"], installed, release).display())
             _require(journal == _idle(root) and before == _registry_bytes(root), "pack state changed during inspection")
-            return {"exit_code": 0, "detail": f"{package} {release.version} is already installed."}
+            return {"exit_code": 0, "detail": f"{label} is already installed."}
 
+    python = _python_prerequisite(root, package)
     retained = row is not None
     op_id = env_ops.new_op_id(KIND)
     _destination(root, package, release, op_id, retained=retained)
-    label = f"{package} {release.version}"
     try:
         cached, _ = cached_artifact(root, release)
     except (OSError, ValueError) as exc:
@@ -253,7 +285,7 @@ def install(root, package, source=None, *, dry_run, yes, confirm, crash_after=No
     else:
         detail = f"{label} from {cached}"
     if dry_run:
-        return {"exit_code": 0, "detail": f"Would install {detail}"}
+        return {"exit_code": 0, "detail": f"Would install {detail} using {python}"}
     if not yes and not confirm(detail):
         return {"exit_code": 10, "detail": "Pack install declined. Use --yes for non-interactive installs."}
     archive = ensure_artifact(root, release, source=source)

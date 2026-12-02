@@ -4,12 +4,19 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
-## [Unreleased]
+## [3.13.0] - 2026-12-03
 
 ### Added
 
-- Ships the first production signed pack catalog (sequence 1, key `pack-primary-2026`). It pins ContentFlow 0.1.0 and the Local AI pack 0.1.0 Lite archives and their GitHub release download URLs, so `engram pack install contentflow|ai` and `engram update` can verify and fetch them. The catalog is verified with a static OpenSSL 3.5.10 built from source in CI (`_sys/core/pack-verifier/openssl.exe`). The portable ZIP includes its Apache-2.0 license at `_sys/core/licenses/OpenSSL-LICENSE.txt`.
-- `tools/release/pack_catalog.py sign --passin-env NAME` reads the signing passphrase from an environment variable.
+- ContentFlow Lite 0.2.0 and AI Lite 0.1.0, signed catalog sequence 2. The catalog pins the current pack archives and their GitHub release download URLs and retains the historical manifest for installed ContentFlow Lite 0.1.0.
+- Production pack catalog signing tooling generates keys, builds catalogs and self-verifies signatures. `tools/release/pack_catalog.py sign --passin-env NAME` reads the signing passphrase from an environment variable (#187).
+- `engram pack list`, `engram pack install` and `engram pack remove` manage optional Lite packs. First install verifies a ZIP from the signed catalog URL or a local ZIP supplied with `--from PATH` (#188).
+- Production pack trust uses the `pack-primary-2026` signing key and a static OpenSSL 3.5.10 verifier built from source in CI (`_sys/core/pack-verifier/openssl.exe`). The portable ZIP includes the verifier's Apache-2.0 license at `_sys/core/licenses/OpenSSL-LICENSE.txt` (#190).
+
+### Changed
+
+- Pack install preview shows the selected managed Python or the verified, pinned offline Python archive it would use. Preview and confirmed install report how to satisfy a missing Python prerequisite before acquiring the pack ZIP (ENG-1).
+- `engram update --check` and `engram pack install contentflow` report `MIGRATION_REQUIRED` when migrating ContentFlow Lite 0.1.0 to 0.2.0. While 0.1.0 is still installed, download the candidate ZIP from the catalog URL shown in the guidance and run `engram pack install contentflow --verify-only --from PATH`. After verification succeeds, close ContentFlow and run `engram pack remove contentflow`, then run `engram pack install contentflow --from PATH` with the same ZIP. This migration retains workspace data (ENG-2).
 
 ## [3.12.0] - 2026-12-01
 

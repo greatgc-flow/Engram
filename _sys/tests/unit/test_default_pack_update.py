@@ -11,7 +11,8 @@ from zipfile import ZipFile
 import pytest
 
 from checks import check_tool_updates
-from core import env_manifest, layout_migration, updater, version, version_resolver
+from core import env_manifest, layout_migration, pack_cli, updater, version, version_resolver
+from core.pack_installed import _release
 from test_pack_signed_release import signing, wire
 
 
@@ -152,7 +153,7 @@ def test_public_pack_preflight_requires_production_signature(update_root, capsys
 
 
 @pytest.fixture
-def installed_pack(update_root, catalog_inputs, monkeypatch):
+def installed_pack(update_root, catalog_inputs, monkeypatch, request):
     """A production-shaped ContentFlow install with signed release metadata and offline archives."""
     from core import pack_install, pack_launch
 
@@ -198,7 +199,7 @@ def installed_pack(update_root, catalog_inputs, monkeypatch):
             (store / f"{sha256(raw).hexdigest()}.zip").write_bytes(raw)
         return package | {"package_id": package_id, "manifest_sha256": digest}, files
 
-    current, program = release("1.2.3")
+    current, program = release(getattr(request, "param", "1.2.3"))
     active = "gen-" + current["manifest_sha256"]
     generation = update_root / "ContentFlow/app/generations" / active
     for name, data in program.items():
@@ -227,6 +228,34 @@ def _check(capsys, code, expected):
 
 def _tree(path):
     return {p.relative_to(path).as_posix(): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("installed_pack", ["0.1.0"], indirect=True)
+def test_install_and_update_distinguish_patch_from_migration(update_root, installed_pack, capsys):
+    pack = installed_pack
+    status = {"0.1.1": "PATCH_CANDIDATE", "0.2.0": "MIGRATION_REQUIRED"}
+    for version, token in status.items():
+        url = f"https://github.com/greatgc-flow/ContentFlow/releases/download/v{version}/contentflow-{version}.zip"
+        reference, _ = pack.release(version)
+        reference |= {"source_url": url}
+        pack.write_catalog(pack.base | {"releases": [reference]}, policy={"installed_manifests": [pack.current]})
+        preview = _check(capsys, int(version == "0.2.0"), f"contentflow/lite: {token} (0.1.0 -> {version})")
+        results = [pack_cli.run({"sys_dir": update_root, "args": ["install", "contentflow", mode]})
+                   for mode in ("--dry-run", "--yes")]
+        assert all(result["exit_code"] == 1 for result in results)
+        assert results[0]["detail"] == results[1]["detail"]
+        detail = results[0]["detail"]
+        if version == "0.1.1":
+            assert "engram update" in detail and "MIGRATION_REQUIRED" not in detail
+            continue
+        digest, size = _release(update_root, reference).artifact
+        steps = [url, "engram pack install contentflow --verify-only --from PATH",
+                 "engram pack remove contentflow", "engram pack install contentflow --from PATH"]
+        for output in (preview, detail):
+            assert token in output and f"{size} bytes" in output and digest in output
+            positions = [output.index(step) for step in steps]
+            assert positions == sorted(positions)
+    assert pack.index.read_bytes() == wire(pack.installed)
 
 
 def test_public_update_reports_installed_pack_release(update_root, installed_pack, capsys):
