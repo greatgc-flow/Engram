@@ -134,6 +134,16 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
 
 def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None, dict | None]:
     """Return pack display lines, any unresolved scope and the plan a confirmed update may apply."""
+    from core import pack_apply
+    try:
+        interrupted = pack_apply.interrupted(sys_dir)
+    except (OSError, env_ops.JournalError):
+        return [], "package state could not be inspected", None
+    if interrupted is not None:
+        line = (f"{interrupted['package']}/{interrupted['profile']}: INTERRUPTED "
+                f"({interrupted['action']} {interrupted['op_id']}; confirmed update will {interrupted['mode']})")
+        return [line], "an interrupted pack transaction requires recovery", {"recover": interrupted}
+
     registry, fixture = state_paths.package_recovery_markers(sys_dir)
     try:
         info = registry.lstat()
@@ -150,15 +160,6 @@ def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None, dict | None]:
     if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         return [], "package registry is not an ordinary file", None
 
-    from core import pack_apply
-    try:
-        interrupted = pack_apply.interrupted(sys_dir)
-    except OSError:
-        return [], "package state could not be inspected", None
-    if interrupted is not None:
-        line = (f"{interrupted['package']}/{interrupted['profile']}: INTERRUPTED "
-                f"({interrupted['action']} {interrupted['op_id']}; confirmed update will {interrupted['mode']})")
-        return [line], "an interrupted pack transaction requires recovery", {"recover": interrupted}
     from core.pack_update_catalog import verify_shipped_catalog
     try:
         catalog = verify_shipped_catalog(sys_dir, now=datetime.now(timezone.utc))

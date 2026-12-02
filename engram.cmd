@@ -68,7 +68,7 @@ set "SUBCMD=%~1"
 
 :: Help for any verb is a static file: print it before any setup/Python check (works on a fresh folder)
 set "_HELPVERB="
-for %%V in (open update python doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
+for %%V in (open update python pack doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
 if not defined _HELPVERB goto :verb_help_done
 if /i "%~2"=="-h" goto :verb_help_out
 if /i "%~2"=="--help" goto :verb_help_out
@@ -77,6 +77,9 @@ if /i "%~2"=="help" goto :verb_help_out
 if /i "%_HELPVERB%"=="menu" goto :action_help_check
 if /i "%_HELPVERB%"=="python" (
     for %%A in (list where doctor run use install update pin unpin rebind rollback-app) do if /i "%~2"=="%%A" goto :action_help_check
+)
+if /i "%_HELPVERB%"=="pack" (
+    for %%A in (list install) do if /i "%~2"=="%%A" goto :action_help_check
 )
 goto :verb_help_done
 :action_help_check
@@ -102,6 +105,10 @@ exit /b 0
 call :journal_active
 if not "%_JOURNAL_ACTIVE%"=="1" goto :journal_gate_pass
 for %%V in (help --help -h /? version --version -v python doctor isolation repair relocate snapshots) do if /i "%SUBCMD%"=="%%V" goto :journal_gate_pass
+if /i "%SUBCMD%"=="update" (
+    findstr /l /c:"\"kind\":\"pack-release-apply\"" /c:"\"kind\":\"pack-release-install\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
+    if not errorlevel 1 goto :journal_gate_pass
+)
 goto :journal_blocked
 :journal_gate_pass
 
@@ -121,6 +128,7 @@ if /i "%SUBCMD%"=="-v" goto :show_version
 if /i "%SUBCMD%"=="open" goto :cmd_open
 if /i "%SUBCMD%"=="update" goto :cmd_update
 if /i "%SUBCMD%"=="python" goto :cmd_python
+if /i "%SUBCMD%"=="pack" goto :cmd_pack
 if /i "%SUBCMD%"=="doctor" goto :cmd_doctor
 if /i "%SUBCMD%"=="isolation" goto :cmd_isolation
 if /i "%SUBCMD%"=="media" goto :cmd_media
@@ -238,6 +246,7 @@ exit /b 0
 
 :cmd_media
 :cmd_python
+:cmd_pack
 :cmd_isolation
 :cmd_doctor
 call :check_setup

@@ -1,0 +1,81 @@
+"""Public commands for the core-shipped pack catalog."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from subprocess import TimeoutExpired
+import sys
+
+from core import cli_help, env_ops, pack_install, pack_launch, python_cli
+from core.pack_installed import (_idle, _installed_reference, _registry, _registry_bytes, _release,
+                                 _verify_owner)
+from core.pack_update_catalog import _require, verify_shipped_catalog
+
+
+def _list(root, as_json):
+    journal = _idle(root)
+    try:
+        catalog = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    except FileNotFoundError as exc:
+        raise ValueError("Shipped pack catalog or verifier is unavailable.") from exc
+    raw = _registry_bytes(root)
+    owner, installed = _registry(root, catalog, raw) if raw is not None else (None, {})
+    records = []
+    for (package, profile), reference in sorted(catalog.candidates.items()):
+        row = installed.get(package)
+        record = {"package": package, "profile": profile, "version": _release(root, reference).version,
+                  "state": "absent", "installed_version": None}
+        if row and row["profile"] == profile:
+            _verify_owner(root, owner, row)
+            _require(row["state"] != "PARTIAL", f"{package} requires recovery")
+            if row["state"] == "DATA_RETAINED":
+                record["state"] = "retained data"
+            else:
+                record["state"] = "installed"
+                record["installed_version"] = _release(root, _installed_reference(row, catalog)).version
+        records.append(record)
+    _require(journal == _idle(root) and raw == _registry_bytes(root), "pack state changed during inspection")
+    if as_json:
+        print(json.dumps(records))
+    else:
+        for record in records:
+            state = record["state"]
+            if record["installed_version"]:
+                state += " " + record["installed_version"]
+            print(f"{record['package']}/{record['profile']} {record['version']}: {state}")
+    return {"status": "success", "exit_code": 0}
+
+
+def _confirm(label):
+    if sys.stdin.isatty():
+        try:
+            return input(f"Install {label}? [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:
+            pass
+    return False
+
+
+def run(ctx):
+    parser = cli_help.CliParser("pack")
+    actions = parser.add_subparsers(dest="action")
+    actions.add_parser("list", verb="pack").add_argument("--json", action="store_true")
+    install = actions.add_parser("install", verb="pack")
+    install.add_argument("name", choices=sorted(pack_launch.PACKS))
+    install.add_argument("--from", dest="source", type=Path)
+    install.add_argument("--yes", action="store_true")
+    install.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(ctx["args"])
+    if args.action is None:
+        parser.error("an action is required")
+    root = Path(ctx["sys_dir"])
+    try:
+        if args.action == "list":
+            return _list(root, args.json)
+        _require(args.source is not None, "To supply the release ZIP, use --from PATH.")
+        result = pack_install.install(root, args.name, python_cli._caller_directory() / args.source,
+                                      dry_run=args.dry_run, yes=args.yes, confirm=_confirm)
+        if result["exit_code"]:
+            return result | {"status": "failed"}
+        print(result["detail"])
+        return result | {"status": "success"}
+    except (OSError, ValueError, TimeoutExpired, env_ops.JournalError) as exc:
+        return {"status": "failed", "exit_code": 1, "detail": str(exc)}

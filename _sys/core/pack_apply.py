@@ -16,12 +16,15 @@ import time
 
 from core import env_manifest, env_ops
 from core.pack_installed import (_COMPAT_SLOTS, _MAX_METADATA, _REGISTRY, ACTIONABLE, Finding, _finding,
-                                 _ordinary_directory, _registry, _release, load_artifact, verify_program)
+                                 _ordinary_directory, _registry, _registry_bytes, _release, load_artifact,
+                                 verify_program)
 from core.pack_update_catalog import _ID, _SHA256, _matches, _require, decode_metadata, read_metadata
 from core.pack_update_catalog import verify_shipped_catalog
 from core.python_registry import _plain
 
 KIND = "pack-release-apply"
+INSTALL_KIND = "pack-release-install"
+KINDS = (KIND, INSTALL_KIND)
 QUARANTINE = "quarantine-changed-program"
 STAGE = "stage-signed-generation"
 PUBLISH = "publish-pack-registry"
@@ -73,14 +76,17 @@ def _transition(before_raw, package, manifest):
 def _reconcile(root, before, after, *, undo=False):
     """Write one registry image; the atomic replace leaves only the recorded before or after image."""
     path = _plain(root, _REGISTRY)
-    current = read_metadata(root, _REGISTRY, _MAX_METADATA)
-    old, new = before.encode("ascii"), after.encode("ascii")
+    current = _registry_bytes(root)
+    old, new = before.encode("utf-8") if before is not None else None, after.encode("utf-8")
     target = old if undo else new
     if current == target:
         return
     _require(current in (old, new), "package registry diverged from the journal; compare "
              "data/state/package-registry.json with the journal images, then run engram repair --rollback")
-    env_manifest._atomic_write_text(path, target.decode("ascii"))
+    if target is None:
+        path.unlink()
+    else:
+        env_manifest._atomic_write_text(path, target.decode("utf-8"))
 
 
 def _exists(path):
@@ -101,6 +107,29 @@ def _remove_tree(root, relative):
     shutil.rmtree(path)
 
 
+def _stage_generation(root, data, release, members):
+    staging = _plain(root, data["staging_rel"])
+    staging.mkdir(parents=True)
+    for name, payload in sorted(members.items()):
+        path = _plain(root, data["staging_rel"] + "/" + name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+    verify_program(root, data["staging_rel"], release)
+    generation = _plain(root, data["generation_rel"])
+    generation.parent.mkdir(parents=True, exist_ok=True)
+    _rename(staging, generation)
+    verify_program(root, data["generation_rel"], release)
+
+
+def _unstage_generation(root, data):
+    _remove_tree(root, data["staging_rel"])
+    if not data["reuse"]:
+        _remove_tree(root, data["generation_rel"])
+
+
 def _steps(root, action, prepared=None):
     """Build the fixed step list from the journaled intent in ctx.data.
 
@@ -116,27 +145,11 @@ def _steps(root, action, prepared=None):
         if data["reuse"]:
             verify_program(root, data["generation_rel"], program())
             return
-        members = load_artifact(root, program())
-        staging = _plain(root, data["staging_rel"])
-        staging.mkdir(parents=True)
-        for name, payload in sorted(members.items()):
-            path = _plain(root, data["staging_rel"] + "/" + name)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as stream:
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
-        verify_program(root, data["staging_rel"], program())
-        generation = _plain(root, data["generation_rel"])
-        generation.parent.mkdir(parents=True, exist_ok=True)
-        _rename(staging, generation)
-        verify_program(root, data["generation_rel"], program())
+        release = program()
+        _stage_generation(root, data, release, load_artifact(root, release))
 
     def unstage(ctx):
-        data = ctx.data
-        _remove_tree(root, data["staging_rel"])
-        if not data["reuse"]:
-            _remove_tree(root, data["generation_rel"])
+        _unstage_generation(root, ctx.data)
 
     def quarantine(ctx):
         data = ctx.data
@@ -167,6 +180,16 @@ def _steps(root, action, prepared=None):
     return [built[name] for name in _STEPS[action]]
 
 
+def _check_space(root, data, release):
+    bases = [data["generation_rel"], data["staging_rel"]]
+    if data["quarantine_rel"]:
+        bases.append(data["quarantine_rel"])
+    longest = max(len(str(Path(root, base, name))) for base in bases for name in release.members)
+    _require(longest < _MAX_PATH, f"pack path needs {longest} characters; move Engram to a shorter folder")
+    needed = sum(size for size, _ in release.members.values()) + _FREE_MARGIN
+    _require(shutil.disk_usage(root).free >= needed, f"pack staging needs {needed} free bytes")
+
+
 def _plan(root, catalog, finding, raw, op_id, now):
     """Recheck the displayed row under the lifecycle lock and return its journal intent."""
     _require(verify_shipped_catalog(root, now=now) == catalog, "shipped catalog changed; review a fresh update plan")
@@ -188,11 +211,7 @@ def _plan(root, catalog, finding, raw, op_id, now):
     data = {"action": action, "package": scope[0], "profile": scope[1], "manifest_sha256": manifest,
             "before": raw.decode("ascii"), "after": None, "reuse": False, **_layout(scope[0], action, manifest, op_id)}
     _require(row["slot_rel"] == data["slot_rel"], "registry slot differs from the package layout")
-    bases = [data["generation_rel"], data["staging_rel"]] + [data["quarantine_rel"]] * (action == "restore")
-    longest = max(len(str(Path(root, base, name))) for base in bases for name in release.members)
-    _require(longest < _MAX_PATH, f"pack path needs {longest} characters; move Engram to a shorter folder")
-    needed = sum(size for size, _ in release.members.values()) + _FREE_MARGIN
-    _require(shutil.disk_usage(root).free >= needed, f"pack staging needs {needed} free bytes")
+    _check_space(root, data, release)
     if action == "patch":
         data["after"] = _transition(data["before"], scope[0], manifest)
         try:
@@ -262,6 +281,10 @@ def recovery_steps(root, active, mode):
             if mode == "rollback":
                 return []
             raise ValueError("The operation has no recoverable intent. Run repair --rollback.")
+        if active["kind"] == INSTALL_KIND:
+            from core import pack_install
+            _require(mode == "rollback", "An interrupted pack install must be rolled back.")
+            return pack_install.recovery_steps(root, active)
         data = _validated(active)
         names = _STEPS[data["action"]]
         if mode == "resume" and any(active["steps"].get(name) != "done" for name in names):
@@ -274,13 +297,13 @@ def recovery_steps(root, active, mode):
 def interrupted(root):
     """Describe an unfinished pack journal without changing it."""
     active = env_ops.active_journal(root)
-    if active is None or active.get("kind") != KIND:
+    if active is None or active.get("kind") not in KINDS:
         return None
     data = active.get("data") or {}
     names = _STEPS.get(data.get("action"), ())
     finished = bool(names) and active["phase"] in ("PLANNED", "STEPS_RUNNING") and all(
         active["steps"].get(name) == "done" for name in names)
-    return {"op_id": active["op_id"], "package": data.get("package", "unknown"),
+    return {"op_id": active["op_id"], "kind": active["kind"], "package": data.get("package", "unknown"),
             "profile": data.get("profile", "unknown"), "action": data.get("action", "unknown"),
             "mode": "resume" if finished else "rollback"}
 
@@ -292,7 +315,7 @@ def recover(root):
         return {"phase": "ABSENT", "detail": "no interrupted pack transaction remains"}
 
     def steps_for(locked):
-        if locked["op_id"] != state["op_id"] or locked["kind"] != KIND:
+        if locked["op_id"] != state["op_id"] or locked["kind"] != state["kind"]:
             raise env_ops.JournalError("Active operation changed before recovery")
         return recovery_steps(root, locked, state["mode"])
 

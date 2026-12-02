@@ -15,6 +15,7 @@ Every command belongs to exactly one group.
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
 | Daily use | [`engram python`](#engram-python) | Manage and select local Python runtimes |
+| Daily use | [`engram pack`](#engram-pack) | List or install managed app packs |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
 | Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
@@ -43,8 +44,9 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Check updates outside the app pack scope | `engram update --check --without-pack` |
 | Select or inspect a local Python runtime | `engram python --help` |
 | View local media reports | `engram media --help` |
-| Run media processing when ContentFlow is installed | `contentflow media --help` |
-| Check a provider when the Local AI app is installed | `engram-ai --help` |
+| List or install app packs | `engram pack --help` |
+| Run media processing when ContentFlow is installed | `contentflow media --help` in an Engram terminal |
+| Check a provider when the Local AI app is installed | `engram-ai --help` in an Engram terminal |
 | Update only some tools | `engram update --only claude,codex,agy --yes` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
@@ -76,7 +78,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
   the environment lock and write a crash-safe journal (`_sys/data/state/env-op.journal.jsonl`). If one is
   interrupted, every command except `help`, `version`, `doctor`, `isolation`, `repair`, `relocate` and `snapshots`
   refuses with exit 14 until you run `engram repair --resume` or `--rollback`.
-  Core and tool update apply also holds the environment lock in the updater process.
+  `engram update` can recover interrupted pack transactions. Core and tool update apply also holds the environment lock in the updater process.
   `snapshots` stays usable for list/show/pin/unpin and the restore preview (`--dry-run` wins over `--apply`), but
   `snapshots restore --apply` also refuses with exit 14 (#112). Order: name/kind errors (exit 11) first, then the open
   journal (exit 14, checked again under the lock), then the environment lock (busy: exit 11); it never overwrites an existing target. `tidy` skips backups while the lock is held or a journal is open.
@@ -452,6 +454,65 @@ Exit codes:
 See also:
   engram doctor     check environment health
 ```
+
+#### engram pack
+
+```text
+engram pack - list or install managed app packs
+
+Usage: engram pack list [--json]
+       engram pack install NAME --from PATH [--yes] [--dry-run]
+
+Description:
+  List releases in the signed catalog shipped with Engram and their local
+  installation state. Install the approved Lite release for contentflow
+  or ai from its release ZIP. Install needs a compatible managed Python.
+  For an already installed pack, use engram update to change its release.
+  Then run contentflow or engram-ai in an Engram terminal.
+
+Options:
+  NAME            Pack name (contentflow or ai)
+  --from PATH     Approved release ZIP (required for install; default: none)
+  --json          Machine-readable list output (default: off)
+  --yes           Skip the install confirmation (default: off)
+  --dry-run       Verify the ZIP and preview the install (default: off)
+  -h, --help, /?  Show this help (default: off)
+
+Examples:
+  engram pack list --json
+  engram pack install contentflow --from contentflow-1.0.0.zip --dry-run
+  engram pack install ai --from ai-1.0.0.zip --yes
+
+Exit codes:
+  0   list, preview or install succeeded, or release already installed
+  1   catalog, archive or install precondition failed
+  2   unknown action, option or argument
+  10  install declined or non-interactive without --yes
+  11  lifecycle lock is busy
+  12  install failed and was rolled back
+  13  rollback failed
+  14  an interrupted operation blocks the command
+
+See also:
+  engram python    provision a managed Python series
+  engram update    check for pack updates or recover an interrupted install
+  engram repair    recover an interrupted install
+```
+
+ContentFlow requires managed CPython 3.12. The AI pack uses a managed
+CPython 3.12, 3.13 or 3.14 already present. If a compatible series is
+missing, install uses the pinned 3.12 archive in
+`_sys/data/setup-files/python-archives/`. You can also provision it in
+advance with `engram python install 3.12`.
+
+An Engram terminal puts `_sys\bin` on `PATH`, so `contentflow` and
+`engram-ai` work directly. From another shell, use the full path, for
+example `<Engram root>\_sys\bin\contentflow.cmd`.
+
+If first install is interrupted, `engram update --yes` or either
+`engram repair --resume` or `engram repair --rollback` rolls it back.
+The verified ZIP cache and provisioned shared Python can be reused
+when you retry the install.
 
 #### engram doctor
 

@@ -714,8 +714,10 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
             return {"status": "failed", "operation": "repair", "detail": msg, "exit_code": 14}
             
     if args.resume or args.rollback:
-        mode = "resume" if args.resume else "rollback"
+        from core import pack_apply
         active = detection["journal"]
+        # A first install with an open journal always returns to its before-image.
+        mode = "resume" if args.resume and (not active or active["kind"] != pack_apply.INSTALL_KIND) else "rollback"
         if not active:
             return {"status": "failed", "operation": "repair", "detail": f"No journal to {mode}", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
@@ -734,13 +736,12 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
             if locked["kind"] == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
-            from core import pack_apply
-            if locked["kind"] == pack_apply.KIND:
+            if locked["kind"] in pack_apply.KINDS:
                 return pack_apply.recovery_steps(sys_dir, locked, mode)
             return steps_from_spec(sys_dir, base_dir, spec, **seams)
 
         try:
-            if args.resume:
+            if mode == "resume":
                 res = env_ops.resume(sys_dir, steps_for)
             else:
                 res = env_ops.rollback(sys_dir, steps_for)

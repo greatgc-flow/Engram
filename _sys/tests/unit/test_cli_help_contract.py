@@ -44,7 +44,7 @@ def _rows(index_text):
 
 
 def test_all_public_verbs_have_a_help_file():
-    assert set(VERBS) == {"python", "open", "update", "doctor", "isolation", "media", "menu", "tidy", "snapshots", "repair", "relocate",
+    assert set(VERBS) == {"python", "pack", "open", "update", "doctor", "isolation", "media", "menu", "tidy", "snapshots", "repair", "relocate",
                           "uninstall", "backup", "restore", "reset", "version"}
 
 
@@ -302,6 +302,17 @@ def test_python_action_help_works_without_setup(cmd_root, action):
     proc = _engram(cmd_root, "python", action, "--help")
     assert proc.returncode == 0
     assert proc.stdout.replace("\r\n", "\n") == _text("python")
+
+
+@pytest.mark.parametrize("action", cli_help.PACK_ACTIONS)
+def test_pack_action_help_works_without_setup(cmd_root, action):
+    (cmd_root / "_sys" / "env" / "python" / "python.exe").unlink()
+    (cmd_root / "_sys" / "core" / "dispatch.bat").unlink()
+    proc = _engram(cmd_root, "pack", action, "--help")
+    assert proc.returncode == 0
+    assert proc.stdout.replace("\r\n", "\n") == _text("pack")
+    proc = _dispatch("pack", action, "--help")
+    assert proc.returncode == 0 and proc.stdout == _text("pack")
 
 
 def test_help_unknown_topic_suggests_and_exits_2(cmd_root):

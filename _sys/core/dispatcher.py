@@ -70,9 +70,9 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
 
 
 def _build_ctx(cmd: str, extra_args: list) -> dict:
-    # Python execution and install use the physical root, without the launcher overlay.
+    # Pack commands and Python execution/install use the physical root.
     python_action = cmd == "python" and extra_args[:1] in (["run"], ["use"], ["install"], ["update"])
-    paths = {} if python_action else _resolve_paths(base_dir, sys_dir)
+    paths = {} if cmd == "pack" or python_action else _resolve_paths(base_dir, sys_dir)
     ctx = {
         "base_dir": base_dir,
         "sys_dir":  sys_dir,
@@ -206,6 +206,9 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
         cmd, extra_args = "menu-" + action, []
     if cmd == "python" and cli_help.wants_python_action_help(extra_args):
         cli_help.print_verb_help("python")
+        return
+    if cmd == "pack" and cli_help.wants_pack_action_help(extra_args):
+        cli_help.print_verb_help("pack")
         return
     dispatch_path = sys_dir / "dispatch.json"
     if not dispatch_path.exists():
