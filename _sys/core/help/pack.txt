@@ -9,6 +9,8 @@ Description:
   installation state. Install the approved Lite release for contentflow
   or ai. Engram reuses a verified local ZIP or downloads the signed catalog's
   archive after confirmation. Install needs a compatible managed Python.
+  Python auto-provisioning commits separately, so the runtime remains
+  available for reuse if the pack install rolls back.
   For an already installed pack, use engram update to change its release.
   From the Engram folder, run bin\contentflow.cmd or bin\engram-ai.cmd.
   Remove deactivates the pack, removes its shim and moves program

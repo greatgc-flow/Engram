@@ -20,6 +20,14 @@ SYS = dispatcher.sys_dir
 ROOT = SYS.parent
 
 
+@pytest.mark.parametrize("package, version", [("strawberryperl", "5.42.0.1"), ("nasm", "3.2.0")])
+def test_pack_verifier_pins_build_tools(package, version):
+    workflow = (ROOT / ".github/workflows/pack-verifier.yml").read_text(encoding="utf-8")
+    installs = [line.split() for line in workflow.splitlines() if line.split()[:3] == ["choco.exe", "install", package]]
+    [command] = installs
+    assert command[command.index("--version") + 1] == version
+
+
 @pytest.mark.parametrize("verb", ["repair", "relocate"])
 @pytest.mark.parametrize("recovery", ["--resume", "--rollback"])
 @pytest.mark.parametrize("json_mode", [False, True])

@@ -49,21 +49,14 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
     env_json_path = effective_sys / "env.json"
     if env_json_path.exists():
         try:
+            from core.launcher import _path_entries
+
             env_cfg = _load_json(env_json_path)
-            bases = {
-                "sys": effective_sys,
-                "env": effective_sys / "env",
-                "tools": effective_sys / "tools",
-                "engram": base_dir / ".engram",
-                "root": base_dir,
-            }
-            entries = [
-                bases.get(e.get("base", "sys"), effective_sys) / e.get("sub", "")
-                for e in env_cfg.get("path_entries", [])
-            ]
-            valid_entries = [str(p) for p in entries if p.exists() and str(p) not in os.environ.get("PATH", "")]
+            current_path = os.environ.get("PATH", "")
+            existing = current_path.split(os.pathsep)
+            valid_entries = [p for p in _path_entries(env_cfg, effective_sys, base_dir) if p not in existing]
             if valid_entries:
-                os.environ["PATH"] = os.pathsep.join(valid_entries) + os.pathsep + os.environ.get("PATH", "")
+                os.environ["PATH"] = os.pathsep.join([*valid_entries, current_path])
         except Exception:
             pass
 

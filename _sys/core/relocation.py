@@ -211,7 +211,8 @@ def plan_relocation(
     remap_ai_state: bool = False, 
     process_running=None, 
     runner=None,
-    now=None
+    now=None,
+    copy_install_id=None,
 ) -> list:
     if registry is None:
         registry = RegistryOps()
@@ -522,7 +523,7 @@ def plan_relocation(
         new_manifest = dict(manifest)
         new_manifest["root"] = env_manifest.current_root_identity(base_dir)
         if is_copy:
-            new_manifest["install_id"] = env_manifest.new_install_id()
+            new_manifest["install_id"] = copy_install_id or env_manifest.new_install_id()
             
         if "python_version" in ctx.data:
             new_manifest.setdefault("python", {})["version"] = ctx.data["python_version"]

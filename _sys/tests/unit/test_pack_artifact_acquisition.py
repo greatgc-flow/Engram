@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 
 import pytest
 
@@ -63,7 +64,8 @@ def cache_path(root, release):
     return root / "data/packages/artifacts" / f"{release.artifact[0]}.zip"
 
 
-def test_install_downloads_and_reuses_verified_archive(update_root, online_release, monkeypatch):
+@pytest.mark.parametrize("stale_partial", [False, True])
+def test_install_downloads_and_reuses_verified_archive(update_root, online_release, monkeypatch, stale_partial):
     release, source = online_release
     raw = source.read_bytes()
     calls, reads = fake_opener(monkeypatch, update_root, raw)
@@ -76,6 +78,10 @@ def test_install_downloads_and_reuses_verified_archive(update_root, online_relea
     assert result["exit_code"] == 0 and URL in result["detail"] and f"{len(raw)} bytes" in result["detail"]
     assert not calls and not archive.parent.exists()
 
+    if stale_partial:
+        archive.parent.mkdir(parents=True)
+        archive.with_suffix(".zip.partial").write_bytes(b"interrupted transfer")
+
     result = pack_cli.run({"sys_dir": update_root, "args": ["install", "contentflow", "--yes"]})
     assert result["exit_code"] == 0, result
     assert reads == [len(raw), 1] and calls == [URL]
@@ -83,6 +89,19 @@ def test_install_downloads_and_reuses_verified_archive(update_root, online_relea
     assert (update_root.parent / "bin/contentflow.cmd").is_file()
     assert ensure_artifact(update_root, release, source=source.with_name("missing.zip")) == archive
     assert calls == [URL]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows sharing prevents deleting the live writer's file")
+def test_live_partial_is_preserved(update_root, online_release):
+    release, source = online_release
+    partial = cache_path(update_root, release).with_suffix(".zip.partial")
+    partial.parent.mkdir(parents=True)
+    with partial.open("xb") as writer:
+        writer.write(b"in progress")
+        writer.flush()
+        with pytest.raises(ValueError, match="another pack download is in progress"):
+            ensure_artifact(update_root, release, source=source)
+    assert partial.read_bytes() == b"in progress"
 
 
 def test_explicit_archive_is_copied_offline(update_root, online_release, monkeypatch):

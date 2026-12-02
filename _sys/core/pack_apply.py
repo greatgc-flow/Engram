@@ -229,6 +229,55 @@ def relocation_step(root, *, package, manifest, registry_digest, had_venv):
                       plan={"slot_rel": slot, "venv_rel": relative, "had_venv": had_venv})
 
 
+def prepare_copy_ownership(root, new_id):
+    """Capture ownership before-images under the repair lock, before rebuilding venvs."""
+    owner = python_registry._installation(root)
+    raw = _registry_bytes(root)
+    receipts = {package: _verify_owner(root, owner, row).decode("utf-8")
+                for package, row in _registry_entries(owner, raw).items()}
+    runtime = python_registry._read(root)
+    images = {"owner": owner, "registry": raw.decode("utf-8"), "receipts": receipts}
+    if runtime is not None:
+        document = python_registry._decode(root, runtime)
+        document.update(installation_id=new_id, revision=document["revision"] + 1)
+        images["python"] = {"before": runtime.decode("utf-8"), "after": python_registry._wire_document(document)}
+    return {"pack_copy_ownership": images}
+
+
+def copy_ownership_step(root, *, new_id):
+    """Rebind the copied registries and receipts with replayable, atomic file writes."""
+    python_registry._identifier(new_id)
+
+    def reconcile(ctx, *, undo=False):
+        images = ctx.data["pack_copy_ownership"]
+        before = images["registry"]
+        raw = before.encode("utf-8")
+        owner = images["owner"]
+        _require(python_registry._installation(root) == owner and new_id != owner,
+                 "copy installation identity changed during relocation")
+        rows = _registry_entries(owner, raw)
+        document = decode_metadata(raw)
+        document.update(installation_id=new_id, revision=document["revision"] + 1)
+        for row in document["entries"]:
+            package, slot = row["package_id"], row["slot_rel"]
+            relative = f"{slot}/state/ownership.json"
+            old = images["receipts"][package].encode("utf-8")
+            new = _wire({"installation_id": new_id, "package_id": package, "slot_rel": slot}).encode("ascii")
+            _require(sha256(old).hexdigest() == rows[package]["ownership_receipt_sha256"],
+                     "copy ownership receipt differs from journal")
+            current = read_metadata(root, relative, 4096)
+            _require(current in (old, new), "copy ownership receipt diverged from journal images")
+            target = old if undo else new
+            if current != target:
+                env_manifest._atomic_write_text(_plain(root, relative), target.decode("utf-8"))
+            row["ownership_receipt_sha256"] = sha256(new).hexdigest()
+        if "python" in images:
+            python_registry._reconcile(ctx, images["python"], undo=undo)
+        _reconcile(root, before, _wire(document), undo=undo)
+
+    return env_ops.Step("rebind-pack-copy", reconcile, undo=lambda ctx: reconcile(ctx, undo=True))
+
+
 def _steps(root, action, prepared=None, *, with_venv=True):
     """Build the fixed step list from the journaled intent in ctx.data.
 
@@ -374,6 +423,20 @@ def apply(root, catalog, findings, raw, *, now, allow_download=True, crash_after
     return results
 
 
+def _with_venv(active):
+    # A modern journal records venv intent before BUILD starts. Legacy patches
+    # have neither that intent nor a recorded BUILD step.
+    return "venv_rel" in active["data"] or "had_venv" in active["data"] or BUILD in active["steps"]
+
+
+def _required_steps(active):
+    if active["kind"] == REMOVE_KIND:
+        from core import pack_remove
+        return pack_remove.STEPS
+    names = _STEPS.get(active["data"].get("action"), ())
+    return tuple(name for name in names if name != BUILD or _with_venv(active))
+
+
 def _validated(active):
     """Rebuild and check a journal intent so recovery touches only its own paths."""
     data = active["data"]
@@ -389,7 +452,7 @@ def _validated(active):
         _require(data.get("after") == _transition(data["before"], package, manifest), "registry images differ")
     else:
         _require(data.get("after") is None and data["reuse"] is False, "restore journal changes the registry")
-    if "venv_rel" in data or "had_venv" in data or BUILD in active["steps"]:
+    if _with_venv(active):
         _require(package in pack_launch.PACKS and data["profile"] == "lite"
                  and data.get("venv_rel") == pack_launch.venv_relative(data["slot_rel"], f"gen-{manifest}")
                  and type(data.get("had_venv")) is bool and (action == "restore" or not data["had_venv"]),
@@ -413,12 +476,12 @@ def recovery_steps(root, active, mode):
             from core import pack_remove
             return pack_remove.recovery_steps(root, active, mode)
         data = _validated(active)
-        names = _STEPS[data["action"]]
+        names = _required_steps(active)
         if mode == "resume" and any(active["steps"].get(name) != "done" for name in names):
             raise ValueError("An interrupted pack transaction can only be rolled back.")
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError) as exc:
         raise env_ops.JournalError(str(exc)) from exc
-    return _steps(root, data["action"], with_venv="venv_rel" in data)
+    return _steps(root, data["action"], with_venv=_with_venv(active))
 
 
 def interrupted(root):
@@ -428,11 +491,7 @@ def interrupted(root):
     if kind not in KINDS:
         return None
     data = active.get("data") or {}
-    if kind == REMOVE_KIND:
-        from core import pack_remove
-        names = pack_remove.STEPS
-    else:
-        names = _STEPS.get(data.get("action"), ())
+    names = _required_steps(active)
     finished = bool(names) and active["phase"] in ("PLANNED", "STEPS_RUNNING") and all(
         active["steps"].get(name) == "done" for name in names)
     return {"op_id": active["op_id"], "kind": kind, "package": data.get("package", "unknown"),

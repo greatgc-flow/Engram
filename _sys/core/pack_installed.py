@@ -259,6 +259,7 @@ def _verify_owner(root, owner, row):
     _require(sha256(receipt).hexdigest() == row["ownership_receipt_sha256"]
              and decode_metadata(receipt) == {"installation_id": owner, "package_id": row["package_id"],
                                               "slot_rel": slot}, "ownership receipt differs")
+    return receipt
 
 
 def _installed_reference(row, catalog):

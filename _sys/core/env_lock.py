@@ -232,8 +232,9 @@ def acquire(
     pid: Optional[int] = None,
     start_time: Optional[float] = None,
     process_probe: ProcessProbe = default_process_probe,
+    path: Optional[Path] = None,
 ) -> LockHandle:
-    path = lock_path(sys_dir)
+    path = lock_path(sys_dir) if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
     pid = os.getpid() if pid is None else pid
     if start_time is None:

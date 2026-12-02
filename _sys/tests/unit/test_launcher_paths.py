@@ -17,6 +17,7 @@ These tests verify that path protection is in place at every relevant point.
 """
 import re
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -216,10 +217,24 @@ class TestVSCodeLaunchArg:
         assert "sys_dir" in content and "vscode" in content
 
 
-def test_pack_shim_folder_is_on_terminal_path(tmp_path):
-    """Pack shims live in <root>\bin, so an Engram terminal can run them by name."""
-    from _sys.core import launcher
+def test_pack_shim_folder_is_on_path_before_first_install(tmp_path, monkeypatch):
+    from core import dispatcher, launcher
+
     base_dir, sys_dir = tmp_path, tmp_path / "_sys"
-    assert launcher._resolve_path_entry("root", "bin", sys_dir, base_dir) == base_dir / "bin"
-    config = json.loads((Path(__file__).resolve().parents[2] / "env.json").read_text(encoding="utf-8"))
-    assert {"base": "root", "sub": "bin"} in config["path_entries"]
+    (sys_dir / "tools/present").mkdir(parents=True)
+    (sys_dir / "config").mkdir()
+    (sys_dir / "config/environment.json").write_text("{}", encoding="utf-8")
+    config = json.loads(ENV_JSON.read_text(encoding="utf-8"))
+    config["path_entries"] += [{"base": "tools", "sub": sub} for sub in ("present", "missing")]
+    (sys_dir / "env.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("PATH", str(base_dir / "bin-other"))
+
+    assert not (base_dir / "bin").exists()
+    launched = launcher.build_env(base_dir, sys_dir)["PATH"]
+    dispatcher._resolve_paths(base_dir, sys_dir)
+    for path, separator in ((launched, ";"), (os.environ["PATH"], os.pathsep)):
+        entries = path.split(separator)
+        assert str(base_dir / "bin") in entries
+        assert str(sys_dir / "tools/present") in entries
+        assert str(sys_dir / "tools/missing") not in entries
+    assert not (base_dir / "bin").exists()

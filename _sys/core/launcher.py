@@ -89,6 +89,17 @@ def _resolve_path_entry(base: str, sub: str, sys_dir: Path, base_dir: Path | Non
     return bases.get(base, sys_dir) / sub
 
 
+def _path_entries(env_cfg, sys_dir, base_dir):
+    entries = []
+    for entry in env_cfg.get("path_entries", []):
+        base, sub = entry.get("base", "sys"), entry.get("sub", "")
+        path = _resolve_path_entry(base, sub, sys_dir, base_dir)
+        # An open Engram terminal must find shims created by a later first install.
+        if (base, sub) == ("root", "bin") or path.exists():
+            entries.append(str(path))
+    return entries
+
+
 def build_env(base_dir: Path, sys_dir: Path) -> dict:
     """Build the sandboxed environment dict from env.json."""
     env_cfg  = _load_json(sys_dir / "env.json")
@@ -126,11 +137,7 @@ def build_env(base_dir: Path, sys_dir: Path) -> dict:
             )
 
     # PATH from env.json path_entries
-    entries = [
-        _resolve_path_entry(e["base"], e["sub"], sys_dir, base_dir)
-        for e in env_cfg.get("path_entries", [])
-    ]
-    env["PATH"] = ";".join(str(p) for p in entries if p.exists()) + ";" + env.get("PATH", "")
+    env["PATH"] = ";".join(_path_entries(env_cfg, sys_dir, base_dir)) + ";" + env.get("PATH", "")
 
     # Git config -- retargeted to .engram/git/.gitconfig (item 6). The
     # .exists() guard is deliberately kept: retargeting must not fabricate

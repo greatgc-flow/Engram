@@ -3,6 +3,7 @@ import http.client
 import os
 import urllib.request
 
+from core import env_lock
 from core.network_download import TransferSizeError, copy_exact, download_exact
 from core.pack_installed import ARTIFACT_CACHE, _archive_members, cached_artifact
 from core.pack_update_catalog import _ordinary, _require, read_metadata, validate_source_url
@@ -29,15 +30,35 @@ def ensure_artifact(root, release, *, source=None):
         validate_source_url(release.source_url)
     digest, size = release.artifact
     relative = f"{ARTIFACT_CACHE}/{digest}.zip"
+    # Protect the partial through verification and publication, including after the stream closes.
+    lock_path = _plain(root, relative + ".lock")
+    try:
+        _require(_ordinary(lock_path), "pack archive lock is occupied by a non-file")
+    except FileNotFoundError:
+        pass
+    try:
+        lock = env_lock.acquire(root, "pack-download", path=lock_path)
+    except env_lock.EnvLockBusy as exc:
+        raise ValueError("another pack download is in progress") from exc
+    with lock:
+        try:
+            return cached_artifact(root, release)[0]
+        except (OSError, ValueError):
+            return _transfer(root, release, source, relative, size)
+
+
+def _transfer(root, release, source, relative, size):
     target = _plain(root, relative)
     try:
         _require(_ordinary(target), "pack archive cache is occupied by a non-file")
     except FileNotFoundError:
         pass
     partial = _plain(root, relative + ".partial")
-    partial.parent.mkdir(parents=True, exist_ok=True)
-    # Exclusive creation keeps concurrent acquisitions from writing or removing each other's partials.
-    stream = partial.open("xb")
+    try:
+        partial.unlink(missing_ok=True)
+        stream = partial.open("xb")
+    except (PermissionError, FileExistsError) as exc:
+        raise ValueError("another pack download is in progress") from exc
     try:
         with stream:
             if source is None:

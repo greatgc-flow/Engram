@@ -323,6 +323,14 @@ def test_pack_install_help_documents_download_and_offline_preview():
     assert "Pack checks and previews never download archives." in _text("update")
 
 
+def test_pack_docs_explain_python_is_reusable_after_pack_rollback():
+    sentence = ("Python auto-provisioning commits separately, so the runtime remains available for reuse "
+                "if the pack install rolls back.")
+    assert sentence in " ".join(_text("pack").split())
+    for name in ("cli_reference.md", "packs_guide.md"):
+        assert sentence in " ".join((REPO / "docs" / name).read_text(encoding="utf-8").split())
+
+
 def test_pack_remove_help_documents_retention_and_preview():
     assert "engram pack remove NAME [--yes] [--dry-run]" in _text("pack")
     assert "Pack data stays in place and a later install reuses it." in _text("pack")

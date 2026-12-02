@@ -338,9 +338,13 @@ def test_verifier_folder_requires_pinned_dependencies(update_root, installed_pac
     _check(capsys, 0, "contentflow/lite: CURRENT (1.2.3)")
 
 
-@pytest.mark.parametrize("crash, mode", [("stage-signed-generation", "rollback"),
-                                         ("publish-pack-registry", "resume")])
-def test_interrupted_patch_is_recovered_by_confirmed_update(update_root, installed_pack, capsys, crash, mode):
+@pytest.mark.parametrize("crash, mode, legacy", [("stage-signed-generation", "rollback", False),
+                                                  ("publish-pack-registry", "resume", False),
+                                                  ("stage-signed-generation", "rollback", True),
+                                                  ("publish-pack-registry", "resume", True)])
+def test_interrupted_patch_is_recovered_by_confirmed_update(
+    update_root, installed_pack, capsys, monkeypatch, crash, mode, legacy
+):
     from core import env_ops, pack_apply, pack_installed, pack_update_catalog
 
     pack = installed_pack
@@ -349,8 +353,19 @@ def test_interrupted_patch_is_recovered_by_confirmed_update(update_root, install
     now = datetime.now(timezone.utc)
     catalog = pack_update_catalog.verify_shipped_catalog(update_root, now=now)
     findings, _, raw = pack_installed.inspect_installed(update_root, catalog)
-    with pytest.raises(env_ops.SimulatedCrash):
-        pack_apply.apply(update_root, catalog, findings, raw, now=now, crash_after=crash)
+    with monkeypatch.context() as scoped:
+        if legacy:
+            plan, steps = pack_apply._plan, pack_apply._steps
+
+            def legacy_plan(*args, **kwargs):
+                data, release, interpreter = plan(*args, **kwargs)
+                del data["venv_rel"], data["had_venv"]
+                return data, release, interpreter
+
+            scoped.setattr(pack_apply, "_plan", legacy_plan)
+            scoped.setattr(pack_apply, "_steps", lambda *args: steps(*args, with_venv=False))
+        with pytest.raises(env_ops.SimulatedCrash):
+            pack_apply.apply(update_root, catalog, findings, raw, now=now, crash_after=crash)
     staged = pack.generation.parent / ("gen-" + patch["manifest_sha256"])
     assert _tree(staged) == files
 

@@ -247,6 +247,7 @@ def test_install_crash_rolls_back(update_root, make_release, provision, capsys, 
                                      "args": [recovery, "--only", "python-envs"]})
         assert result["exit_code"] == 0 and result["phase"] == "ROLLED_BACK", result
     assert env_ops.active_journal(update_root) is None and env_ops.current_phase(update_root) == "ROLLED_BACK"
+    assert provision == ["3.12.16"] and pack_install._managed_python(update_root, pack.package).is_file()
     assert not pack.slot.exists() and not pack.shim.exists()
     assert (pack.registry.read_bytes() if pack.registry.exists() else None) == before
     if before:
@@ -438,7 +439,8 @@ def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_relea
     _assert_shim_version(pack.shim, "1.2.3", update_root.parent)
 
 
-def test_relocate_rebuilds_pack_venv_offline_after_move(update_root, make_release, provision, monkeypatch):
+@pytest.mark.parametrize("recovery", [None, "resume", "rollback"], ids=["move", "copy-resume", "copy-rollback"])
+def test_relocate_rebuilds_pack_venv_offline(update_root, make_release, provision, monkeypatch, recovery, capsys):
     pack = make_release()
     portable = update_root.parent
     with monkeypatch.context() as scoped:
@@ -454,26 +456,79 @@ def test_relocate_rebuilds_pack_venv_offline_after_move(update_root, make_releas
     assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
     shim = pack.shim.read_bytes()
     registry = pack.registry.read_bytes()
+    receipt_rel = "ContentFlow/state/ownership.json"
+    receipt = (update_root / receipt_rel).read_bytes()
+    runtime_rel = "data/state/python-registry.json"
+    runtime = (update_root / runtime_rel).read_bytes()
     shutil.rmtree(update_root / "data/packages/artifacts")
+    archive = pack.source.read_bytes()
     pack.source.unlink()
 
-    moved = portable.with_name(portable.name + "-moved")
-    portable.rename(moved)
-    root = moved / update_root.name
+    destination = portable.with_name("copy-" + portable.name.removeprefix("test_") if recovery
+                                    else portable.name + "-moved")
+    if recovery:
+        shutil.copytree(portable, destination)
+    else:
+        portable.rename(destination)
+    root = destination / update_root.name
     config = root / relative_venv / config.name
     assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
     repair = import_module("core.repair")
     monkeypatch.setattr(repair.layout_migration, "supported_layout", lambda *args, **kwargs: True)
     monkeypatch.setattr(repair.venv_repair, "plan_venv_repair", lambda *args, **kwargs: [])
-    ctx = {"sys_dir": root, "base_dir": moved, "command": "relocate"}
+    ctx = {"sys_dir": root, "base_dir": destination, "command": "relocate"}
     preview = repair.relocate_main(ctx | {"args": ["--offline"]})
     assert preview["exit_code"] == 0, preview
     assert "relocate-pack-contentflow" in {step["name"] for step in preview["plan"]["steps"]}
     assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
-    result = repair.relocate_main(ctx | {"args": ["--apply", "--yes", "--offline"]})
+    apply = ctx | {"args": ["--apply", "--yes", "--offline"]}
+    copied_registry = root / pack.registry.relative_to(update_root)
+    if recovery:
+        assert "rebind-pack-copy" in {step["name"] for step in preview["plan"]["steps"]}
+        write = env_manifest._atomic_write_text
+
+        def interrupt(path, text, **kwargs):
+            if path == copied_registry:
+                raise env_ops.SimulatedCrash("after rebinding receipts and Python")
+            write(path, text, **kwargs)
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(env_manifest, "_atomic_write_text", interrupt)
+            with pytest.raises(env_ops.SimulatedCrash):
+                repair.relocate_main(apply)
+        assert copied_registry.read_bytes() == registry
+        assert (root / receipt_rel).read_bytes() != receipt
+        assert env_manifest.read_manifest(root).data["install_id"] == "pack-fixture"
+        result = repair.relocate_main(ctx | {"args": [f"--{recovery}"]})
+        if recovery == "rollback":
+            assert result["phase"] == "ROLLED_BACK", result
+            assert copied_registry.read_bytes() == registry
+            assert (root / receipt_rel).read_bytes() == receipt
+            assert (root / runtime_rel).read_bytes() == runtime
+            assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
+            result = repair.relocate_main(apply)
+    else:
+        result = repair.relocate_main(apply)
     assert result["exit_code"] == 0 and result["phase"] == "COMMITTED", result
     assert f"home = {root / managed.parent.relative_to(update_root)}" in config.read_text(encoding="utf-8")
-    assert (root / pack.registry.relative_to(update_root)).read_bytes() == registry
-    moved_shim = moved / pack.shim.relative_to(portable)
-    assert moved_shim.read_bytes() == shim
-    _assert_shim_version(moved_shim, "1.2.3", moved)
+    relocated_shim = destination / pack.shim.relative_to(portable)
+    assert relocated_shim.read_bytes() == shim
+    _assert_shim_version(relocated_shim, "1.2.3", destination)
+    if recovery:
+        new_id = env_manifest.read_manifest(root).data["install_id"]
+        assert new_id != "pack-fixture" and json.loads(copied_registry.read_bytes())["installation_id"] == new_id
+        assert json.loads((root / receipt_rel).read_bytes())["installation_id"] == new_id
+        assert pack_install._managed_python(root, pack.package) == root / managed.relative_to(update_root)
+        capsys.readouterr()
+        assert _run(root, "list", "--json")["exit_code"] == 0
+        assert json.loads(capsys.readouterr().out)[0]["state"] == "installed"
+        pack.source.write_bytes(archive)
+        assert "already installed" in _install(root, pack)["detail"]
+        assert _run(root, "remove", pack.package, "--yes")["exit_code"] == 0
+        reinstalled = _install(root, pack)
+        assert reinstalled["exit_code"] == 0, reinstalled
+        assert pack.registry.read_bytes() == registry
+        assert (update_root / receipt_rel).read_bytes() == receipt
+        assert (update_root / runtime_rel).read_bytes() == runtime
+    else:
+        assert copied_registry.read_bytes() == registry

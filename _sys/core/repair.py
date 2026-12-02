@@ -151,31 +151,37 @@ def build_plan(
     stale_registry = detection.get("stale_registry", [])
 
     moved = drift.get("status") in ("moved", "copied")
-    if drift.get("status") == "moved" and (only is None or "venv" in only):
+    relocate_root = moved and (only is None or bool(only & {"registry", "state", "ai-state"}))
+    copy_root = relocate_root and drift.get("status") == "copied"
+    copy_install_id = None
+    if copy_root or (drift.get("status") == "moved" and (only is None or "venv" in only)):
         from core import pack_apply
         digest, pack_specs = pack_apply.relocation_plan(sys_dir)
         pack_relocation = {"pack_relocation": (digest, pack_specs)}
         spec.extend(pack_specs)
         summary.extend(f"Rebuild pack venv offline for {item['params']['package']}" for item in pack_specs)
+        if copy_root and digest is not None:
+            copy_install_id = env_manifest.new_install_id()
+            pack_relocation["pack_copy_install_id"] = copy_install_id
     if manifest_status in ("absent", "corrupt") and not moved:
         # When the root moved, the relocation plan writes the manifest itself (write-manifest step).
         if only is None or "manifest" in only:
             spec.append({"name": "adopt-manifest", "group": "B", "kind": "manifest", "params": {}})
             summary.append("Adopt existing tree into new manifest")
     
-    if drift.get("status") in ("moved", "copied"):
-        if only is None or "registry" in only or "state" in only or "ai-state" in only:
-            spec.append({
-                "name": "relocate",
-                "group": "A",
-                "kind": "relocation",
-                "params": {
-                    "remap_ai_state": remap_ai_state,
-                    "offline": offline,
-                    "drift": drift
-                }
-            })
-            summary.append(f"Relocate environment (detected {drift.get('status')})")
+    if relocate_root:
+        spec.append({
+            "name": "relocate",
+            "group": "A",
+            "kind": "relocation",
+            "params": {
+                "remap_ai_state": remap_ai_state,
+                "offline": offline,
+                "drift": drift,
+                "copy_install_id": copy_install_id,
+            }
+        })
+        summary.append(f"Relocate environment (detected {drift.get('status')})")
 
     # If stale_registry alone with consistent drift => no venv steps
     if findings and drift.get("status") not in ("moved", "copied"):
@@ -207,6 +213,11 @@ def build_plan(
                 }
             })
             summary.append("Repair venv (post-relocation)")
+
+    if copy_install_id is not None:
+        spec.append({"kind": "pack-copy-ownership", "name": "rebind-pack-copy", "group": "A",
+                     "params": {"new_id": copy_install_id}})
+        summary.append("Rebind copied pack and managed Python ownership")
 
     steps = steps_from_spec(sys_dir, base_dir, spec, **seams)
     
@@ -252,7 +263,7 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
             r_steps = relocation.plan_relocation(
                 sys_dir, base_dir, manifest=m, drift=drift_obj, 
                 localappdata=localappdata, remap_ai_state=remap, 
-                now=seams.get("now")
+                now=seams.get("now"), copy_install_id=params.get("copy_install_id"),
             )
             out.extend(r_steps)
             
@@ -274,6 +285,10 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
         elif kind == "pack-venv":
             from core import pack_apply
             out.append(pack_apply.relocation_step(sys_dir, **params))
+
+        elif kind == "pack-copy-ownership":
+            from core import pack_apply
+            out.append(pack_apply.copy_ownership_step(sys_dir, **params))
 
         elif kind == "python-versions":
             from core import python_restore
@@ -822,6 +837,8 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
             from core import pack_apply
             if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
                 raise ValueError("Pack state changed; review a fresh relocation plan.")
+            if "pack_copy_install_id" in plan:
+                return pack_apply.prepare_copy_ownership(sys_dir, plan["pack_copy_install_id"])
         return {}
 
     try:

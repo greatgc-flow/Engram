@@ -26,6 +26,8 @@ For offline setup, get the ZIP for the version listed by Engram and verify it. R
 
 ContentFlow needs managed CPython 3.12. Local AI accepts 3.12, 3.13 or 3.14. If a compatible version is missing, run `engram python install 3.12` while online. For an offline install, put the exact Python archive requested by Engram in `<Engram root>\_sys\data\setup-files\python-archives`.
 
+Python auto-provisioning commits separately, so the runtime remains available for reuse if the pack install rolls back.
+
 ## Run a pack
 
 Use `contentflow` or `engram-ai` directly in an Engram terminal. In another PowerShell window, use the full path to the command. Replace `C:\Engram` with the folder containing `engram.cmd`.
