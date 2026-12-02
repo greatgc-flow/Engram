@@ -156,6 +156,11 @@ def _publishers(rows, *, releases, historical=False):
     return indexed
 
 
+def canonical_catalog_bytes(doc):
+    """Encode the exact catalog bytes covered by the detached signature."""
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+
+
 def verify_shipped_catalog(root, *, now):
     """Read only the release references covered by shipped policy and signature."""
     base = "defaults/packages/"
@@ -172,8 +177,7 @@ def verify_shipped_catalog(root, *, now):
     _require(sha256(raw).hexdigest() == trust["catalog_sha256"], "catalog digest does not match core policy")
     doc = _document(raw, _CATALOG_FIELDS, "invalid production catalog")
     _require(doc["fixture_only"] is False and doc["signing_key_id"] == trust["key_id"], "invalid production catalog")
-    canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
-    _require(raw == canonical.encode("ascii"), "catalog bytes are not canonical")
+    _require(raw == canonical_catalog_bytes(doc), "catalog bytes are not canonical")
     sequence, floor = doc["sequence"], trust["minimum_sequence"]
     _require(type(sequence) is int and type(floor) is int and 0 < floor <= sequence <= 2**53 - 1,
              "catalog sequence is stale or invalid")

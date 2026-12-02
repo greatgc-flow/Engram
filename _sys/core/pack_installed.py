@@ -131,6 +131,12 @@ def _inventory(members):
 def _release(root, reference):
     digest = reference["manifest_sha256"]
     raw = read_metadata(root, f"defaults/packages/manifests/{digest}.json", _MAX_METADATA)
+    return parse_release_manifest(raw, reference)
+
+
+def parse_release_manifest(raw, reference):
+    """Validate exact manifest bytes and their production catalog reference."""
+    digest = reference["manifest_sha256"]
     _require(sha256(raw).hexdigest() == digest, "release manifest digest does not match")
     doc = decode_metadata(raw)
     _require(type(doc) is dict and doc.keys() == _MANIFEST_FIELDS and doc["fixture_only"] is False

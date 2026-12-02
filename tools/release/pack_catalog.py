@@ -1,0 +1,178 @@
+"""Build and sign the shipped pack catalog on the owner's offline machine."""
+
+import argparse
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_sys"))
+from core import pack_installed, pack_update_catalog as catalog  # noqa: E402
+from core.python_registry import _plain  # noqa: E402
+
+_BASE = "defaults/packages/"
+_TRUST = _BASE + "update-trust.json"
+_CATALOG = _BASE + "update-catalog.json"
+_SIGNATURE = _BASE + "update-catalog.sig"
+_LIMIT = 65536
+
+
+def keygen(out, key_id):
+    catalog._require(catalog._matches(catalog._KEY_ID, key_id)
+                     and not catalog._WINDOWS_DEVICE.fullmatch(key_id.split(".", 1)[0]), "invalid key ID")
+    out.mkdir(parents=True, exist_ok=True)
+    private = out / f"{key_id}.key.pem"
+    public = out / f"{key_id}.pub.pem"
+    with ExitStack() as cleanup:
+        private.touch(mode=0o600, exist_ok=False)
+        cleanup.callback(private.unlink)
+        public.touch(exist_ok=False)
+        cleanup.callback(public.unlink)
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-aes-256-cbc", "-out", private], check=True)
+        subprocess.run(["openssl", "pkey", "-in", private, "-pubout", "-out", public], check=True)
+        cleanup.pop_all()
+    print(f"Copy {private} to an offline backup.")
+
+
+def _write(path, data):
+    with TemporaryDirectory(prefix=".pack-catalog-", dir=path.parent) as directory:
+        temp = Path(directory) / path.name
+        temp.write_bytes(data)
+        temp.replace(path)
+
+
+def _manifest_inputs(root, manifests, candidates, historical):
+    current = {row["manifest_sha256"]: row for row in candidates.values()}
+    retained = {row["manifest_sha256"]: row for row in historical.values()}
+    references = retained | current
+    catalog._require(all(references[row["manifest_sha256"]] == row
+                         for row in (*candidates.values(), *historical.values())),
+                     "manifest digest has conflicting release references")
+    catalog._require(manifests.is_dir(), "manifest input directory is missing")
+    inputs = {}
+    for path in sorted(manifests.glob("*.json")):
+        try:
+            raw = catalog.read_metadata(manifests, path.name, pack_installed._MAX_METADATA)
+            digest = sha256(raw).hexdigest()
+            catalog._require(digest in references, "manifest digest is absent from the draft and historical trust")
+            pack_installed.parse_release_manifest(raw, references[digest])
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        inputs[digest] = raw
+    catalog._require(current.keys() <= inputs.keys(), "draft references a missing input manifest")
+    for digest in retained.keys() - inputs.keys():
+        pack_installed._release(root, retained[digest])
+    return inputs
+
+
+def build(root, draft, manifests):
+    policy = catalog._document(catalog.read_metadata(root, _TRUST, _LIMIT),
+                               catalog._TRUST_FIELDS - {"catalog_sha256"}, "invalid core catalog trust policy",
+                               optional=("catalog_sha256", "installed_manifests"))
+    source = catalog.decode_metadata(catalog.read_metadata(draft.parent, draft.name, _LIMIT))
+    catalog._require(type(source) is dict and source.keys() == {"sequence", "expires_at", "releases"},
+                     "draft must contain sequence, expires_at and releases")
+    sequence, floor = source["sequence"], policy["minimum_sequence"]
+    catalog._require(type(sequence) is int and type(floor) is int and 0 < floor <= sequence <= 2**53 - 1,
+                     "catalog sequence is stale or invalid")
+    try:
+        previous = catalog.read_metadata(root, _CATALOG, _LIMIT)
+    except FileNotFoundError:
+        pass
+    else:
+        # Read the old sequence independently of the key being enrolled and its expiry.
+        old = catalog._document(previous, catalog._CATALOG_FIELDS, "invalid existing catalog")
+        catalog._require(old["fixture_only"] is False and type(old["sequence"]) is int
+                         and 0 < old["sequence"] <= 2**53 - 1, "invalid existing catalog sequence")
+        catalog._require(sequence > old["sequence"], "catalog sequence must exceed the existing catalog sequence")
+    catalog._require(datetime.now(timezone.utc) < catalog._expiry(source["expires_at"])
+                     <= catalog._expiry(policy["valid_until"]), "catalog has expired or outlasts core trust")
+    key_id = policy["key_id"]
+    catalog._require(catalog._matches(catalog._KEY_ID, key_id), "invalid core catalog key ID")
+    approved = catalog._publishers(policy["approved_publishers"], releases=False)
+    candidates = catalog._publishers(source["releases"], releases=True)
+    historical = catalog._publishers(policy.get("installed_manifests", []), releases=True, historical=True)
+    for scope, row in (*candidates.items(), *historical.items()):
+        catalog._require(approved.get(scope[:2], {}).get("publisher_key_id") == row["publisher_key_id"],
+                         "release publisher is not approved")
+
+    inputs = _manifest_inputs(root, manifests, candidates, historical)
+    raw = catalog.canonical_catalog_bytes(source | {"fixture_only": False, "schema_version": "1.0",
+                                                    "signing_key_id": key_id})
+    policy["catalog_sha256"] = sha256(raw).hexdigest()
+    trust_bytes = (json.dumps(policy, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("ascii")
+    catalog._require(len(raw) <= _LIMIT and len(trust_bytes) <= _LIMIT, "pack metadata exceeds its size limit")
+    if inputs:
+        _plain(root, _BASE + "manifests").mkdir(exist_ok=True)
+    for digest, manifest in inputs.items():
+        _write(_plain(root, f"{_BASE}manifests/{digest}.json"), manifest)
+    _write(_plain(root, _TRUST), trust_bytes)
+    _write(_plain(root, _CATALOG), raw)
+    print(f"Built catalog sequence {sequence} for {key_id}.")
+
+
+def sign(root, key, openssl):
+    raw = catalog.read_metadata(root, _CATALOG, _LIMIT)
+    with TemporaryDirectory(prefix="engram-pack-sign-") as directory:
+        message = Path(directory) / "message.bin"
+        signature = Path(directory) / "signature.bin"
+        message.write_bytes(catalog._DOMAIN + raw)
+        subprocess.run([openssl, "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", message, "-out", signature],
+                       check=True)
+        signed = signature.read_bytes()
+    catalog._require(len(signed) == 64, "invalid Ed25519 signature size from signing key")
+
+    target = _plain(root, _SIGNATURE)
+    try:
+        previous = catalog.read_metadata(root, _SIGNATURE, 64)
+    except FileNotFoundError:
+        previous = None
+    _write(target, signed)
+    try:
+        verified = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    except BaseException:
+        if previous is None:
+            target.unlink()
+        else:
+            _write(target, previous)
+        raise
+    print(f"Signed and verified catalog sequence {verified.sequence}.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    keys = commands.add_parser("keygen", help="generate an encrypted Ed25519 key and its public PEM")
+    keys.add_argument("--out", type=Path, required=True)
+    keys.add_argument("--key-id", required=True)
+    builder = commands.add_parser("build", help="build a production catalog and pin its digest")
+    builder.add_argument("--draft", type=Path, required=True)
+    builder.add_argument("--manifests", type=Path, required=True)
+    signer = commands.add_parser("sign", help="sign and verify with the shipped trust policy")
+    signer.add_argument("--key", type=Path, required=True)
+    signer.add_argument("--openssl", default="openssl", help="signing OpenSSL executable (default: openssl on PATH)")
+    for command in (builder, signer):
+        command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "keygen":
+            keygen(args.out, args.key_id)
+        else:
+            root = args.root.absolute()
+            if (root / "_sys").is_dir():
+                root /= "_sys"
+            if args.command == "build":
+                build(root, args.draft, args.manifests)
+            else:
+                sign(root, args.key, args.openssl)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"Pack catalog {args.command} failed: {exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
