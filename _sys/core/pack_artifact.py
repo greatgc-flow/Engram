@@ -1,0 +1,59 @@
+"""Acquire a verified pack archive before starting a lifecycle transaction."""
+import http.client
+import os
+import urllib.request
+
+from core.network_download import TransferSizeError, copy_exact, download_exact
+from core.pack_installed import ARTIFACT_CACHE, _archive_members, cached_artifact
+from core.pack_update_catalog import _ordinary, _require, read_metadata, validate_source_url
+from core.python_registry import _plain
+
+
+class _PackRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_source_url(newurl, redirect=True)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def ensure_artifact(root, release, *, source=None):
+    """Reuse a local archive, copy an explicit ZIP, or download the signed catalog URL."""
+    try:
+        path, _ = cached_artifact(root, release)
+    except (OSError, ValueError) as exc:
+        if source is None and release.source_url is None:
+            raise ValueError(f"{exc} (use --from PATH to supply the approved ZIP).") from exc
+    else:
+        return path
+
+    if source is None:
+        validate_source_url(release.source_url)
+    digest, size = release.artifact
+    relative = f"{ARTIFACT_CACHE}/{digest}.zip"
+    target = _plain(root, relative)
+    try:
+        _require(_ordinary(target), "pack archive cache is occupied by a non-file")
+    except FileNotFoundError:
+        pass
+    partial = _plain(root, relative + ".partial")
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    # Exclusive creation keeps concurrent acquisitions from writing or removing each other's partials.
+    stream = partial.open("xb")
+    try:
+        with stream:
+            if source is None:
+                download_exact(release.source_url, stream, size, redirects=_PackRedirect(), user_agent="Engram-Pack")
+            else:
+                with source.open("rb") as local:
+                    copy_exact(local, stream, size)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _archive_members(read_metadata(root, relative + ".partial", size), release)
+        partial.replace(target)
+    except BaseException as exc:
+        partial.unlink(missing_ok=True)
+        if isinstance(exc, TransferSizeError):
+            raise ValueError(f"Pack archive {exc}.") from exc
+        if source is None and isinstance(exc, (OSError, http.client.HTTPException)):
+            raise ValueError(f"Pack download failed ({type(exc).__name__}).") from exc
+        raise
+    return target

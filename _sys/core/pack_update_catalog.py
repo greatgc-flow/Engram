@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlsplit
 
 from core.python_registry import _plain
 
@@ -28,6 +29,9 @@ _DLL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}\.dll", re.IGNORECASE)
 _CATALOG_FIELDS = {"fixture_only", "schema_version", "sequence", "expires_at", "signing_key_id", "releases"}
 _PUBLISHER_FIELDS = {"package_id", "profile", "publisher_key_id"}
 _RELEASE_FIELDS = _PUBLISHER_FIELDS | {"manifest_sha256"}
+_RELEASE_OPTIONAL_FIELDS = {"source_url"}
+_SOURCE_PREFIX = "/greatgc-flow/ContentFlow/releases/download/"
+_SOURCE_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,24 @@ def _require(condition, message):
 
 def _matches(pattern, value):
     return type(value) is str and pattern.fullmatch(value) is not None
+
+
+def validate_source_url(url, *, redirect=False):
+    error = "invalid pack download redirect" if redirect else "invalid pack source_url"
+    _require(type(url) is str and url.startswith("https://") and all("!" <= char <= "~" for char in url)
+             and "\\" not in url and "#" not in url, error)
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(error) from exc
+    # Exact authorities also exclude credentials and explicit ports.
+    host = parts.netloc.lower()
+    if redirect:
+        _require(host in _SOURCE_HOSTS, error)
+    else:
+        path = unquote(parts.path)
+        _require(host == "github.com" and "?" not in url and parts.path.startswith(_SOURCE_PREFIX)
+                 and "\\" not in path and not {".", ".."}.intersection(path.split("/")), error)
 
 
 def _ordinary(path):
@@ -143,12 +165,15 @@ def _publishers(rows, *, releases, historical=False):
     indexed = {}
     for row in rows:
         fields = _RELEASE_FIELDS if releases else _PUBLISHER_FIELDS
-        _require(type(row) is dict and row.keys() == fields
+        optional = _RELEASE_OPTIONAL_FIELDS if releases and not historical else ()
+        _require(type(row) is dict and fields <= row.keys() <= fields.union(optional)
                  and _matches(_ID, row["package_id"]) and _matches(_ID, row["profile"])
                  and not _WINDOWS_DEVICE.fullmatch(row["package_id"])
                  and _matches(_KEY_ID, row["publisher_key_id"])
                  and (not releases or _matches(_SHA256, row["manifest_sha256"])),
                  "invalid shipped publisher entry")
+        if "source_url" in row:
+            validate_source_url(row["source_url"])
         scope = (row["package_id"], row["profile"])
         key = (*scope, row["manifest_sha256"]) if historical else scope
         _require(key not in indexed, "duplicate shipped publisher scope")

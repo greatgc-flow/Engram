@@ -315,6 +315,14 @@ def test_pack_action_help_works_without_setup(cmd_root, action):
     assert proc.returncode == 0 and proc.stdout == _text("pack")
 
 
+def test_pack_install_help_documents_download_and_offline_preview():
+    text = _text("pack")
+    assert "engram pack install NAME [--from PATH]" in text
+    assert "engram pack install contentflow\n" in text
+    assert "without writing or downloading" in text and "URL and size" in text
+    assert "Pack checks and previews never download archives." in _text("update")
+
+
 def test_pack_remove_help_documents_retention_and_preview():
     assert "engram pack remove NAME [--yes] [--dry-run]" in _text("pack")
     assert "Pack data stays in place and a later install reuses it." in _text("pack")

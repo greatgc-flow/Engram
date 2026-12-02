@@ -11,18 +11,18 @@ For standalone setup, media tools, models and first commands, see [Install and u
 
 ## List and install
 
-Open an Engram terminal. The first command shows the approved version and install status. Get the matching `contentflow-X.Y.Z.zip` or `ai-X.Y.Z.zip` and its companion files, then verify the ZIP before installing. [Pack downloads](https://github.com/greatgc-flow/ContentFlow/releases) · [Checksum steps](https://github.com/greatgc-flow/ContentFlow/blob/main/docs/INSTALL.md#download-and-verify)
-
-Run this example from the download folder. Replace `X.Y.Z` with the version listed by Engram.
+Open an Engram terminal. `engram pack list` shows each approved version and its install status. If the ZIP is missing locally, Engram downloads it from the URL in the signed catalog after you approve the install. The preview shows the URL and expected size for a download.
 
 ```powershell
 engram pack list
-engram pack install contentflow --from .\contentflow-X.Y.Z.zip --dry-run
-engram pack install contentflow --from .\contentflow-X.Y.Z.zip
+engram pack install contentflow --dry-run
+engram pack install contentflow
 contentflow brief preview
 ```
 
-For Local AI, use `engram pack install ai --from .\ai-X.Y.Z.zip`, then run `engram-ai --help`. Add `--yes` to an install to skip its confirmation prompt. Automatic ZIP download when you omit `--from` is **planned**.
+For Local AI, use `engram pack install ai`, then run `engram-ai --help`. Add `--yes` to skip the confirmation prompt.
+
+For offline setup, get the ZIP for the version listed by Engram and verify it. Run `engram pack install contentflow --from .\contentflow-X.Y.Z.zip` or `engram pack install ai --from .\ai-X.Y.Z.zip`. Use `--from` also when the catalog has no download URL for the release. [Pack downloads](https://github.com/greatgc-flow/ContentFlow/releases) · [Checksum steps](https://github.com/greatgc-flow/ContentFlow/blob/main/docs/INSTALL.md#download-and-verify)
 
 ContentFlow needs managed CPython 3.12. Local AI accepts 3.12, 3.13 or 3.14. If a compatible version is missing, run `engram python install 3.12` while online. For an offline install, put the exact Python archive requested by Engram in `<Engram root>\_sys\data\setup-files\python-archives`.
 
@@ -44,7 +44,9 @@ engram update --without-pack
 engram pack list
 ```
 
-Download and verify the new ZIP, then run the following in PowerShell. Set `$packZip` to your verified ZIP and `$packCache` to the folder under your Engram installation. Engram looks up the archive by its SHA-256 filename.
+Run `engram update --check` to preview compatible patch updates. For a patch with a download URL and no verified local archive, Engram reports “archive will be downloaded on confirm.” Close the app, then run `engram update` and approve the update.
+
+For an offline pack update or a release without a download URL, verify the new ZIP and put it in the pack cache. Set `$packZip` to your ZIP and `$packCache` to the folder under your Engram installation. Engram looks up the archive by its SHA-256 filename.
 
 ```powershell
 $packZip = 'C:\Downloads\contentflow-X.Y.Z.zip'
@@ -55,7 +57,7 @@ Copy-Item -LiteralPath $packZip -Destination (Join-Path $packCache "$hash.zip")
 engram update
 ```
 
-Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename. Engram applies compatible patch updates.
+Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
 
 ## Remove a pack and keep its data
 
@@ -71,4 +73,4 @@ Engram removes the launcher and keeps pack data under `<Engram root>\_sys\Conten
 
 ## Recover an interrupted install
 
-Run `engram repair --resume` and check the result with `engram pack list`. An unfinished first install rolls back. If the pack is absent, retry with the same verified ZIP. If Engram reports that recovery is still required, use `engram repair --help` for the available recovery options.
+Run `engram repair --resume` and check the result with `engram pack list`. An unfinished first install rolls back. If the pack is absent, retry the install. If Engram reports that recovery is still required, use `engram repair --help` for the available recovery options.

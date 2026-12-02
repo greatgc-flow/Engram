@@ -17,6 +17,7 @@ from subprocess import TimeoutExpired
 import time
 
 from core import env_manifest, env_ops, pack_launch, python_registry
+from core.pack_artifact import ensure_artifact
 from core.pack_installed import (_COMPAT_SLOTS, _MAX_METADATA, _REGISTRY, ACTIONABLE, Finding, _finding,
                                  _installed_reference, _ordinary_directory, _registry, _registry_bytes,
                                  _registry_entries, _release, _verify_owner, load_artifact, verify_program)
@@ -303,7 +304,7 @@ def _plan(root, catalog, finding, raw, op_id, now):
     owner, rows = _registry(root, catalog, raw)
     row = rows.get(finding.package)
     _require(row is not None and row["profile"] == finding.profile, "package registry changed")
-    observed = _finding(root, owner, row, catalog)
+    observed = _finding(root, owner, row, catalog, allow_download=False)
     _require(observed == finding and observed.installed_manifest == finding.installed_manifest
              and observed.candidate_manifest == finding.candidate_manifest,
              "package state changed; review a fresh update plan")
@@ -342,7 +343,7 @@ def _plan(root, catalog, finding, raw, op_id, now):
     return data | {"venv_rel": venv_rel, "had_venv": had_venv}, release, interpreter
 
 
-def apply(root, catalog, findings, raw, *, now, crash_after=None):
+def apply(root, catalog, findings, raw, *, now, allow_download=True, crash_after=None):
     """Apply actionable rows in order and stop at the first incomplete transaction."""
     pending = [finding for finding in findings if finding.state in ACTIONABLE]
     results = []
@@ -357,6 +358,9 @@ def apply(root, catalog, findings, raw, *, now, crash_after=None):
 
         action = "patch" if finding.state == "PATCH_CANDIDATE" else "restore"
         try:
+            if action == "patch" and allow_download:
+                reference = catalog.candidates[(finding.package, finding.profile)]
+                ensure_artifact(root, _release(root, reference))
             result = env_ops.execute(root, KIND, _steps(root, action, prepared), op_id=op_id,
                                      prepare=prepare, crash_after=crash_after)
         except (OSError, ValueError, TimeoutExpired, env_ops.JournalError) as exc:

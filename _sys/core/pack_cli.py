@@ -76,8 +76,8 @@ def run(ctx):
             result = pack_remove.remove(root, args.name, dry_run=args.dry_run, yes=args.yes,
                                         confirm=lambda name: _confirm(f"Remove {name} and retain its data"))
         else:
-            _require(args.source is not None, "To supply the release ZIP, use --from PATH.")
-            result = pack_install.install(root, args.name, python_cli._caller_directory() / args.source,
+            source = python_cli._caller_directory() / args.source if args.source is not None else None
+            result = pack_install.install(root, args.name, source,
                                           dry_run=args.dry_run, yes=args.yes,
                                           confirm=lambda label: _confirm(f"Install {label}"))
         if result["exit_code"]:

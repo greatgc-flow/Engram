@@ -49,7 +49,8 @@ def _manifest_inputs(root, manifests, candidates, historical):
     current = {row["manifest_sha256"]: row for row in candidates.values()}
     retained = {row["manifest_sha256"]: row for row in historical.values()}
     references = retained | current
-    catalog._require(all(references[row["manifest_sha256"]] == row
+    catalog._require(all(all(references[row["manifest_sha256"]][key] == row[key]
+                             for key in catalog._RELEASE_FIELDS)
                          for row in (*candidates.values(), *historical.values())),
                      "manifest digest has conflicting release references")
     catalog._require(manifests.is_dir(), "manifest input directory is missing")

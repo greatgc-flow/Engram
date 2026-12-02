@@ -27,11 +27,13 @@ def update_root(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "check_components", lambda *args: {})
     monkeypatch.setattr(version, "load_version_info", lambda *args: {"version": "3.11.13"})
     monkeypatch.setattr(version_resolver, "resolve_latest", lambda **kwargs: {"status": "ok"})
+    python_status = {"checked": True, "installed": None, "commands": [], "report_lines": []}
     monkeypatch.setattr(check_tool_updates, "run", lambda **kwargs: {
         "artifact_dir": "mock", "updates_discovered": [],
-        "python_status": {"checked": True, "installed": None, "commands": [], "report_lines": []},
+        "python_status": python_status,
     })
-    fake_repair = SimpleNamespace(update_env_main=lambda ctx, components: {"components": components})
+    fake_repair = SimpleNamespace(update_env_main=lambda ctx, components: {"components": components},
+                                  python_update_status=lambda *args, **kwargs: python_status)
     monkeypatch.setattr(import_module("core"), "repair", fake_repair, raising=False)
     return sys_dir
 

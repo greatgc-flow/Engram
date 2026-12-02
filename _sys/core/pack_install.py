@@ -1,4 +1,4 @@
-"""Install an approved Lite pack from a verified local release archive."""
+"""Install an approved Lite pack from a verified release archive."""
 from datetime import datetime, timezone
 from errno import ENOTEMPTY
 from hashlib import sha256
@@ -7,8 +7,9 @@ import re
 import subprocess
 
 from core import env_manifest, env_ops, pack_apply, pack_launch, python_cli, python_install, python_registry
-from core.pack_installed import (_archive_members, _idle, _ordinary_directory, _registry_bytes,
-                                 _registry_entries, _release, _verify_owner)
+from core.pack_artifact import ensure_artifact
+from core.pack_installed import (ARTIFACT_CACHE, _archive_members, _idle, _ordinary_directory, _registry_bytes,
+                                 _registry_entries, _release, _verify_owner, cached_artifact)
 from core.pack_update_catalog import _SHA256, _matches, _ordinary, _require, decode_metadata
 from core.pack_update_catalog import read_metadata, verify_shipped_catalog
 from core.python_registry import _plain
@@ -17,7 +18,6 @@ KIND = pack_apply.INSTALL_KIND
 BUILD = pack_apply.BUILD
 RECEIPT = "write-pack-ownership"
 _OP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-" + KIND + r"-[0-9a-f]{8}")
-_CACHE = "data/packages/artifacts"
 _RUNTIME_CACHE = "data/setup-files/python-archives"
 _EMPTY_SHA = sha256(b"").hexdigest()
 
@@ -83,7 +83,7 @@ def _read_archive(source, package, release):
     members = _archive_members(raw, release)
     _require(members.keys() == {_wheel_name(package, release), "runtime.lock"} and not members["runtime.lock"]
              and release.compatibility[1] == _EMPTY_SHA, "unsupported Lite pack archive or runtime.lock")
-    return raw, members
+    return members
 
 
 def _layout(package, manifest, op_id):
@@ -124,27 +124,6 @@ def _transition(owner, data):
     return wire
 
 
-def _cache_temp(root, op_id):
-    return _plain(root, f"{_CACHE}/.{op_id}.tmp")
-
-
-def _cache_archive(root, ctx, release, raw):
-    digest, size = release.artifact
-    relative = f"{_CACHE}/{digest}.zip"
-    target = _plain(root, relative)
-    if pack_apply._exists(target):
-        _require(_ordinary(target), "pack archive cache is occupied by a non-file")
-        if target.stat().st_size == size and read_metadata(root, relative, size) == raw:
-            return
-    scratch = _cache_temp(root, ctx.op_id)
-    scratch.parent.mkdir(parents=True, exist_ok=True)
-    with scratch.open("xb") as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(scratch, target)
-
-
 def _unlink_exact(path, text):
     if pack_apply._exists(path):
         raw = text.encode("ascii")
@@ -156,11 +135,11 @@ def _unlink_exact(path, text):
 def _steps(root, owner, prepared=None):
     def stage(ctx):
         release = prepared["release"]
-        _cache_archive(root, ctx, release, prepared["archive"])
         pack_apply._stage_generation(root, ctx.data, release, prepared["members"])
 
     def unstage(ctx):
-        _cache_temp(root, ctx.op_id).unlink(missing_ok=True)
+        # Older install journals could leave a cache temporary file during staging.
+        _plain(root, f"{ARTIFACT_CACHE}/.{ctx.op_id}.tmp").unlink(missing_ok=True)
         pack_apply._unstage_generation(root, ctx.data)
         if ctx.data["new_slot"]:
             slot = ctx.data["slot_rel"]
@@ -238,13 +217,12 @@ def _destination(root, package, release, op_id, *, retained):
     return data | {"new_slot": new_slot, "new_shim": new_shim}
 
 
-def install(root, package, source, *, dry_run, yes, confirm, crash_after=None):
+def install(root, package, source=None, *, dry_run, yes, confirm, crash_after=None):
     journal = _idle(root)
     catalog = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     reference = catalog.candidates.get((package, "lite"))
     _require(reference is not None, f"no approved Lite release for {package}")
     release = _release(root, reference)
-    _read_archive(source, package, release)
     before = _registry_bytes(root)
     owner = python_registry._installation(root)
     row = _registry_entries(owner, before, catalog).get(package) if before is not None else None
@@ -261,11 +239,23 @@ def install(root, package, source, *, dry_run, yes, confirm, crash_after=None):
     retained = row is not None
     op_id = env_ops.new_op_id(KIND)
     _destination(root, package, release, op_id, retained=retained)
-    label = f"{package} {release.version} from {source}"
+    label = f"{package} {release.version}"
+    try:
+        cached, _ = cached_artifact(root, release)
+    except (OSError, ValueError) as exc:
+        if source is not None:
+            _read_archive(source, package, release)
+            detail = f"{label} from {source}"
+        else:
+            _require(release.source_url is not None, f"{exc} (use --from PATH to supply the approved ZIP).")
+            detail = f"{label} and download {release.artifact[1]} bytes from {release.source_url}"
+    else:
+        detail = f"{label} from {cached}"
     if dry_run:
-        return {"exit_code": 0, "detail": f"Would install {label}"}
-    if not yes and not confirm(label):
+        return {"exit_code": 0, "detail": f"Would install {detail}"}
+    if not yes and not confirm(detail):
         return {"exit_code": 10, "detail": "Pack install declined. Use --yes for non-interactive installs."}
+    archive = ensure_artifact(root, release, source=source)
     _provision_python(root, package)
     prepared = {}
 
@@ -277,14 +267,14 @@ def install(root, package, source, *, dry_run, yes, confirm, crash_after=None):
         if retained:
             _verify_owner(root, owner, row)
         approved = _release(root, reference)
-        raw, members = _read_archive(source, package, approved)
+        members = _read_archive(_plain(root, archive.relative_to(root).as_posix()), package, approved)
         interpreter = _managed_python(root, package)
         _require(interpreter is not None, "compatible managed Python is missing")
         data = _destination(root, package, approved, op_id, retained=retained) | {
             "action": "install", "package": package, "profile": "lite", "manifest_sha256": approved.manifest_sha256,
             "before": before.decode("utf-8") if before is not None else None, "reuse": False, "retained": retained}
         data["after"] = _transition(owner, data)
-        prepared.update(release=approved, archive=raw, members=members, interpreter=interpreter)
+        prepared.update(release=approved, members=members, interpreter=interpreter)
         return data
 
     result = env_ops.execute(root, KIND, _steps(root, owner, prepared), op_id=op_id,

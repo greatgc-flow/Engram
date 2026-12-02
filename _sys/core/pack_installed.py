@@ -29,8 +29,9 @@ ACTIONABLE = {"PATCH_CANDIDATE", "PROGRAM_CHANGED"}
 _MANIFEST_FIELDS = {"fixture_only", "schema_version", "manager_protocol", "host", "package_id", "profile",
                     "signing_key_id", "version", "runtime_lock_sha256", "license_evidence_ref",
                     "workspace_schema", "artifact_sha256", "artifact_bytes", "members"}
-# Offline release archives are addressed by digest; the signed catalog binds that digest.
-ARTIFACT_DIRS = ("defaults/packages/artifacts", "data/packages/artifacts")
+# Release archives are addressed by digest; the signed catalog binds that digest.
+ARTIFACT_CACHE = "data/packages/artifacts"
+ARTIFACT_DIRS = ("defaults/packages/artifacts", ARTIFACT_CACHE)
 
 
 @dataclass(frozen=True)
@@ -42,13 +43,15 @@ class Finding:
     candidate: str = ""
     installed_manifest: str = field(default="", compare=False)
     candidate_manifest: str = field(default="", compare=False)
+    archive_download: bool = field(default=False, compare=False)
 
     def display(self):
         version = self.installed
         if self.candidate:
             version += " -> " + self.candidate
         suffix = f" ({version})" if version else ""
-        return f"{self.package}/{self.profile}: {self.state}{suffix}"
+        download = " (archive will be downloaded on confirm)" if self.archive_download else ""
+        return f"{self.package}/{self.profile}: {self.state}{suffix}{download}"
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class Release:
     directories: set[str]
     manifest_sha256: str
     artifact: tuple[str, int]
+    source_url: str | None = None
 
 
 def _generation(value):
@@ -165,21 +169,26 @@ def parse_release_manifest(raw, reference):
     compatibility = (doc["signing_key_id"], doc["runtime_lock_sha256"], doc["license_evidence_ref"],
                      doc["workspace_schema"])
     return Release(doc["version"], compatibility, *_inventory(doc["members"]), digest,
-                   (doc["artifact_sha256"], doc["artifact_bytes"]))
+                   (doc["artifact_sha256"], doc["artifact_bytes"]), reference.get("source_url"))
 
 
-def load_artifact(root, release):
-    """Return the exact program members from the first matching offline release archive."""
+def cached_artifact(root, release):
+    """Return the path and verified members of the first matching local release archive."""
     digest, size = release.artifact
     failure = ValueError("release archive is not available offline")
     for folder in ARTIFACT_DIRS:
         try:
-            return _archive_members(read_metadata(root, f"{folder}/{digest}.zip", size), release)
+            relative = f"{folder}/{digest}.zip"
+            return root / relative, _archive_members(read_metadata(root, relative, size), release)
         except FileNotFoundError:
             continue
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             failure = exc  # A damaged copy must not hide a valid one in the next folder.
     raise failure
+
+
+def load_artifact(root, release):
+    return cached_artifact(root, release)[1]
 
 
 def _archive_members(raw, release):
@@ -261,7 +270,7 @@ def _installed_reference(row, catalog):
     return reference
 
 
-def _finding(root, owner, row, catalog):
+def _finding(root, owner, row, catalog, *, allow_download=True):
     scope = (row["package_id"], row["profile"])
     slot = row["slot_rel"]
     try:
@@ -296,12 +305,15 @@ def _finding(root, owner, row, catalog):
     compatible = installed.compatibility == update.compatibility and new[:2] == old[:2] and new > old
     if not compatible:
         return Finding(*scope, "MIGRATION_REQUIRED", installed.version, update.version)
+    download = False
     try:
         load_artifact(root, update)
     except (OSError, ValueError):
-        return Finding(*scope, "ARTIFACT_UNVERIFIED", installed.version, update.version)
+        if not (allow_download and update.source_url):
+            return Finding(*scope, "ARTIFACT_UNVERIFIED", installed.version, update.version)
+        download = True
     return Finding(*scope, "PATCH_CANDIDATE", installed.version, update.version,
-                   installed_manifest=digest, candidate_manifest=update.manifest_sha256)
+                   installed_manifest=digest, candidate_manifest=update.manifest_sha256, archive_download=download)
 
 
 def _idle(root):
@@ -328,12 +340,12 @@ def _idle(root):
     return sha256(raw).digest()
 
 
-def inspect_installed(root, catalog):
+def inspect_installed(root, catalog, *, allow_download=True):
     """Return rows, the unresolved portion of this read-only check and the inspected registry bytes."""
     journal = _idle(root)
     raw = read_metadata(root, _REGISTRY, _MAX_METADATA)
     owner, rows = _registry(root, catalog, raw)
-    findings = [_finding(root, owner, rows[package], catalog) for package in sorted(rows)]
+    findings = [_finding(root, owner, rows[package], catalog, allow_download=allow_download) for package in sorted(rows)]
     for scope in sorted(catalog.candidates):
         package, _ = scope
         if package in rows:

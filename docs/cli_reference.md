@@ -187,7 +187,7 @@ See also:
 engram update - check for and apply updates
 
 Usage: engram update [--yes] [--check | --dry-run] [--refresh]
-                     [--only NAMES | --without-pack]
+                     [--only NAMES | --without-pack] [--offline]
        engram update --only python|venv|packages [options]
        engram update --only python-versions [--check | --dry-run | --yes]
                      [--offline] [--json]
@@ -197,10 +197,12 @@ Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
   Unscoped update includes managed app packs. It verifies the shipped
-  signed catalog, each installed program and its offline release archive.
-  Confirmed updates apply same-minor patches and restore changed programs,
-  one journal per pack. An interrupted pack change is finished when its
-  last step completed and rolled back otherwise. Unresolved packs appear
+  signed catalog, installed programs and available local release archives.
+  Confirmed same-minor patches download missing archives if the catalog
+  supplies a URL. Pack checks and previews never download archives.
+  Confirmed updates also restore changed programs, one journal per pack.
+  An interrupted pack change is finished when its last step completed and
+  rolled back otherwise. Unresolved packs appear
   under "Not checked".
   --without-pack excludes that scope from the unscoped update.
   Use --only packages for Python libraries in the managed venv.
@@ -314,8 +316,8 @@ Options:
                    Restore preflight and pip check remain mandatory.
   --json           With python, venv, packages or python-versions: print a
                    machine-readable result (default: off)
-  --offline        With --only python or python-versions: use only local
-                   files and metadata (default: off)
+  --offline        Use local files and metadata for --only python or
+                   python-versions. Skip pack downloads (default: off).
   -h, --help, /?   Show this help (default: off)
 
 Examples:
@@ -461,13 +463,14 @@ See also:
 engram pack - list, install or remove managed app packs
 
 Usage: engram pack list [--json]
-       engram pack install NAME --from PATH [--yes] [--dry-run]
+       engram pack install NAME [--from PATH] [--yes] [--dry-run]
        engram pack remove NAME [--yes] [--dry-run]
 
 Description:
   List releases in the signed catalog shipped with Engram and their local
   installation state. Install the approved Lite release for contentflow
-  or ai from its release ZIP. Install needs a compatible managed Python.
+  or ai. Engram reuses a verified local ZIP or downloads the signed catalog's
+  archive after confirmation. Install needs a compatible managed Python.
   For an already installed pack, use engram update to change its release.
   From the Engram folder, run bin\contentflow.cmd or bin\engram-ai.cmd.
   Remove deactivates the pack, removes its shim and moves program
@@ -477,16 +480,16 @@ Description:
 
 Options:
   NAME            Pack name (contentflow or ai)
-  --from PATH     Approved release ZIP (required for install; default: none)
+  --from PATH     Approved local ZIP for offline install (default: none)
   --json          Machine-readable list output (default: off)
   --yes           Skip confirmation (default: off)
-  --dry-run       Preview without writing (default: off); install verifies
-                  the ZIP
+  --dry-run       Preview without writing or downloading (default: off).
+                  Install checks the local ZIP or shows the URL and size.
   -h, --help, /?  Show this help (default: off)
 
 Examples:
   engram pack list --json
-  engram pack install contentflow --from contentflow-1.0.0.zip --dry-run
+  engram pack install contentflow
   engram pack install ai --from ai-1.0.0.zip --yes
   engram pack remove contentflow --dry-run
 
