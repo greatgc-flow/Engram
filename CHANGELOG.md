@@ -4,11 +4,11 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
-## [3.13.0] - Pending signing
+## [3.13.0] - 2026-12-03
 
 ### Added
 
-- Pending signing — ContentFlow Lite 0.2.0 and AI Lite 0.1.0, signed catalog sequence 2. The catalog pins the current pack archives and their GitHub release download URLs and retains the historical manifest for installed ContentFlow Lite 0.1.0.
+- ContentFlow Lite 0.2.0 and AI Lite 0.1.0, signed catalog sequence 2. The catalog pins the current pack archives and their GitHub release download URLs and retains the historical manifest for installed ContentFlow Lite 0.1.0.
 - Production pack catalog signing tooling generates keys, builds catalogs and self-verifies signatures. `tools/release/pack_catalog.py sign --passin-env NAME` reads the signing passphrase from an environment variable (#187).
 - `engram pack list`, `engram pack install` and `engram pack remove` manage optional Lite packs. First install verifies a ZIP from the signed catalog URL or a local ZIP supplied with `--from PATH` (#188).
 - Production pack trust uses the `pack-primary-2026` signing key and a static OpenSSL 3.5.10 verifier built from source in CI (`_sys/core/pack-verifier/openssl.exe`). The portable ZIP includes the verifier's Apache-2.0 license at `_sys/core/licenses/OpenSSL-LICENSE.txt` (#190).

@@ -33,7 +33,7 @@ def test_verify_repository_shipped_catalog():
         "https://github.com/greatgc-flow/ContentFlow/releases/download/contentflow-v0.2.0/contentflow-0.2.0.zip"
     )
     assert "5df102791022cf84bcc3d6b5092c7ee59883775a8da7fd89e38f582f9bfdd5f8" in str(verified.historical)
-    trust = json.loads((root / "_sys/defaults/packages/update-trust.json").read_text(encoding="utf-8"))
+    trust = json.loads((root / "defaults/packages/update-trust.json").read_text(encoding="utf-8"))
     assert trust["minimum_sequence"] == 2
     assert verified.candidates["ai", "lite"]["source_url"] == (
         "https://github.com/greatgc-flow/ContentFlow/releases/download/ai-v0.1.0/ai-0.1.0.zip"
