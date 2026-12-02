@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from core import env_manifest, env_ops, pack_apply, pack_launch, python_cli, python_install, python_registry
-from core.pack_artifact import ensure_artifact
+from core.pack_artifact import ensure_artifact, validate_artifact_source
 from core.pack_installed import (ARTIFACT_CACHE, _archive_members, _idle, _ordinary_directory, _registry_bytes,
                                  _registry_entries, _release, _verify_owner, cached_artifact)
 from core.pack_update_catalog import _SHA256, _matches, _ordinary, _require, decode_metadata
@@ -218,6 +218,7 @@ def _destination(root, package, release, op_id, *, retained):
 
 
 def install(root, package, source=None, *, dry_run, yes, confirm, crash_after=None):
+    source = validate_artifact_source(root, source)
     journal = _idle(root)
     catalog = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     reference = catalog.candidates.get((package, "lite"))

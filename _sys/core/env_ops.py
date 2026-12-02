@@ -5,7 +5,7 @@ import datetime
 import uuid
 import os
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 JOURNAL_FILENAME = "env-op.journal.jsonl"
@@ -22,6 +22,7 @@ class OpContext:
     kind: str
     paths: dict[str, Path]
     data: dict
+    intent: dict = field(default_factory=dict)
 
 @dataclass
 class Step:
@@ -135,6 +136,7 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
     paths = {}
     planned_posts = []
     data = {}
+    intent = {}
 
     for r in records:
         if isinstance(r.get("data"), dict):
@@ -146,6 +148,8 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
                 op_id = r["op_id"]
             if "kind" in r:
                 kind = r["kind"]
+        elif evt == "DATA" and "intent" in r:
+            intent = r["intent"]
         elif evt == "PATHS":
             paths = r.get("paths", {})
             if "op_id" in r:
@@ -162,7 +166,7 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
 
     pending_post = [p for p in planned_posts if steps.get(p) != "done"]
 
-    return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data}
+    return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
 
 def active_journal(sys_dir: Path | str) -> Optional[dict]:
     records = read_journal(sys_dir)
@@ -205,12 +209,16 @@ def _rotate_journal(jpath: Path, old_op_id: str):
         except OSError:
             pass
 
+def _encode_record(seq, ts, event, **fields):
+    record = {"seq": seq, "ts": ts, "event": event, **fields}
+    record["crc"] = _compute_crc(record)
+    return (json.dumps(record, separators=(',', ':')) + "\n").encode("utf-8")
+
+
 def _append_record_fn(jpath: Path, seq_box: list[int], now_fn: Callable[[], str]):
     def append_record(event: str, **kwargs):
         seq_box[0] += 1
-        record = {"seq": seq_box[0], "ts": now_fn(), "event": event, **kwargs}
-        record["crc"] = _compute_crc(record)
-        line = (json.dumps(record, separators=(',', ':')) + "\n").encode("utf-8")
+        line = _encode_record(seq_box[0], now_fn(), event, **kwargs)
         with open(jpath, "ab") as f:
             f.write(line)
             f.flush()
@@ -288,7 +296,9 @@ def execute(
     sys_dir: Path | str, kind: str, steps: list[Step], *, paths: Optional[dict[str, Path]] = None,
     op_id: Optional[str] = None, now: Callable[[], str] = utc_now, crash_after: Optional[str] = None,
     lock_probe=None, initial_data: Optional[dict] = None,
-    prepare: Optional[Callable[[], dict]] = None
+    prepare: Optional[Callable[[], dict]] = None,
+    prepare_once: Optional[Callable[[], dict]] = None,
+    journal_limit: Optional[int] = None,
 ) -> dict:
     sys_dir = Path(sys_dir)
     jpath = journal_path(sys_dir)
@@ -313,23 +323,40 @@ def execute(
         data = initial_data or {}
         if prepare is not None:
             data = {**data, **prepare()}
+        # Immutable recovery images only belong in the initial DATA record.
+        intent = prepare_once() if prepare_once is not None else {}
+        group_a = [s for s in steps if s.group == "A"]
+        group_b = [s for s in steps if s.group == "B"]
+        opening = [("PHASE", {"name": "PLANNED", "op_id": op_id, "kind": kind}),
+                   ("PATHS", {"paths": {k: str(v) for k, v in paths.items()}})]
+        if data or intent:
+            opening.append(("DATA", {"data": data, **({"intent": intent} if intent else {})}))
+        opening += [("POSTS", {"names": [s.name for s in group_b]}), ("PHASE", {"name": "STEPS_RUNNING"})]
+
+        if journal_limit is not None:
+            def planned_steps(event, group):
+                for step in group:
+                    yield event, {"name": step.name, "state": "started"}
+                    yield event, {"name": step.name, "state": "done", "data": data}
+
+            records = [*opening, *planned_steps("STEP", group_a), ("PHASE", {"name": "COMMITTED"}),
+                       *planned_steps("POST", group_b)]
+            timestamp = now()
+            size = sum(len(_encode_record(seq, timestamp, event, **fields))
+                       for seq, (event, fields) in enumerate(records, 1))
+            if size > journal_limit:
+                raise ValueError(f"Operation journal needs {size} bytes and exceeds the {journal_limit}-byte limit.")
+
         if jpath.exists():
             _rotate_journal(jpath, _peek_op_id(sys_dir))
         _truncate_torn_tail(jpath)
 
-        ctx = OpContext(sys_dir, op_id, kind, paths, data)
+        ctx = OpContext(sys_dir, op_id, kind, paths, data, intent)
         seq = [0]
         append_record = _append_record_fn(jpath, seq, now)
 
-        append_record("PHASE", name="PLANNED", op_id=op_id, kind=kind)
-        append_record("PATHS", paths={k: str(v) for k, v in paths.items()})
-        if data:
-            append_record("DATA", data=data)
-
-        group_a = [s for s in steps if s.group == "A"]
-        group_b = [s for s in steps if s.group == "B"]
-        append_record("POSTS", names=[s.name for s in group_b])
-        append_record("PHASE", name="STEPS_RUNNING")
+        for event, fields in opening:
+            append_record(event, **fields)
 
         started_a = []
         steps_state = {}
@@ -412,7 +439,7 @@ def resume(
         steps = steps_for(active)
         _verify_plan_identity(records, steps, op_id)
 
-        ctx = OpContext(sys_dir, op_id, kind, {k: Path(v) for k, v in paths_dict.items()}, {})
+        ctx = OpContext(sys_dir, op_id, kind, {k: Path(v) for k, v in paths_dict.items()}, {}, active["intent"])
         seq = [0]
         for r in records:
             seq[0] = max(seq[0], r.get("seq", 0))
@@ -520,7 +547,7 @@ def rollback(
         steps = steps_for(active)
         _verify_plan_identity(records, steps, op_id)
 
-        ctx = OpContext(sys_dir, op_id, kind, {k: Path(v) for k, v in paths_dict.items()}, {})
+        ctx = OpContext(sys_dir, op_id, kind, {k: Path(v) for k, v in paths_dict.items()}, {}, active["intent"])
         seq = [0]
         for r in records:
             seq[0] = max(seq[0], r.get("seq", 0))

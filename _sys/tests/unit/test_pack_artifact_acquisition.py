@@ -112,6 +112,23 @@ def test_explicit_archive_is_copied_offline(update_root, online_release, monkeyp
     assert not calls and not archive.with_suffix(".zip.partial").exists()
 
 
+@pytest.mark.parametrize("folder, suffix", [
+    ("data/packages/artifacts", ".zip.partial"),
+    ("data/packages/artifacts", ".zip"),
+    ("defaults/packages/artifacts/nested", ".zip"),
+])
+def test_install_from_artifact_directory_refuses_and_keeps_source(update_root, online_release, folder, suffix):
+    release, archive = online_release
+    raw = archive.read_bytes()
+    source = update_root / folder / (release.artifact[0] + suffix)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(raw)
+    result = pack_cli.run({"sys_dir": update_root,
+                           "args": ["install", "contentflow", "--from", str(source), "--yes"]})
+    assert result["exit_code"] == 1 and "outside Engram's pack artifact directories" in result["detail"]
+    assert source.read_bytes() == raw
+
+
 @pytest.mark.parametrize("failure, message", [("oversize", "exceeded the published size"),
                                               ("short", "ended early"),
                                               ("digest", "archive digest differs"),

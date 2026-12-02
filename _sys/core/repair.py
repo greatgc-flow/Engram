@@ -160,9 +160,12 @@ def build_plan(
         pack_relocation = {"pack_relocation": (digest, pack_specs)}
         spec.extend(pack_specs)
         summary.extend(f"Rebuild pack venv offline for {item['params']['package']}" for item in pack_specs)
-        if copy_root and digest is not None:
-            copy_install_id = env_manifest.new_install_id()
-            pack_relocation["pack_copy_install_id"] = copy_install_id
+        if copy_root:
+            has_python_registry = pack_apply._exists(python_registry.registry_path(sys_dir))
+            pack_relocation["copy_has_python_registry"] = has_python_registry
+            if digest is not None or has_python_registry:
+                copy_install_id = env_manifest.new_install_id()
+                pack_relocation["pack_copy_install_id"] = copy_install_id
     if manifest_status in ("absent", "corrupt") and not moved:
         # When the root moved, the relocation plan writes the manifest itself (write-manifest step).
         if only is None or "manifest" in only:
@@ -217,7 +220,7 @@ def build_plan(
     if copy_install_id is not None:
         spec.append({"kind": "pack-copy-ownership", "name": "rebind-pack-copy", "group": "A",
                      "params": {"new_id": copy_install_id}})
-        summary.append("Rebind copied pack and managed Python ownership")
+        summary.append("Rebind copied registry ownership")
 
     steps = steps_from_spec(sys_dir, base_dir, spec, **seams)
     
@@ -832,18 +835,25 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         return _handoff_result(sys_dir, plan["kind"])
     op_id = env_ops.new_op_id(plan["kind"])
     paths = python_manager.allocate_paths(sys_dir, op_id, env_ops.utc_now)
+    copy_install_id = plan.get("pack_copy_install_id")
+
     def prepare():
-        if "pack_relocation" in plan:
-            from core import pack_apply
-            if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
-                raise ValueError("Pack state changed; review a fresh relocation plan.")
-            if "pack_copy_install_id" in plan:
-                return pack_apply.prepare_copy_ownership(sys_dir, plan["pack_copy_install_id"])
+        from core import pack_apply
+        if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
+            raise ValueError("Pack state changed; review a fresh relocation plan.")
+        if "copy_has_python_registry" in plan:
+            if pack_apply._exists(python_registry.registry_path(sys_dir)) != plan["copy_has_python_registry"]:
+                raise ValueError("Python registry changed; review a fresh relocation plan.")
+            if copy_install_id is not None:
+                return pack_apply.prepare_copy_ownership(sys_dir, copy_install_id)
         return {}
 
     try:
+        from core.pack_installed import _MAX_METADATA
         res = env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
-                              initial_data={"spec": plan["spec"]}, prepare=prepare if "pack_relocation" in plan else None)
+                              initial_data={"spec": plan["spec"]},
+                              prepare_once=prepare if "pack_relocation" in plan else None,
+                              journal_limit=_MAX_METADATA if copy_install_id is not None else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}
     except (OSError, ValueError) as exc:

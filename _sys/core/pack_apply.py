@@ -233,10 +233,12 @@ def prepare_copy_ownership(root, new_id):
     """Capture ownership before-images under the repair lock, before rebuilding venvs."""
     owner = python_registry._installation(root)
     raw = _registry_bytes(root)
-    receipts = {package: _verify_owner(root, owner, row).decode("utf-8")
-                for package, row in _registry_entries(owner, raw).items()}
     runtime = python_registry._read(root)
-    images = {"owner": owner, "registry": raw.decode("utf-8"), "receipts": receipts}
+    images = {"owner": owner}
+    if raw is not None:
+        images["registry"] = raw.decode("utf-8")
+        images["receipts"] = {package: _verify_owner(root, owner, row).decode("utf-8")
+                              for package, row in _registry_entries(owner, raw).items()}
     if runtime is not None:
         document = python_registry._decode(root, runtime)
         document.update(installation_id=new_id, revision=document["revision"] + 1)
@@ -248,13 +250,8 @@ def copy_ownership_step(root, *, new_id):
     """Rebind the copied registries and receipts with replayable, atomic file writes."""
     python_registry._identifier(new_id)
 
-    def reconcile(ctx, *, undo=False):
-        images = ctx.data["pack_copy_ownership"]
-        before = images["registry"]
+    def rebind_receipts(images, before, owner, undo):
         raw = before.encode("utf-8")
-        owner = images["owner"]
-        _require(python_registry._installation(root) == owner and new_id != owner,
-                 "copy installation identity changed during relocation")
         rows = _registry_entries(owner, raw)
         document = decode_metadata(raw)
         document.update(installation_id=new_id, revision=document["revision"] + 1)
@@ -271,9 +268,20 @@ def copy_ownership_step(root, *, new_id):
             if current != target:
                 env_manifest._atomic_write_text(_plain(root, relative), target.decode("utf-8"))
             row["ownership_receipt_sha256"] = sha256(new).hexdigest()
+        return _wire(document)
+
+    def reconcile(ctx, *, undo=False):
+        images = ctx.intent.get("pack_copy_ownership") or ctx.data["pack_copy_ownership"]
+        owner = images["owner"]
+        _require(python_registry._installation(root) == owner and new_id != owner,
+                 "copy installation identity changed during relocation")
+        before = images.get("registry")
+        if before is not None:
+            after = rebind_receipts(images, before, owner, undo)
         if "python" in images:
             python_registry._reconcile(ctx, images["python"], undo=undo)
-        _reconcile(root, before, _wire(document), undo=undo)
+        if before is not None:
+            _reconcile(root, before, after, undo=undo)
 
     return env_ops.Step("rebind-pack-copy", reconcile, undo=lambda ctx: reconcile(ctx, undo=True))
 

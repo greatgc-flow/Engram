@@ -1,11 +1,12 @@
 """Acquire a verified pack archive before starting a lifecycle transaction."""
 import http.client
 import os
+from pathlib import Path
 import urllib.request
 
 from core import env_lock
 from core.network_download import TransferSizeError, copy_exact, download_exact
-from core.pack_installed import ARTIFACT_CACHE, _archive_members, cached_artifact
+from core.pack_installed import ARTIFACT_CACHE, ARTIFACT_DIRS, _archive_members, cached_artifact
 from core.pack_update_catalog import _ordinary, _require, read_metadata, validate_source_url
 from core.python_registry import _plain
 
@@ -16,8 +17,21 @@ class _PackRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def validate_artifact_source(root, source):
+    if source is None:
+        return None
+    supplied = Path(os.path.abspath(source))
+    resolved = Path(source).resolve()
+    for folder in ARTIFACT_DIRS:
+        artifact_dir = Path(os.path.abspath(root / folder))
+        _require(not supplied.is_relative_to(artifact_dir) and not resolved.is_relative_to(artifact_dir.resolve()),
+                 "--from must point outside Engram's pack artifact directories")
+    return resolved
+
+
 def ensure_artifact(root, release, *, source=None):
     """Reuse a local archive, copy an explicit ZIP, or download the signed catalog URL."""
+    source = validate_artifact_source(root, source)
     try:
         path, _ = cached_artifact(root, release)
     except (OSError, ValueError) as exc:
