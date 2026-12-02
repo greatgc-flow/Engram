@@ -785,6 +785,8 @@ See also:
   engram doctor      what is wrong, read-only
 ```
 
+With `--offline`, every venv restore pip install uses `--no-index` and virtualenv does not download, so the baseline wheels (including PeerHub and its dependencies) must already be in your configured pip source (for example `PIP_FIND_LINKS`). If a baseline package was an editable checkout whose source folder is gone, repair installs its pinned PyPI version and prints a warning.
+
 #### engram relocate
 
 ```text

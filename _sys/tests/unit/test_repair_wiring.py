@@ -175,6 +175,23 @@ def test_all_packages_adds_requested_non_editable_packages(tmp_path):
     assert {"filelock", "psutil", "pydantic", "pywinpty"} <= names
 
 
+@pytest.mark.parametrize("offline", [True, False])
+def test_repair_offline_flag_reaches_the_venv_rebuild_installs(tmp_path, monkeypatch, offline):
+    from core import env_manifest
+    monkeypatch.setattr(env_manifest, "read_manifest", lambda sys_dir: SimpleNamespace(data={}))
+    sys_dir = _tree(tmp_path)
+    calls = []
+    spec = [{"name": "repair-venv", "group": "A", "kind": "venv",
+             "params": {"offline": offline, "findings": [{"name": "venv_interpreter", "level": "error"}]}}]
+    steps = repair.steps_from_spec(sys_dir, tmp_path, spec, runner=lambda argv, t: calls.append(argv) or (0, ""))
+    ctx = env_ops.OpContext(sys_dir, "op", "repair", {}, {"snapshot": {"packages": []}})
+    for name in ("create-venv", "restore-packages"):
+        next(s for s in steps if s.name == name).do(ctx)
+    assert ("--no-download" in next(c for c in calls if "virtualenv" in c)) == offline
+    installs = [c for c in calls if c[1:4] == ["-m", "pip", "install"]]
+    assert installs and all(("--no-index" in c) == offline for c in installs)
+
+
 def test_upgrade_packages_skips_pip_when_nothing_is_left_to_upgrade(tmp_path, monkeypatch):
     from core import venv_manager
     sys_dir = _tree(tmp_path)

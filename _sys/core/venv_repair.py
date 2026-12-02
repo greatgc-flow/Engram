@@ -7,7 +7,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
-from core.baseline_packages import BASELINE_PACKAGES
+from core.baseline_packages import BASELINE_PACKAGES, runtime_pins
 from core.env_ops import Step, OpContext
 from core.venv_manager import sanitize_url, interpreter_file_set, hash_files, default_runner
 
@@ -205,15 +205,33 @@ def baseline_restore_specs(snapshot: dict) -> list[str]:
     """T1 requirements: snapshot-pinned baseline packages plus any baseline package the snapshot lacks.
 
     A snapshot taken before a package joined the baseline still gets it installed, unpinned. A baseline package
-    the snapshot records as editable is never replaced by a PyPI install; it is restored from its source (T3).
+    the snapshot records as editable is restored from its source (T3), never from PyPI, unless that source no
+    longer exists: then its baseline pin is installed instead (see ``baseline_restore_warnings``).
     """
-    baseline = list(restore_packages_step_data(snapshot)["t1"])
+    plan = restore_packages_step_data(snapshot)
+    baseline = list(plan["t1"])
+    skipped = {_dist_key(name) for name in plan["skipped_editable"]}
     present = {_dist_key(spec) for spec in baseline}
-    present |= {_dist_key(p.get("name", "")) for p in snapshot.get("packages", []) if p.get("editable")}
+    present |= {_dist_key(p.get("name", "")) for p in snapshot.get("packages", []) if p.get("editable")} - skipped
     for spec, _ in sorted(BASELINE_PACKAGES):
-        if _dist_key(spec) not in present:
-            baseline.append(spec)
+        key = _dist_key(spec)
+        if key not in present:
+            baseline.append(_baseline_pin(spec) if key in skipped else spec)
     return baseline
+
+
+def _baseline_pin(spec: str) -> str:
+    try:
+        return runtime_pins().get(_dist_key(spec), spec)
+    except ValueError:
+        return spec
+
+
+def baseline_restore_warnings(snapshot: dict) -> list[str]:
+    """One warning per baseline package whose editable source is gone and which falls back to its PyPI pin."""
+    skipped = {_dist_key(name) for name in restore_packages_step_data(snapshot)["skipped_editable"]}
+    return [f"editable source missing; installed pinned {_baseline_pin(spec)}"
+            for spec, _ in sorted(BASELINE_PACKAGES) if _dist_key(spec) in skipped]
 
 
 def restore_packages_step_data(snapshot: dict, *, wheelhouse: Path | None = None) -> dict:
@@ -388,7 +406,7 @@ def plan_pip_leftover_quarantine(sys_dir: Path, pip_candidates: list | None = No
     return steps
 
 
-def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = None, runner: Runner = default_runner, allow_rebuild: bool = True, pip_candidates: list | None = None) -> list:
+def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = None, runner: Runner = default_runner, allow_rebuild: bool = True, pip_candidates: list | None = None, offline: bool = False) -> list:
     findings_by_name = {f["name"]: f for f in findings}
     
     rebuild = False
@@ -434,7 +452,10 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
         def do_create(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
             managed_python = ctx.sys_dir / "env" / "python" / "python.exe"
-            rc, out = runner([str(managed_python), "-m", "virtualenv", str(venv_dir)], 60.0)
+            create = [str(managed_python), "-m", "virtualenv"]
+            if offline:
+                create += ["--no-download", "--no-periodic-update"]
+            rc, out = runner(create + [str(venv_dir)], 60.0)
             if rc != 0:
                 raise RuntimeError(f"venv creation failed: {out}")
                 
@@ -455,26 +476,32 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
             plan = restore_packages_step_data(snapshot)
             venv_python = ctx.sys_dir / "env" / "venv" / "Scripts" / "python.exe"
             
+            pip_install = [str(venv_python), "-m", "pip", "install"] + (["--no-index"] if offline else [])
+
             baseline = baseline_restore_specs(snapshot)
+            warnings = baseline_restore_warnings(snapshot)
+            ctx.data["restore_warnings"] = warnings
+            for warning in warnings:
+                print(f"  [Warning] {warning}")
             if baseline:
-                rc, out = runner([str(venv_python), "-m", "pip", "install"] + baseline, 120.0)
+                rc, out = runner(pip_install + baseline, 120.0)
                 if rc != 0: raise RuntimeError(f"T1 baseline install failed: {out}")
-                
+
             if plan["t2"]:
                 import tempfile
                 fd, c_path = tempfile.mkstemp(suffix=".txt", text=True)
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8") as f:
                         f.write(plan["constraints_text"])
-                    rc, out = runner([str(venv_python), "-m", "pip", "install", "-c", c_path] + plan["t2"], 300.0)
+                    rc, out = runner(pip_install + ["-c", c_path] + plan["t2"], 300.0)
                     if rc != 0:
                         for pkg in plan["t2"]:
-                            runner([str(venv_python), "-m", "pip", "install", pkg], 60.0)
+                            runner(pip_install + [pkg], 60.0)
                 finally:
                     os.remove(c_path)
-                    
+
             for path in plan["t3"]:
-                rc, out = runner([str(venv_python), "-m", "pip", "install", "-e", path, "--force-reinstall"], 120.0)
+                rc, out = runner(pip_install + ["-e", path, "--force-reinstall"], 120.0)
                 if rc:
                     raise RuntimeError(f"editable package restore failed: {out}")
                 

@@ -195,6 +195,7 @@ def build_plan(
                 "kind": "venv",
                 "params": {
                     "allow_rebuild": allow_rebuild,
+                    "offline": offline,
                     "pip_candidates": [r["leftover"] for r in venv_manager.pip_leftovers(
                         sys_dir / "env" / "venv" / "Lib" / "site-packages") if r["removable"]],
                     "findings": findings
@@ -209,6 +210,7 @@ def build_plan(
                 "kind": "venv",
                 "params": {
                     "allow_rebuild": allow_rebuild,
+                    "offline": offline,
                     "pip_candidates": [r["leftover"] for r in venv_manager.pip_leftovers(
                         sys_dir / "env" / "venv" / "Lib" / "site-packages") if r["removable"]],
                     "findings": findings or [{"name": "console_scripts", "level": "warning",
@@ -277,7 +279,7 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
             m = env_manifest.read_manifest(sys_dir).data
             v_steps = venv_repair.plan_venv_repair(
                 sys_dir, findings, manifest=m, runner=runner, allow_rebuild=allow_rebuild,
-                pip_candidates=params.get("pip_candidates")
+                pip_candidates=params.get("pip_candidates"), offline=params.get("offline", False)
             )
             out.extend(v_steps)
             
@@ -961,7 +963,8 @@ def update_env_main(ctx: dict, only: set[str]) -> dict:
         if "venv" in only:
             spec.append({
                 "name": "repair-venv", "group": "A", "kind": "venv", 
-                "params": {"allow_rebuild": True, "findings": d.get("findings", [])}
+                "params": {"allow_rebuild": True, "findings": d.get("findings", []),
+                           "offline": getattr(cli_args, "offline", False)}
             })
             summary.append("Refresh venv")
             

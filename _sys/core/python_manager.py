@@ -816,6 +816,9 @@ def plan_python_update(
             return runner(command + arguments, timeout)
 
         baseline = baseline_install_specs(snapshot)
+        ctx.data["restore_warnings"] = venv_repair.baseline_restore_warnings(snapshot)
+        for warning in ctx.data["restore_warnings"]:
+            print(f"  [Warning] {warning}")
         if baseline:
             rc, output = install(baseline, 120.0)
             if rc != 0:

@@ -4,6 +4,7 @@ import ntpath
 import pytest
 import shutil
 import json
+import urllib.request
 from pathlib import Path
 
 # Fallback in case core.env_ops doesn't exist during test discovery
@@ -30,6 +31,7 @@ from core.venv_repair import (
     regenerate_console_scripts,
     plan_venv_repair,
     restore_packages_step_data,
+    baseline_restore_warnings,
     rebase_path
 )
 
@@ -191,6 +193,52 @@ def test_editable_baseline_package_is_restored_from_source_never_from_pypi(tmp_p
     specs = python_manager.baseline_install_specs(snapshot)
     assert not [s for s in specs if s.lower().startswith("peerhub")]
     assert {"filelock", "pywinpty", "pydantic", "psutil==7.0"} <= set(specs)
+
+
+def test_missing_editable_baseline_source_falls_back_to_the_pinned_version_with_a_warning(tmp_path, capsys):
+    from core import python_manager
+    from core.baseline_packages import runtime_pins
+    snapshot = {"packages": [
+        {"name": "peerhub", "version": "0.31.0.dev0", "editable": True, "editable_url": "file:///D:/does/not/exist"},
+        {"name": "psutil", "version": "7.0"},
+    ]}
+    pin = runtime_pins()["peerhub"]
+    assert pin in python_manager.baseline_install_specs(snapshot)
+    assert baseline_restore_warnings(snapshot) == [f"editable source missing; installed pinned {pin}"]
+    runner = FakeRunner()
+    steps = plan_venv_repair(tmp_path / "_sys", [{"name": "venv_interpreter", "level": "error"}], runner=runner)
+    ctx = OpContext(tmp_path / "_sys", "op", "repair", {}, {"snapshot": snapshot})
+    next(s for s in steps if s.name == "restore-packages").do(ctx)
+    assert pin in runner.calls[0] and ctx.data["restore_warnings"] == baseline_restore_warnings(snapshot)
+    assert f"[Warning] editable source missing; installed pinned {pin}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_offline_rebuild_never_uses_an_index_or_downloads_seeds(tmp_path, offline):
+    snapshot = {"packages": [
+        {"name": "psutil", "version": "7.0"},
+        {"name": "pytest", "version": "7.0", "requested": True},
+        {"name": "my-pkg", "editable": True,
+         "editable_url": "file:///" + urllib.request.pathname2url(str(tmp_path)).lstrip("/")},
+    ]}
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        # The constrained batch of requested packages fails, forcing the one-by-one fallback installs.
+        return (1, "boom") if "-c" in argv else (0, "")
+
+    sys_dir = tmp_path / "_sys"
+    steps = plan_venv_repair(sys_dir, [{"name": "venv_interpreter", "level": "error"}], runner=runner, offline=offline)
+    ctx = OpContext(sys_dir, "op", "repair", {}, {"snapshot": snapshot})
+    for name in ("create-venv", "restore-packages"):
+        next(s for s in steps if s.name == name).do(ctx)
+    create = next(c for c in calls if "virtualenv" in c)
+    installs = [c for c in calls if c[1:4] == ["-m", "pip", "install"]]
+    assert len(installs) == 4  # baseline, requested batch (fails), its one-by-one fallback, editable source
+    assert ("--no-download" in create) == offline
+    assert all(("--no-index" in c) == offline for c in installs)
+    assert any("peerhub" in c for c in installs) and any("-e" in c for c in installs)
 
 
 def test_rebuild_installs_baseline_packages_missing_from_an_old_snapshot(tmp_path):
