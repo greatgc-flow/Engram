@@ -464,6 +464,7 @@ engram pack - list, install or remove managed app packs
 
 Usage: engram pack list [--json]
        engram pack install NAME [--from PATH] [--yes] [--dry-run]
+       engram pack install NAME --verify-only --from PATH
        engram pack remove NAME [--yes] [--dry-run]
 
 Description:
@@ -473,7 +474,11 @@ Description:
   archive after confirmation. Install needs a compatible managed Python.
   Python auto-provisioning commits separately, so the runtime remains
   available for reuse if the pack install rolls back.
-  For an already installed pack, use engram update to change its release.
+  Use engram update for compatible patches. For MIGRATION_REQUIRED,
+  download the ZIP using the displayed URL, size and SHA-256. Verify it
+  with --verify-only --from PATH while the current pack is installed.
+  After verification succeeds, close the app, run engram pack remove NAME,
+  then run engram pack install NAME --from PATH with the same ZIP.
   From the Engram folder, run bin\contentflow.cmd or bin\engram-ai.cmd.
   Remove deactivates the pack, removes its shim and moves program
   generations and venvs into the slot's app/quarantine directory.
@@ -483,20 +488,27 @@ Description:
 Options:
   NAME            Pack name (contentflow or ai)
   --from PATH     Approved local ZIP for offline install (default: none)
+  --verify-only   Verify the supplied ZIP against the signed catalog and
+                  check the Lite archive structure without installing.
+                  Requires --from PATH (default: off).
   --json          Machine-readable list output (default: off)
   --yes           Skip confirmation (default: off)
   --dry-run       Preview without writing or downloading (default: off).
-                  Install checks the local ZIP or shows the URL and size.
+                  Install shows the selected managed Python or verified
+                  cached Python archive. It checks the local pack ZIP or
+                  shows the download URL and size.
   -h, --help, /?  Show this help (default: off)
 
 Examples:
   engram pack list --json
   engram pack install contentflow
   engram pack install ai --from ai-1.0.0.zip --yes
+  engram pack install contentflow --verify-only --from contentflow-0.2.0.zip
   engram pack remove contentflow --dry-run
 
 Exit codes:
-  0   list, preview, install or removal succeeded, or no change needed
+  0   list, preview, verification, install or removal succeeded, or no
+      change needed
   1   catalog, archive or operation precondition failed
   2   unknown action, option or argument
   10  declined or non-interactive without --yes

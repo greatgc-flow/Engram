@@ -60,6 +60,7 @@ def run(ctx):
     actions.add_parser("list", verb="pack").add_argument("--json", action="store_true")
     install = actions.add_parser("install", verb="pack")
     install.add_argument("--from", dest="source", type=Path)
+    install.add_argument("--verify-only", action="store_true")
     remove = actions.add_parser("remove", verb="pack")
     for action in (install, remove):
         action.add_argument("name", choices=sorted(pack_launch.PACKS))
@@ -68,6 +69,8 @@ def run(ctx):
     args = parser.parse_args(ctx["args"])
     if args.action is None:
         parser.error("an action is required")
+    if args.action == "install" and args.verify_only and args.source is None:
+        parser.error("--verify-only requires --from PATH")
     root = Path(ctx["sys_dir"])
     try:
         if args.action == "list":
@@ -79,6 +82,7 @@ def run(ctx):
             source = python_cli._caller_directory() / args.source if args.source is not None else None
             result = pack_install.install(root, args.name, source,
                                           dry_run=args.dry_run, yes=args.yes,
+                                          verify_only=args.verify_only,
                                           confirm=lambda label: _confirm(f"Install {label}"))
         if result["exit_code"]:
             return result | {"status": "failed"}

@@ -11,7 +11,7 @@ For standalone setup, media tools, models and first commands, see [Install and u
 
 ## List and install
 
-Open an Engram terminal. `engram pack list` shows each approved version and its install status. If the ZIP is missing locally, Engram downloads it from the URL in the signed catalog after you approve the install. The preview shows the URL and expected size for a download.
+Open an Engram terminal. `engram pack list` shows each approved version and its install status. If the ZIP is missing locally, Engram downloads it from the URL in the signed catalog after you approve the install. The preview shows the URL and expected size for a download and identifies the selected managed Python or verified cached Python archive.
 
 ```powershell
 engram pack list
@@ -60,6 +60,14 @@ engram update
 ```
 
 Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
+
+### Migrate ContentFlow from 0.1.0 to 0.2.0
+
+`engram update --check` and `engram pack install contentflow` report `MIGRATION_REQUIRED` for this upgrade. Download the candidate ZIP from the displayed signed catalog URL to a location you choose. The message gives its expected size and SHA-256. Keep that ZIP for the reinstall.
+
+1. While 0.1.0 is still installed, run `engram pack install contentflow --verify-only --from PATH`. Replace `PATH` with the downloaded ZIP path. This checks the ZIP against the signed catalog and validates its Lite archive structure without acquiring the pack or provisioning Python.
+2. After verification succeeds, close ContentFlow and run `engram pack remove contentflow`. Removal keeps workspace data in place.
+3. Run `engram pack install contentflow --from PATH` with the same ZIP. Install verifies the archive it stages and reuses the retained data.
 
 ## Remove a pack and keep its data
 

@@ -1,5 +1,6 @@
 """Public pack install and launch against a real wheel and signed local catalog."""
 from base64 import urlsafe_b64encode
+from dataclasses import replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from importlib import import_module
@@ -16,10 +17,11 @@ from zipfile import ZipFile
 import pytest
 
 from core import dispatcher, env_lock, env_manifest, env_ops, pack_apply, pack_cli, pack_install, pack_launch
-from core import pack_installed, pack_remove, pack_update_catalog, python_install
+from core import pack_artifact, pack_installed, pack_remove, pack_update_catalog, python_install
 from core import updater
 from test_default_pack_update import catalog_inputs, update_root
 from test_pack_signed_release import signing, wire
+from test_python_provider import make_archive
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows-native pack installation")
 SYS = Path(pack_launch.__file__).resolve().parents[1]
@@ -82,11 +84,13 @@ sys.exit(37)
 def make_release(update_root, catalog_inputs, tmp_path):
     defaults, catalog, write_catalog = catalog_inputs
 
-    def make(package="contentflow", version="1.2.3", *, others=(), history=()):
+    def make(package="contentflow", version="1.2.3", *, others=(), history=(), sequence=None):
         source = tmp_path / f"{package}-{version}.zip"
         reference, members = _release(defaults, source, package, version)
         releases = [reference, *others]
-        write_catalog(catalog | {"releases": releases}, policy={
+        sequence = catalog["sequence"] if sequence is None else sequence
+        write_catalog(catalog | {"releases": releases, "sequence": sequence}, policy={
+            "minimum_sequence": sequence,
             "approved_publishers": [{k: row[k] for k in ("package_id", "profile", "publisher_key_id")}
                                     for row in releases],
             "installed_manifests": list(history),
@@ -122,7 +126,11 @@ def provision(update_root, tmp_path, monkeypatch):
     cache = update_root / "data/setup-files/python-archives"
     cache.mkdir(parents=True)
     pinned = next(item for item in python_install.offline_artifacts() if item.version == "3.12.16")
-    (cache / python_install.python_provider.asset_name(pinned)).touch()
+    source = cache / python_install.python_provider.asset_name(pinned)
+    make_archive(source, patch=pinned.version, dll="python312.dll")
+    raw = source.read_bytes()
+    pinned = replace(pinned, sha256=sha256(raw).hexdigest(), size=len(raw))
+    monkeypatch.setattr(python_install, "offline_artifacts", lambda: [pinned])
     observations = []
 
     def stage(root, destination, artifact, source, offline):
@@ -180,7 +188,7 @@ def test_install_shim_and_reinstall(update_root, make_release, provision, tmp_pa
     assert pack.registry.read_bytes() == registry and env_ops.journal_path(update_root).read_bytes() == journal
     assert provision == ["3.12.16"]
 
-    newer = make_release(package, "1.2.4")
+    newer = make_release(package, "1.2.4", history=(pack.reference,))
     assert "engram update" in _install(update_root, newer)["detail"]
     row.update(state="DATA_RETAINED", active_generation=None, release_manifest_sha256=None)
     pack.registry.write_bytes(wire(document))
@@ -215,6 +223,53 @@ def test_tampered_zip_and_dry_run_have_no_effect(update_root, make_release, prov
         result = _install(update_root, pack)
         assert result["exit_code"] == 1 and "archive digest differs" in result["detail"]
         assert set(update_root.parent.rglob("*")) == before and not provision
+
+
+@pytest.mark.parametrize("corrupt", [False, True], ids=["missing", "corrupt"])
+def test_missing_or_corrupt_python_prerequisite_skips_pack_acquisition(
+        update_root, make_release, provision, monkeypatch, corrupt):
+    pack = make_release()
+    cache = update_root / "data/setup-files/python-archives"
+    [archive] = cache.iterdir()
+    if corrupt:
+        raw = archive.read_bytes()
+        archive.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    else:
+        archive.unlink()
+
+    def acquire(*args, **kwargs):
+        pytest.fail("pack acquisition ran without a Python prerequisite")
+
+    monkeypatch.setattr(pack_install, "ensure_artifact", acquire)
+    for flags in (("--dry-run",), ()):
+        result = _install(update_root, pack, *flags)
+        assert result["exit_code"] == 1, result
+        assert "engram python install 3.12" in result["detail"]
+    assert not provision
+
+
+def test_install_preview_reports_managed_or_verified_cached_python(update_root, make_release, provision, monkeypatch):
+    pack = make_release()
+    cache = update_root / "data/setup-files/python-archives"
+    [archive] = cache.iterdir()
+
+    def provision_during_preview(*args, **kwargs):
+        pytest.fail("preview tried to provision Python")
+
+    for use_managed in (False, True):
+        expected = archive
+        if use_managed:
+            pack_install._provision_python(update_root, pack.package)
+            expected = pack_install._managed_python(update_root, pack.package)
+            archive.unlink()
+        before = {path: path.stat().st_mtime_ns for path in update_root.parent.rglob("*")}
+        with monkeypatch.context() as scoped:
+            scoped.setattr(pack_install, "_provision_python", provision_during_preview)
+            result = _install(update_root, pack, "--dry-run")
+        assert result["exit_code"] == 0, result
+        assert str(expected) in result["detail"]
+        assert {path: path.stat().st_mtime_ns for path in update_root.parent.rglob("*")} == before
+    assert provision == ["3.12.16"]
 
 
 @pytest.mark.parametrize("step, recovery", [(pack_apply.STAGE, "update"), (pack_install.BUILD, "--resume"),
@@ -384,6 +439,76 @@ def test_interrupted_remove_restores_partial_quarantine(update_root, make_releas
 def _offline_archive(root, pack):
     raw = pack.source.read_bytes()
     (root / "data/packages/artifacts" / f"{sha256(raw).hexdigest()}.zip").write_bytes(raw)
+
+
+def test_verify_only_checks_supplied_zip_while_old_pack_is_active(update_root, make_release, provision,
+                                                                 monkeypatch, capsys):
+    old = make_release(version="0.1.0")
+    assert _install(update_root, old)["exit_code"] == 0
+    new = make_release(version="0.2.0", history=(old.reference,))
+    raw = new.source.read_bytes()
+    before = old.registry.read_bytes()
+    journal = env_ops.journal_path(update_root).read_bytes()
+    program = {path.name: path.read_bytes() for path in old.generation.iterdir()}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("verification tried to acquire a ZIP or provision Python")
+
+    monkeypatch.setattr(pack_install, "ensure_artifact", unexpected)
+    monkeypatch.setattr(pack_install, "_provision_python", unexpected)
+    with pytest.raises(SystemExit) as usage:
+        _run(update_root, "install", new.package, "--verify-only")
+    assert usage.value.code == 2
+    captured = capsys.readouterr()
+    assert "--verify-only requires --from" in captured.out + captured.err
+
+    def check(code):
+        tree = {path: path.stat().st_mtime_ns for path in update_root.rglob("*")}
+        result = _install(update_root, new, "--verify-only")
+        assert result["exit_code"] == code, result
+        assert {path: path.stat().st_mtime_ns for path in update_root.rglob("*")} == tree
+        assert old.registry.read_bytes() == before
+        assert env_ops.journal_path(update_root).read_bytes() == journal
+        assert {path.name: path.read_bytes() for path in old.generation.iterdir()} == program
+        assert old.venv.is_dir() and old.shim.is_file()
+        return result
+
+    assert "Verified contentflow 0.2.0" in check(0)["detail"]
+    _offline_archive(update_root, new)
+    new.source.write_bytes(raw[:-1])
+    assert "archive digest differs" in check(1)["detail"]
+
+
+def test_seq1_to_seq2_offline_migration_retains_user_data(update_root, make_release, provision, monkeypatch, capsys):
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("offline migration tried to download a ZIP")
+
+    monkeypatch.setattr(pack_artifact, "download_exact", unexpected_download)
+    old = make_release(version="0.1.0", sequence=1)
+    assert _install(update_root, old)["exit_code"] == 0
+    sentinel = old.slot / "data/notes.bin"
+    sentinel.parent.mkdir()
+    original = b"fixture workspace\x00\xff"
+    sentinel.write_bytes(original)
+    new = make_release(version="0.2.0", sequence=2, history=(old.reference,))
+    catalog = pack_update_catalog.verify_shipped_catalog(update_root, now=datetime.now(timezone.utc))
+    assert catalog.sequence == 2
+    capsys.readouterr()
+    assert _run(update_root, "list", "--json")["exit_code"] == 0
+    [row] = json.loads(capsys.readouterr().out)
+    assert row["state"] == "installed" and row["installed_version"] == "0.1.0"
+    raw = new.source.read_bytes()
+    assert _install(update_root, new, "--verify-only")["exit_code"] == 0
+    assert _run(update_root, "remove", old.package, "--yes")["exit_code"] == 0
+    new.source.write_bytes(raw[:-1])
+    assert _install(update_root, new)["exit_code"] == 1
+    new.source.write_bytes(raw)
+    result = _install(update_root, new)
+    assert result["exit_code"] == 0 and result["detail"] == "Installed contentflow 0.2.0", result
+    assert sentinel.read_bytes() == original and new.source.read_bytes() == raw
+    assert new.generation.is_dir() and new.venv.is_dir()
+    [active] = json.loads(new.registry.read_bytes())["entries"]
+    assert active["state"] == "INSTALLED" and active["release_manifest_sha256"] == new.reference["manifest_sha256"]
 
 
 def _apply_crash(root, step):

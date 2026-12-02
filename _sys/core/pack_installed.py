@@ -44,6 +44,7 @@ class Finding:
     installed_manifest: str = field(default="", compare=False)
     candidate_manifest: str = field(default="", compare=False)
     archive_download: bool = field(default=False, compare=False)
+    migration_guidance: str = field(default="", compare=False)
 
     def display(self):
         version = self.installed
@@ -51,7 +52,7 @@ class Finding:
             version += " -> " + self.candidate
         suffix = f" ({version})" if version else ""
         download = " (archive will be downloaded on confirm)" if self.archive_download else ""
-        return f"{self.package}/{self.profile}: {self.state}{suffix}{download}"
+        return f"{self.package}/{self.profile}: {self.state}{suffix}{download}{self.migration_guidance}"
 
 
 @dataclass(frozen=True)
@@ -271,6 +272,26 @@ def _installed_reference(row, catalog):
     return reference
 
 
+def _compatible_patch(installed, candidate):
+    old, new = (tuple(map(int, release.version.split("."))) for release in (installed, candidate))
+    return installed.compatibility == candidate.compatibility and new[:2] == old[:2] and new > old
+
+
+def _migration_finding(package, profile, installed, candidate):
+    digest, size = candidate.artifact
+    acquire = (f"Download the ZIP from {candidate.source_url}" if candidate.source_url
+               else "Obtain the approved ZIP")
+    app = _COMPAT_SLOTS.get(package, "the app")
+    guidance = (
+        f"\n1. {acquire} ({size} bytes, SHA-256 {digest}) to a location you choose. "
+        f"Run engram pack install {package} --verify-only --from PATH while the current pack is installed."
+        f"\n2. After verification succeeds, close {app} and run engram pack remove {package}."
+        f"\n3. Run engram pack install {package} --from PATH using the retained ZIP."
+    )
+    return Finding(package, profile, "MIGRATION_REQUIRED", installed.version, candidate.version,
+                   migration_guidance=guidance)
+
+
 def _finding(root, owner, row, catalog, *, allow_download=True):
     scope = (row["package_id"], row["profile"])
     slot = row["slot_rel"]
@@ -302,10 +323,8 @@ def _finding(root, owner, row, catalog, *, allow_download=True):
         update = _release(root, candidate)
     except (OSError, ValueError):
         return Finding(*scope, "CANDIDATE_UNVERIFIED", installed.version)
-    old, new = (tuple(map(int, release.version.split("."))) for release in (installed, update))
-    compatible = installed.compatibility == update.compatibility and new[:2] == old[:2] and new > old
-    if not compatible:
-        return Finding(*scope, "MIGRATION_REQUIRED", installed.version, update.version)
+    if not _compatible_patch(installed, update):
+        return _migration_finding(*scope, installed, update)
     download = False
     try:
         load_artifact(root, update)
