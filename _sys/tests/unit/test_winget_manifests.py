@@ -33,6 +33,7 @@ def test_collect_package_files_ships_only_reviewed_pack_inputs(tmp_path):
         "_sys/defaults/packages/update-catalog.sig",
         f"_sys/defaults/packages/manifests/{'a' * 64}.json",
         "_sys/core/pack-verifier/openssl.exe",
+        "_sys/core/pack-verifier/LICENSE.txt",
     }
     excluded = {
         "_sys/defaults/packages/artifacts/pack.zip",

@@ -6,6 +6,11 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ## [Unreleased]
 
+### Added
+
+- Ships the first production signed pack catalog (sequence 1, key `pack-primary-2026`). It pins ContentFlow 0.1.0 and the Local AI pack 0.1.0 Lite archives and their GitHub release download URLs, so `engram pack install contentflow|ai` and `engram update` can verify and fetch them. The catalog is verified with a static OpenSSL 3.5.10 built from source in CI (`_sys/core/pack-verifier/openssl.exe`, Apache-2.0 license included).
+- `tools/release/pack_catalog.py sign --passin-env NAME` reads the signing passphrase from an environment variable.
+
 ## [3.12.0] - 2026-12-01
 
 ### Added

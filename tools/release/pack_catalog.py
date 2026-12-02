@@ -1,10 +1,11 @@
-"""Build and sign the shipped pack catalog on the owner's offline machine."""
+"""Build and sign the shipped pack catalog on the owner's signing machine."""
 
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -116,14 +117,18 @@ def build(root, draft, manifests):
     print(f"Built catalog sequence {sequence} for {key_id}.")
 
 
-def sign(root, key, openssl):
+def sign(root, key, openssl, *, passin_env=None):
+    passin = []
+    if passin_env is not None:
+        catalog._require(os.environ.get(passin_env), f"passphrase environment variable {passin_env!r} is missing or empty")
+        passin = ["-passin", f"env:{passin_env}"]
     raw = catalog.read_metadata(root, _CATALOG, _LIMIT)
     with TemporaryDirectory(prefix="engram-pack-sign-") as directory:
         message = Path(directory) / "message.bin"
         signature = Path(directory) / "signature.bin"
         message.write_bytes(catalog._DOMAIN + raw)
-        subprocess.run([openssl, "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", message, "-out", signature],
-                       check=True)
+        subprocess.run([openssl, "pkeyutl", "-sign", "-rawin", "-inkey", key, *passin,
+                        "-in", message, "-out", signature], check=True)
         signed = signature.read_bytes()
     catalog._require(len(signed) == 64, "invalid Ed25519 signature size from signing key")
 
@@ -156,6 +161,7 @@ def main(argv=None):
     signer = commands.add_parser("sign", help="sign and verify with the shipped trust policy")
     signer.add_argument("--key", type=Path, required=True)
     signer.add_argument("--openssl", default="openssl", help="signing OpenSSL executable (default: openssl on PATH)")
+    signer.add_argument("--passin-env", metavar="NAME", help="read the signing passphrase from environment variable NAME")
     for command in (builder, signer):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
     args = parser.parse_args(argv)
@@ -169,7 +175,7 @@ def main(argv=None):
             if args.command == "build":
                 build(root, args.draft, args.manifests)
             else:
-                sign(root, args.key, args.openssl)
+                sign(root, args.key, args.openssl, passin_env=args.passin_env)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Pack catalog {args.command} failed: {exc}\n")
     return 0

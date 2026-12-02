@@ -57,7 +57,8 @@ def release_inputs(tmp_path):
     return root, defaults, build, write_draft
 
 
-def test_build_sign_and_verify(release_inputs, tmp_path):
+@pytest.mark.parametrize("encrypted", [False, True], ids=["default", "passin-env"])
+def test_build_sign_and_verify(release_inputs, tmp_path, monkeypatch, capfd, encrypted):
     root, defaults, build, write_draft = release_inputs
     executable = shutil.which("openssl")
     if executable is None and os.name == "nt" and (git := shutil.which("git")):
@@ -68,8 +69,18 @@ def test_build_sign_and_verify(release_inputs, tmp_path):
         pytest.skip("OpenSSL CLI is unavailable")
     openssl = Path(executable).resolve()
     private = tmp_path / "disposable.key.pem"
-    subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", private], check=True, timeout=15)
-    public = subprocess.check_output([openssl, "pkey", "-in", private, "-pubout"], timeout=15).decode("ascii")
+    encryption, read_passphrase, sign_passphrase = [], [], []
+    if encrypted:
+        name, passphrase = "ENGRAM_TEST_PACK_PASSPHRASE", "disposable signing test passphrase"
+        monkeypatch.setenv(name, passphrase)
+        encryption = ["-aes-256-cbc", "-pass", f"env:{name}"]
+        read_passphrase = ["-passin", f"env:{name}"]
+        sign_passphrase = ["--passin-env", name]
+    subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", *encryption, "-out", private], check=True, timeout=15)
+    if encrypted:
+        assert private.read_bytes().startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    public = subprocess.check_output([openssl, "pkey", "-in", private, *read_passphrase, "-pubout"],
+                                     timeout=15).decode("ascii")
 
     verifier = root / "_sys/core/pack-verifier/openssl.exe"
     verifier.parent.mkdir(parents=True)
@@ -92,12 +103,35 @@ def test_build_sign_and_verify(release_inputs, tmp_path):
     assert raw == canonical_catalog_bytes(json.loads(raw))
     assert json.loads(trust.read_bytes())["catalog_sha256"] == sha256(raw).hexdigest()
     assert (defaults / "manifests" / f"{digest}.json").read_bytes() == manifest
-    assert pack_catalog.main(["sign", "--root", str(root), "--key", str(private), "--openssl", str(openssl)]) == 0
+    assert pack_catalog.main(["sign", "--root", str(root), "--key", str(private), "--openssl", str(openssl),
+                              *sign_passphrase]) == 0
+    if encrypted:
+        output = capfd.readouterr()
+        assert passphrase not in output.out and passphrase not in output.err
     assert (defaults / "update-catalog.sig").stat().st_size == 64
     verified = verify_shipped_catalog(root / "_sys", now=datetime.now(timezone.utc))
     assert verified.sequence == 8
     assert verified.candidates["contentflow", "lite"]["manifest_sha256"] == digest
     assert verified.candidates["contentflow", "lite"]["source_url"] == url
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["missing", "empty"])
+def test_sign_rejects_missing_or_empty_passphrase_env(release_inputs, monkeypatch, capsys, value):
+    root, defaults, build, write_draft = release_inputs
+    write_draft()
+    assert build() == 0
+    name = "ENGRAM_TEST_PACK_PASSPHRASE"
+    monkeypatch.delenv(name, raising=False)
+    if value is not None:
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(pack_catalog.subprocess, "run", lambda *args, **kwargs: pytest.fail("opened OpenSSL"))
+
+    with pytest.raises(SystemExit) as error:
+        pack_catalog.main(["sign", "--root", str(root), "--key", "unused.pem", "--passin-env", name])
+
+    assert error.value.code == 1
+    assert f"passphrase environment variable {name!r} is missing or empty" in capsys.readouterr().err
+    assert not (defaults / "update-catalog.sig").exists()
 
 
 def test_build_refuses_invalid_source_url(release_inputs, capsys):
