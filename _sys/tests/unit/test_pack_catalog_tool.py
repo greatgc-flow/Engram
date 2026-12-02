@@ -43,12 +43,12 @@ def release_inputs(tmp_path):
               "approved_publishers": [publisher]}
     _write_json(trust, policy)
 
-    def write_draft(*, sequence=8, expires_at=None, changes=None):
+    def write_draft(*, sequence=8, expires_at=None, changes=None, release_fields=None):
         raw = json.dumps(manifest | (changes or {}), indent=2).replace("\n", "\r\n").encode("utf-8")
         source.write_bytes(raw)
         digest = sha256(raw).hexdigest()
         _write_json(draft, {"sequence": sequence, "expires_at": expires_at or _timestamp(1),
-                            "releases": [publisher | {"manifest_sha256": digest}]})
+                            "releases": [publisher | {"manifest_sha256": digest} | (release_fields or {})]})
         return raw, digest
 
     def build():
@@ -84,7 +84,9 @@ def test_build_sign_and_verify(release_inputs, tmp_path):
                                               "verifier_sha256": sha256(verifier.read_bytes()).hexdigest()}
     _write_json(trust, policy)
 
-    manifest, digest = write_draft()
+    url = "https://github.com/greatgc-flow/ContentFlow/releases/download/v1.0.1/contentflow-1.0.1.zip"
+    manifest, digest = write_draft(release_fields={"source_url": url})
+    _write_json(trust, policy | {"installed_manifests": [policy["approved_publishers"][0] | {"manifest_sha256": digest}]})
     assert build() == 0
     raw = (defaults / "update-catalog.json").read_bytes()
     assert raw == canonical_catalog_bytes(json.loads(raw))
@@ -95,6 +97,16 @@ def test_build_sign_and_verify(release_inputs, tmp_path):
     verified = verify_shipped_catalog(root / "_sys", now=datetime.now(timezone.utc))
     assert verified.sequence == 8
     assert verified.candidates["contentflow", "lite"]["manifest_sha256"] == digest
+    assert verified.candidates["contentflow", "lite"]["source_url"] == url
+
+
+def test_build_refuses_invalid_source_url(release_inputs, capsys):
+    _, defaults, build, write_draft = release_inputs
+    write_draft(release_fields={"source_url": "http://github.com/greatgc-flow/ContentFlow/releases/download/v1/a.zip"})
+    with pytest.raises(SystemExit) as exc:
+        build()
+    assert exc.value.code == 1 and "invalid pack source_url" in capsys.readouterr().err
+    assert not (defaults / "update-catalog.json").exists()
 
 
 @pytest.mark.parametrize("sequence", [7, 8])

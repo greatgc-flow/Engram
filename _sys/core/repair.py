@@ -141,6 +141,7 @@ def build_plan(
 
     spec = []
     summary = []
+    pack_relocation = {}
     
     manifest_status = detection.get("manifest")
     drift = detection.get("drift", {})
@@ -150,25 +151,40 @@ def build_plan(
     stale_registry = detection.get("stale_registry", [])
 
     moved = drift.get("status") in ("moved", "copied")
+    relocate_root = moved and (only is None or bool(only & {"registry", "state", "ai-state"}))
+    copy_root = relocate_root and drift.get("status") == "copied"
+    copy_install_id = None
+    if copy_root or (drift.get("status") == "moved" and (only is None or "venv" in only)):
+        from core import pack_apply
+        digest, pack_specs = pack_apply.relocation_plan(sys_dir)
+        pack_relocation = {"pack_relocation": (digest, pack_specs)}
+        spec.extend(pack_specs)
+        summary.extend(f"Rebuild pack venv offline for {item['params']['package']}" for item in pack_specs)
+        if copy_root:
+            has_python_registry = pack_apply._exists(python_registry.registry_path(sys_dir))
+            pack_relocation["copy_has_python_registry"] = has_python_registry
+            if digest is not None or has_python_registry:
+                copy_install_id = env_manifest.new_install_id()
+                pack_relocation["pack_copy_install_id"] = copy_install_id
     if manifest_status in ("absent", "corrupt") and not moved:
         # When the root moved, the relocation plan writes the manifest itself (write-manifest step).
         if only is None or "manifest" in only:
             spec.append({"name": "adopt-manifest", "group": "B", "kind": "manifest", "params": {}})
             summary.append("Adopt existing tree into new manifest")
     
-    if drift.get("status") in ("moved", "copied"):
-        if only is None or "registry" in only or "state" in only or "ai-state" in only:
-            spec.append({
-                "name": "relocate",
-                "group": "A",
-                "kind": "relocation",
-                "params": {
-                    "remap_ai_state": remap_ai_state,
-                    "offline": offline,
-                    "drift": drift
-                }
-            })
-            summary.append(f"Relocate environment (detected {drift.get('status')})")
+    if relocate_root:
+        spec.append({
+            "name": "relocate",
+            "group": "A",
+            "kind": "relocation",
+            "params": {
+                "remap_ai_state": remap_ai_state,
+                "offline": offline,
+                "drift": drift,
+                "copy_install_id": copy_install_id,
+            }
+        })
+        summary.append(f"Relocate environment (detected {drift.get('status')})")
 
     # If stale_registry alone with consistent drift => no venv steps
     if findings and drift.get("status") not in ("moved", "copied"):
@@ -201,13 +217,19 @@ def build_plan(
             })
             summary.append("Repair venv (post-relocation)")
 
+    if copy_install_id is not None:
+        spec.append({"kind": "pack-copy-ownership", "name": "rebind-pack-copy", "group": "A",
+                     "params": {"new_id": copy_install_id}})
+        summary.append("Rebind copied registry ownership")
+
     steps = steps_from_spec(sys_dir, base_dir, spec, **seams)
     
     return {
         "steps": steps,
         "spec": spec,
         "summary": summary if summary else ["nothing to repair"],
-        "kind": "repair"
+        "kind": "repair",
+        **pack_relocation,
     }
 
 
@@ -244,7 +266,7 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
             r_steps = relocation.plan_relocation(
                 sys_dir, base_dir, manifest=m, drift=drift_obj, 
                 localappdata=localappdata, remap_ai_state=remap, 
-                now=seams.get("now")
+                now=seams.get("now"), copy_install_id=params.get("copy_install_id"),
             )
             out.extend(r_steps)
             
@@ -262,6 +284,14 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
         elif kind == "python-envs":
             from core import python_env_restore
             out.append(python_env_restore.step(sys_dir, **params))
+
+        elif kind == "pack-venv":
+            from core import pack_apply
+            out.append(pack_apply.relocation_step(sys_dir, **params))
+
+        elif kind == "pack-copy-ownership":
+            from core import pack_apply
+            out.append(pack_apply.copy_ownership_step(sys_dir, **params))
 
         elif kind == "python-versions":
             from core import python_restore
@@ -714,8 +744,11 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
             return {"status": "failed", "operation": "repair", "detail": msg, "exit_code": 14}
             
     if args.resume or args.rollback:
-        mode = "resume" if args.resume else "rollback"
+        from core import pack_apply
         active = detection["journal"]
+        active_kind = active.get("kind") if active else None
+        # A first install with an open journal always returns to its before-image.
+        mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND else "rollback"
         if not active:
             return {"status": "failed", "operation": "repair", "detail": f"No journal to {mode}", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
@@ -723,24 +756,24 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
             return _handoff_result(sys_dir, mode)
 
         def steps_for(locked):
-            if locked["op_id"] != active["op_id"] or locked["kind"] != active["kind"]:
+            kind = locked.get("kind")
+            if locked["op_id"] != active["op_id"] or kind != active_kind:
                 raise env_ops.JournalError("Active operation changed before recovery")
-            if locked["kind"] == python_registry.KIND:
+            if kind == python_registry.KIND:
                 return python_registry.recovery_steps(sys_dir, locked, mode)
             from core import python_app_rollback, python_rebind, python_runtime_backup
-            if locked["kind"] == python_runtime_backup.KIND:
+            if kind == python_runtime_backup.KIND:
                 return python_runtime_backup.recovery_steps(sys_dir, locked, mode)
-            if locked["kind"] == python_rebind.KIND:
+            if kind == python_rebind.KIND:
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
-            if locked["kind"] == python_app_rollback.KIND:
+            if kind == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
-            from core import pack_apply
-            if locked["kind"] == pack_apply.KIND:
+            if kind in pack_apply.KINDS:
                 return pack_apply.recovery_steps(sys_dir, locked, mode)
             return steps_from_spec(sys_dir, base_dir, spec, **seams)
 
         try:
-            if args.resume:
+            if mode == "resume":
                 res = env_ops.resume(sys_dir, steps_for)
             else:
                 res = env_ops.rollback(sys_dir, steps_for)
@@ -802,11 +835,31 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         return _handoff_result(sys_dir, plan["kind"])
     op_id = env_ops.new_op_id(plan["kind"])
     paths = python_manager.allocate_paths(sys_dir, op_id, env_ops.utc_now)
+    copy_install_id = plan.get("pack_copy_install_id")
+
+    def prepare():
+        from core import pack_apply
+        if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
+            raise ValueError("Pack state changed; review a fresh relocation plan.")
+        if "copy_has_python_registry" in plan:
+            if pack_apply._exists(python_registry.registry_path(sys_dir)) != plan["copy_has_python_registry"]:
+                raise ValueError("Python registry changed; review a fresh relocation plan.")
+            if copy_install_id is not None:
+                return pack_apply.prepare_copy_ownership(sys_dir, copy_install_id)
+        return {}
+
     try:
-        res = env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
-                              initial_data={"spec": plan["spec"]})
+        from core.pack_installed import _MAX_METADATA
+        # The estimate covers the planned records only; half the read cap leaves
+        # room for step data added later and for records appended on resume.
+        res =env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
+                              initial_data={"spec": plan["spec"]},
+                              prepare_once=prepare if "pack_relocation" in plan else None,
+                              journal_limit=_MAX_METADATA // 2 if copy_install_id is not None else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}
+    except (OSError, ValueError) as exc:
+        return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
     return _cli_result(res, mode="apply", sys_dir=sys_dir)
 
 

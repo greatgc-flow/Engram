@@ -14,6 +14,13 @@
       "sha256": "9c22438c8f107dc88505394a87a61aab3504d33d1ce4e22eb177381e5e9b244f",
       "size": 48600477,
       "support_through": "2029-09-30"
+    },
+    {
+      "version": "3.12.16",
+      "asset_id": 788326436,
+      "sha256": "8152ff5b6c6c044ddbbaa3531dda59cb9ce5bd6cb670d4c9ac2e3ab91afa8778",
+      "size": 47497711,
+      "support_through": "2028-09-30"
     }
   ]
 }

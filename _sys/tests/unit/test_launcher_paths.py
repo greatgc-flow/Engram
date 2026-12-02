@@ -17,6 +17,7 @@ These tests verify that path protection is in place at every relevant point.
 """
 import re
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -214,3 +215,26 @@ class TestVSCodeLaunchArg:
         assert hardcoded is None, \
             f"Hardcoded drive in vscode path: {hardcoded.group() if hardcoded else ''}"
         assert "sys_dir" in content and "vscode" in content
+
+
+def test_pack_shim_folder_is_on_path_before_first_install(tmp_path, monkeypatch):
+    from core import dispatcher, launcher
+
+    base_dir, sys_dir = tmp_path, tmp_path / "_sys"
+    (sys_dir / "tools/present").mkdir(parents=True)
+    (sys_dir / "config").mkdir()
+    (sys_dir / "config/environment.json").write_text("{}", encoding="utf-8")
+    config = json.loads(ENV_JSON.read_text(encoding="utf-8"))
+    config["path_entries"] += [{"base": "tools", "sub": sub} for sub in ("present", "missing")]
+    (sys_dir / "env.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("PATH", str(base_dir / "bin-other"))
+
+    assert not (base_dir / "bin").exists()
+    launched = launcher.build_env(base_dir, sys_dir)["PATH"]
+    dispatcher._resolve_paths(base_dir, sys_dir)
+    for path, separator in ((launched, ";"), (os.environ["PATH"], os.pathsep)):
+        entries = path.split(separator)
+        assert str(base_dir / "bin") in entries
+        assert str(sys_dir / "tools/present") in entries
+        assert str(sys_dir / "tools/missing") not in entries
+    assert not (base_dir / "bin").exists()

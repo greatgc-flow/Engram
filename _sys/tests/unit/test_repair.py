@@ -1,8 +1,9 @@
 import json
+import shutil
 import pytest
 import os
 from pathlib import Path
-from core import env_ops, env_manifest, venv_manager, python_manager, relocation
+from core import env_ops, env_manifest, python_cli, python_registry, venv_manager, python_manager, relocation
 import core.repair as repair
 
 
@@ -61,6 +62,75 @@ def test_build_plan_drift_copied(tmp_path, monkeypatch):
     assert "export-registry-keys" not in names
     assert "remove-stale-registry-entries" not in names
     assert "write-manifest" in names
+
+
+def _copy_with_python_registry(tmp_path, *, padding=b""):
+    original = tmp_path / "original"
+    sys_dir = original / "_sys"
+    env_manifest.write_manifest(sys_dir, {"schema_version": 1, "install_id": "original",
+                                          "root": env_manifest.current_root_identity(original)})
+    executable = "env/python-versions/3.12/build/python.exe"
+    (sys_dir / executable).parent.mkdir(parents=True)
+    (sys_dir / executable).touch()
+    document = python_registry.new_document(sys_dir)
+    document.update(revision=1, series={"3.12": {"channel": "stable", "active_build": "build",
+                                                 "policy": "compatible_patch"}})
+    document["builds"]["build"] = {
+        "implementation": "cpython", "series": "3.12", "version": "3.12.16", "abi": "cp312",
+        "arch": "win_amd64", "provider": "test", "flavor": "full", "sha256": "a" * 64,
+        "artifact_ref": "artifact", "executable_rel": executable, "state": "ACTIVE", "owner": "engram",
+    }
+    raw = padding + json.dumps(document).encode("utf-8")
+    python_registry.registry_path(sys_dir).write_bytes(raw)
+    env_ops.execute(sys_dir, "fixture", [])
+    destination = tmp_path / "copy"
+    shutil.copytree(original, destination)
+    return {"sys_dir": destination / "_sys", "base_dir": destination, "command": "relocate"}, raw, executable
+
+
+def test_copy_relocation_rebinds_python_without_a_pack_registry(tmp_path, monkeypatch):
+    from core.pack_installed import _idle
+
+    ctx, before, executable = _copy_with_python_registry(tmp_path, padding=b" " * 200_000)
+    root = ctx["sys_dir"]
+    apply = ctx | {"args": ["--apply", "--yes", "--only", "state"]}
+    execute = env_ops.execute
+    with monkeypatch.context() as scoped:
+        scoped.setattr(env_ops, "execute",
+                       lambda *args, **kwargs: execute(*args, **kwargs, crash_after="rebind-pack-copy"))
+        with pytest.raises(env_ops.SimulatedCrash):
+            repair.relocate_main(apply)
+    registry = python_registry.registry_path(root)
+    assert registry.read_bytes() != before
+    result = repair.relocate_main(ctx | {"args": ["--rollback"]})
+    assert result["phase"] == "ROLLED_BACK", result
+    assert registry.read_bytes() == before
+
+    result = repair.relocate_main(apply)
+    assert result["phase"] == "COMMITTED", result
+    assert env_manifest.read_manifest(root).data["install_id"] != "original"
+    listed = python_cli.run({"sys_dir": root, "args": ["list", "--json"]})
+    assert listed["exit_code"] == 0 and listed["series"]["3.12"]["version"] == "3.12.16"
+    selected = python_cli.run({"sys_dir": root, "args": ["where", "3.12"]})
+    assert selected["exit_code"] == 0 and Path(selected["executable"]) == root / executable
+    assert python_registry.registry_path(tmp_path / "original/_sys").read_bytes() == before
+    assert env_ops.journal_path(root).read_bytes().count(b'"pack_copy_ownership"') == 1
+    assert _idle(root) is not None
+
+
+def test_copy_relocation_refuses_an_oversized_journal_before_writes(tmp_path):
+    # Tabs are valid JSON whitespace, but take two bytes each inside a journal string.
+    ctx, _, _ = _copy_with_python_registry(tmp_path, padding=b"\t" * 530_000)
+    root = ctx["sys_dir"]
+
+    def files():
+        return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    before = files()
+    result = repair.relocate_main(ctx | {"args": ["--apply", "--yes", "--only", "state"]})
+    assert result["exit_code"] == 11 and "exceeds the 524288-byte limit" in result["detail"], result
+    assert files() == before
+
 
 def test_build_plan_stale_launchers(tmp_path, monkeypatch):
     det = {"manifest": "ok", "drift": {"status": "consistent"}, "findings": [{"name": "stale-launchers", "level": "warning"}], "stale_registry": []}
@@ -177,7 +247,12 @@ def test_repair_main_journal_blocks(tmp_path, monkeypatch):
 def test_repair_main_resume(tmp_path, monkeypatch):
     det = {"manifest": "ok", "drift": {"status": "consistent"}, "findings": [], "journal": {"op_id": "123", "data": {"spec": []}}}
     monkeypatch.setattr(repair, "detect", lambda *a, **kw: det)
-    monkeypatch.setattr(env_ops, "resume", lambda *a, **kw: {"status": "success", "exit_code": 0})
+
+    def resume(sys_dir, steps_for):
+        assert steps_for(det["journal"]) == []
+        return {"status": "success", "exit_code": 0}
+
+    monkeypatch.setattr(env_ops, "resume", resume)
     ctx = {"sys_dir": tmp_path / "_sys", "base_dir": tmp_path, "args": ["--resume"]}
     res = repair.repair_main(ctx)
     assert res["exit_code"] == 0

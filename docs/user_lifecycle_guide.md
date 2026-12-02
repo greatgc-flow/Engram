@@ -1,4 +1,5 @@
 # Personal data lifecycle guide
+For installing, updating or removing ContentFlow and Local AI, see [Optional app packs](packs_guide.md).
 
 Supported update/repair boundary: **v3.2.6+ (layout v2)**. Older or unreadable layouts require reinstalling Engram; your data folders are not touched.
 

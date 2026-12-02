@@ -1,7 +1,7 @@
 engram update - check for and apply updates
 
 Usage: engram update [--yes] [--check | --dry-run] [--refresh]
-                     [--only NAMES | --without-pack]
+                     [--only NAMES | --without-pack] [--offline]
        engram update --only python|venv|packages [options]
        engram update --only python-versions [--check | --dry-run | --yes]
                      [--offline] [--json]
@@ -11,10 +11,12 @@ Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
   Unscoped update includes managed app packs. It verifies the shipped
-  signed catalog, each installed program and its offline release archive.
-  Confirmed updates apply same-minor patches and restore changed programs,
-  one journal per pack. An interrupted pack change is finished when its
-  last step completed and rolled back otherwise. Unresolved packs appear
+  signed catalog, installed programs and available local release archives.
+  Confirmed same-minor patches download missing archives if the catalog
+  supplies a URL. Pack checks and previews never download archives.
+  Confirmed updates also restore changed programs, one journal per pack.
+  An interrupted pack change is finished when its last step completed and
+  rolled back otherwise. Unresolved packs appear
   under "Not checked".
   --without-pack excludes that scope from the unscoped update.
   Use --only packages for Python libraries in the managed venv.
@@ -128,8 +130,8 @@ Options:
                    Restore preflight and pip check remain mandatory.
   --json           With python, venv, packages or python-versions: print a
                    machine-readable result (default: off)
-  --offline        With --only python or python-versions: use only local
-                   files and metadata (default: off)
+  --offline        Use local files and metadata for --only python or
+                   python-versions. Skip pack downloads (default: off).
   -h, --help, /?   Show this help (default: off)
 
 Examples:

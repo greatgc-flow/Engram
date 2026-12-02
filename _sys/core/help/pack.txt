@@ -1,0 +1,49 @@
+engram pack - list, install or remove managed app packs
+
+Usage: engram pack list [--json]
+       engram pack install NAME [--from PATH] [--yes] [--dry-run]
+       engram pack remove NAME [--yes] [--dry-run]
+
+Description:
+  List releases in the signed catalog shipped with Engram and their local
+  installation state. Install the approved Lite release for contentflow
+  or ai. Engram reuses a verified local ZIP or downloads the signed catalog's
+  archive after confirmation. Install needs a compatible managed Python.
+  Python auto-provisioning commits separately, so the runtime remains
+  available for reuse if the pack install rolls back.
+  For an already installed pack, use engram update to change its release.
+  From the Engram folder, run bin\contentflow.cmd or bin\engram-ai.cmd.
+  Remove deactivates the pack, removes its shim and moves program
+  generations and venvs into the slot's app/quarantine directory.
+  Pack data stays in place and a later install reuses it. Close all pack
+  processes first. The launch gate cannot detect a process already running.
+
+Options:
+  NAME            Pack name (contentflow or ai)
+  --from PATH     Approved local ZIP for offline install (default: none)
+  --json          Machine-readable list output (default: off)
+  --yes           Skip confirmation (default: off)
+  --dry-run       Preview without writing or downloading (default: off).
+                  Install checks the local ZIP or shows the URL and size.
+  -h, --help, /?  Show this help (default: off)
+
+Examples:
+  engram pack list --json
+  engram pack install contentflow
+  engram pack install ai --from ai-1.0.0.zip --yes
+  engram pack remove contentflow --dry-run
+
+Exit codes:
+  0   list, preview, install or removal succeeded, or no change needed
+  1   catalog, archive or operation precondition failed
+  2   unknown action, option or argument
+  10  declined or non-interactive without --yes
+  11  lifecycle lock is busy
+  12  operation failed and was rolled back
+  13  rollback failed
+  14  an interrupted operation blocks the command
+
+See also:
+  engram python    provision a managed Python series
+  engram update    check for pack updates or recover interrupted changes
+  engram repair    recover interrupted pack changes

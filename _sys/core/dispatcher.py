@@ -49,20 +49,14 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
     env_json_path = effective_sys / "env.json"
     if env_json_path.exists():
         try:
+            from core.launcher import _path_entries
+
             env_cfg = _load_json(env_json_path)
-            bases = {
-                "sys": effective_sys,
-                "env": effective_sys / "env",
-                "tools": effective_sys / "tools",
-                "engram": base_dir / ".engram",
-            }
-            entries = [
-                bases.get(e.get("base", "sys"), effective_sys) / e.get("sub", "")
-                for e in env_cfg.get("path_entries", [])
-            ]
-            valid_entries = [str(p) for p in entries if p.exists() and str(p) not in os.environ.get("PATH", "")]
+            current_path = os.environ.get("PATH", "")
+            existing = current_path.split(os.pathsep)
+            valid_entries = [p for p in _path_entries(env_cfg, effective_sys, base_dir) if p not in existing]
             if valid_entries:
-                os.environ["PATH"] = os.pathsep.join(valid_entries) + os.pathsep + os.environ.get("PATH", "")
+                os.environ["PATH"] = os.pathsep.join([*valid_entries, current_path])
         except Exception:
             pass
 
@@ -70,9 +64,9 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
 
 
 def _build_ctx(cmd: str, extra_args: list) -> dict:
-    # Python execution and install use the physical root, without the launcher overlay.
+    # Pack commands and Python execution/install use the physical root.
     python_action = cmd == "python" and extra_args[:1] in (["run"], ["use"], ["install"], ["update"])
-    paths = {} if python_action else _resolve_paths(base_dir, sys_dir)
+    paths = {} if cmd == "pack" or python_action else _resolve_paths(base_dir, sys_dir)
     ctx = {
         "base_dir": base_dir,
         "sys_dir":  sys_dir,
@@ -206,6 +200,9 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
         cmd, extra_args = "menu-" + action, []
     if cmd == "python" and cli_help.wants_python_action_help(extra_args):
         cli_help.print_verb_help("python")
+        return
+    if cmd == "pack" and cli_help.wants_pack_action_help(extra_args):
+        cli_help.print_verb_help("pack")
         return
     dispatch_path = sys_dir / "dispatch.json"
     if not dispatch_path.exists():

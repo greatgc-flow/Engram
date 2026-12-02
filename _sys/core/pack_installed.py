@@ -29,8 +29,9 @@ ACTIONABLE = {"PATCH_CANDIDATE", "PROGRAM_CHANGED"}
 _MANIFEST_FIELDS = {"fixture_only", "schema_version", "manager_protocol", "host", "package_id", "profile",
                     "signing_key_id", "version", "runtime_lock_sha256", "license_evidence_ref",
                     "workspace_schema", "artifact_sha256", "artifact_bytes", "members"}
-# Offline release archives are addressed by digest; the signed catalog binds that digest.
-ARTIFACT_DIRS = ("defaults/packages/artifacts", "data/packages/artifacts")
+# Release archives are addressed by digest; the signed catalog binds that digest.
+ARTIFACT_CACHE = "data/packages/artifacts"
+ARTIFACT_DIRS = ("defaults/packages/artifacts", ARTIFACT_CACHE)
 
 
 @dataclass(frozen=True)
@@ -42,13 +43,15 @@ class Finding:
     candidate: str = ""
     installed_manifest: str = field(default="", compare=False)
     candidate_manifest: str = field(default="", compare=False)
+    archive_download: bool = field(default=False, compare=False)
 
     def display(self):
         version = self.installed
         if self.candidate:
             version += " -> " + self.candidate
         suffix = f" ({version})" if version else ""
-        return f"{self.package}/{self.profile}: {self.state}{suffix}"
+        download = " (archive will be downloaded on confirm)" if self.archive_download else ""
+        return f"{self.package}/{self.profile}: {self.state}{suffix}{download}"
 
 
 @dataclass(frozen=True)
@@ -59,19 +62,31 @@ class Release:
     directories: set[str]
     manifest_sha256: str
     artifact: tuple[str, int]
+    source_url: str | None = None
 
 
 def _generation(value):
     return type(value) is str and value.startswith("gen-") and _matches(_SHA256, value[4:])
 
 
+def _registry_bytes(root):
+    try:
+        return read_metadata(root, _REGISTRY, _MAX_METADATA)
+    except FileNotFoundError:
+        return None
+
+
 def _registry(root, catalog, raw):
+    owner = python_registry._installation(root)
+    return owner, _registry_entries(owner, raw, catalog)
+
+
+def _registry_entries(owner, raw, catalog=None):
     doc = decode_metadata(raw)
     _require(type(doc) is dict and doc.keys() == _HEADER and doc["fixture_only"] is False
              and doc["schema_version"] == "1.0" and type(doc["revision"]) is int
              and 1 <= doc["revision"] <= 2**53 - 1 and type(doc["entries"]) is list
              and len(doc["entries"]) <= 128, "invalid managed pack registry")
-    owner = python_registry._installation(root)
     _require(doc["installation_id"] == owner, "foreign installation identity")
     indexed = {}
     for row in doc["entries"]:
@@ -79,7 +94,9 @@ def _registry(root, catalog, raw):
         package, profile = row["package_id"], row["profile"]
         _require(_matches(_ID, package) and _matches(_ID, profile) and package not in indexed,
                  "invalid or duplicate registry package")
-        _require((package, profile) in catalog.publishers, "unapproved installed package profile")
+        _require(not _WINDOWS_DEVICE.fullmatch(package)
+                 and (catalog is None or (package, profile) in catalog.publishers),
+                 "unapproved installed package profile")
         slot = _COMPAT_SLOTS.get(package, f"packages/{package}")
         _require(row["slot_rel"] == slot and _matches(_SHA256, row["ownership_receipt_sha256"]),
                  "invalid registry slot or owner digest")
@@ -100,7 +117,7 @@ def _registry(root, catalog, raw):
         _require(state != "DATA_RETAINED" or (active is None and previous is None and digest is None and not bindings),
                  "retained data has managed references")
         indexed[package] = row
-    return owner, indexed
+    return indexed
 
 
 def _inventory(members):
@@ -152,21 +169,26 @@ def parse_release_manifest(raw, reference):
     compatibility = (doc["signing_key_id"], doc["runtime_lock_sha256"], doc["license_evidence_ref"],
                      doc["workspace_schema"])
     return Release(doc["version"], compatibility, *_inventory(doc["members"]), digest,
-                   (doc["artifact_sha256"], doc["artifact_bytes"]))
+                   (doc["artifact_sha256"], doc["artifact_bytes"]), reference.get("source_url"))
 
 
-def load_artifact(root, release):
-    """Return the exact program members from the first matching offline release archive."""
+def cached_artifact(root, release):
+    """Return the path and verified members of the first matching local release archive."""
     digest, size = release.artifact
     failure = ValueError("release archive is not available offline")
     for folder in ARTIFACT_DIRS:
         try:
-            return _archive_members(read_metadata(root, f"{folder}/{digest}.zip", size), release)
+            relative = f"{folder}/{digest}.zip"
+            return root / relative, _archive_members(read_metadata(root, relative, size), release)
         except FileNotFoundError:
             continue
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             failure = exc  # A damaged copy must not hide a valid one in the next folder.
     raise failure
+
+
+def load_artifact(root, release):
+    return cached_artifact(root, release)[1]
 
 
 def _archive_members(raw, release):
@@ -231,21 +253,34 @@ def _ordinary_directory(path):
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _finding(root, owner, row, catalog):
+def _verify_owner(root, owner, row):
+    slot = row["slot_rel"]
+    receipt = read_metadata(root, slot + "/state/ownership.json", 4096)
+    _require(sha256(receipt).hexdigest() == row["ownership_receipt_sha256"]
+             and decode_metadata(receipt) == {"installation_id": owner, "package_id": row["package_id"],
+                                              "slot_rel": slot}, "ownership receipt differs")
+    return receipt
+
+
+def _installed_reference(row, catalog):
+    scope = row["package_id"], row["profile"]
+    digest = row["release_manifest_sha256"]
+    candidate = catalog.candidates.get(scope)
+    reference = candidate if candidate and candidate["manifest_sha256"] == digest else catalog.historical.get((*scope, digest))
+    _require(reference is not None, "installed manifest was not approved")
+    return reference
+
+
+def _finding(root, owner, row, catalog, *, allow_download=True):
     scope = (row["package_id"], row["profile"])
     slot = row["slot_rel"]
     try:
-        receipt = read_metadata(root, slot + "/state/ownership.json", 4096)
-        _require(sha256(receipt).hexdigest() == row["ownership_receipt_sha256"]
-                 and decode_metadata(receipt) == {"installation_id": owner, "package_id": scope[0], "slot_rel": slot},
-                 "ownership receipt differs")
+        _verify_owner(root, owner, row)
         if row["state"] == "DATA_RETAINED":
             return Finding(*scope, "DATA_RETAINED")
         _require(row["state"] == "INSTALLED", "registry reports partial installation")
         digest = row["release_manifest_sha256"]
-        candidate = catalog.candidates.get(scope)
-        reference = candidate if candidate and candidate["manifest_sha256"] == digest else catalog.historical.get((*scope, digest))
-        _require(reference is not None, "installed manifest was not approved")
+        reference = _installed_reference(row, catalog)
         installed = _release(root, reference)
     except (OSError, ValueError):
         return Finding(*scope, "RECOVERY_REQUIRED")
@@ -258,6 +293,7 @@ def _finding(root, owner, row, catalog):
         except (OSError, ValueError):
             return Finding(*scope, "RECOVERY_REQUIRED", installed.version)
         return Finding(*scope, "PROGRAM_CHANGED", installed.version, installed_manifest=digest)
+    candidate = catalog.candidates.get(scope)
     if candidate is None:
         return Finding(*scope, "UNAVAILABLE", installed.version)
     if candidate == reference:
@@ -270,12 +306,15 @@ def _finding(root, owner, row, catalog):
     compatible = installed.compatibility == update.compatibility and new[:2] == old[:2] and new > old
     if not compatible:
         return Finding(*scope, "MIGRATION_REQUIRED", installed.version, update.version)
+    download = False
     try:
         load_artifact(root, update)
     except (OSError, ValueError):
-        return Finding(*scope, "ARTIFACT_UNVERIFIED", installed.version, update.version)
+        if not (allow_download and update.source_url):
+            return Finding(*scope, "ARTIFACT_UNVERIFIED", installed.version, update.version)
+        download = True
     return Finding(*scope, "PATCH_CANDIDATE", installed.version, update.version,
-                   installed_manifest=digest, candidate_manifest=update.manifest_sha256)
+                   installed_manifest=digest, candidate_manifest=update.manifest_sha256, archive_download=download)
 
 
 def _idle(root):
@@ -302,12 +341,12 @@ def _idle(root):
     return sha256(raw).digest()
 
 
-def inspect_installed(root, catalog):
+def inspect_installed(root, catalog, *, allow_download=True):
     """Return rows, the unresolved portion of this read-only check and the inspected registry bytes."""
     journal = _idle(root)
     raw = read_metadata(root, _REGISTRY, _MAX_METADATA)
     owner, rows = _registry(root, catalog, raw)
-    findings = [_finding(root, owner, rows[package], catalog) for package in sorted(rows)]
+    findings = [_finding(root, owner, rows[package], catalog, allow_download=allow_download) for package in sorted(rows)]
     for scope in sorted(catalog.candidates):
         package, _ = scope
         if package in rows:

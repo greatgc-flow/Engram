@@ -205,11 +205,11 @@ the path-length refusal, an unpinned verifier DLL, a crash after staging
 
 ### Open design points
 
-- **No production launcher or first install.** No core code launches from
-  `app/generations` or creates the production registry. An apply changes
-  the generation a future launcher will select. Running processes keep
-  their old generation because it is never removed. A restore rolls
-  back if Windows holds a program file open.
+- **Pack venv rebuild.** First install builds a venv alongside the signed
+  program and publishes the registry after the venv passes its smoke test.
+  Patch apply, program restore and relocation still need pack venv rebuild
+  wiring. Running processes keep their old generation because it is never
+  removed. A restore rolls back if Windows holds a program file open.
 - **Retention.** Superseded generations and quarantined programs
   accumulate until a reference-aware reclamation policy exists.
 

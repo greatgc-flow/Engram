@@ -44,7 +44,7 @@ def _rows(index_text):
 
 
 def test_all_public_verbs_have_a_help_file():
-    assert set(VERBS) == {"python", "open", "update", "doctor", "isolation", "media", "menu", "tidy", "snapshots", "repair", "relocate",
+    assert set(VERBS) == {"python", "pack", "open", "update", "doctor", "isolation", "media", "menu", "tidy", "snapshots", "repair", "relocate",
                           "uninstall", "backup", "restore", "reset", "version"}
 
 
@@ -302,6 +302,40 @@ def test_python_action_help_works_without_setup(cmd_root, action):
     proc = _engram(cmd_root, "python", action, "--help")
     assert proc.returncode == 0
     assert proc.stdout.replace("\r\n", "\n") == _text("python")
+
+
+@pytest.mark.parametrize("action", cli_help.PACK_ACTIONS)
+def test_pack_action_help_works_without_setup(cmd_root, action):
+    (cmd_root / "_sys" / "env" / "python" / "python.exe").unlink()
+    (cmd_root / "_sys" / "core" / "dispatch.bat").unlink()
+    proc = _engram(cmd_root, "pack", action, "--help")
+    assert proc.returncode == 0
+    assert proc.stdout.replace("\r\n", "\n") == _text("pack")
+    proc = _dispatch("pack", action, "--help")
+    assert proc.returncode == 0 and proc.stdout == _text("pack")
+
+
+def test_pack_install_help_documents_download_and_offline_preview():
+    text = _text("pack")
+    assert "engram pack install NAME [--from PATH]" in text
+    assert "engram pack install contentflow\n" in text
+    assert "without writing or downloading" in text and "URL and size" in text
+    assert "Pack checks and previews never download archives." in _text("update")
+
+
+def test_pack_docs_explain_python_is_reusable_after_pack_rollback():
+    sentence = ("Python auto-provisioning commits separately, so the runtime remains available for reuse "
+                "if the pack install rolls back.")
+    assert sentence in " ".join(_text("pack").split())
+    for name in ("cli_reference.md", "packs_guide.md"):
+        assert sentence in " ".join((REPO / "docs" / name).read_text(encoding="utf-8").split())
+
+
+def test_pack_remove_help_documents_retention_and_preview():
+    assert "engram pack remove NAME [--yes] [--dry-run]" in _text("pack")
+    assert "Pack data stays in place and a later install reuses it." in _text("pack")
+    proc = _dispatch("pack", "remove", "contentflow", "--aply")
+    assert proc.returncode == 2 and "Run 'engram pack --help'" in proc.stdout
 
 
 def test_help_unknown_topic_suggests_and_exits_2(cmd_root):

@@ -12,10 +12,10 @@ import sys
 import tarfile
 import tempfile
 import urllib.parse
-import urllib.request
 from uuid import uuid4
 
 from core import env_lock, env_ops, provisioner, python_provider, python_registry, version_resolver
+from core.network_download import TransferSizeError, download_exact
 from core.python_artifact import Artifact, ProviderError, open_verified
 
 _OFFLINE_PINS = Path(__file__).resolve().parents[1] / "defaults/python-offline-artifacts.json"
@@ -142,19 +142,12 @@ class _HttpsRedirect(provisioner._SameHostRedirectHandler):
 
 
 def _download(path, artifact):
-    request = urllib.request.Request(python_provider.download_url(artifact),
-                                     headers={"User-Agent": "Engram-Python-Install"})
     try:
-        with urllib.request.build_opener(_HttpsRedirect()).open(request, timeout=30) as response, path.open("xb") as out:
-            remaining = artifact.size
-            while remaining:
-                chunk = response.read(min(1 << 20, remaining))
-                if not chunk:
-                    raise ProviderError("Python download ended early.")
-                out.write(chunk)
-                remaining -= len(chunk)
-            if response.read(1):
-                raise ProviderError("Python download exceeded the published size.")
+        with path.open("xb") as out:
+            download_exact(python_provider.download_url(artifact), out, artifact.size,
+                           redirects=_HttpsRedirect(), user_agent="Engram-Python-Install")
+    except TransferSizeError as exc:
+        raise ProviderError(f"Python download {exc}.") from exc
     except (OSError, http.client.HTTPException) as exc:
         raise ProviderError(f"Python download failed ({type(exc).__name__}).") from exc
 

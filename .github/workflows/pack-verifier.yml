@@ -40,7 +40,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          choco.exe install strawberryperl nasm --yes --no-progress
+          choco.exe install strawberryperl --version 5.42.0.1 --yes --no-progress
+          choco.exe install nasm --version 3.2.0 --yes --no-progress
           $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           $env:Path = "C:\Strawberry\perl\bin;$env:Path;$machinePath;$userPath"

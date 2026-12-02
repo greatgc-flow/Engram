@@ -23,15 +23,17 @@ def update_root(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "_SYS_DIR", sys_dir)
     monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
     monkeypatch.setattr(layout_migration, "supported_layout", lambda *args: True)
-    monkeypatch.setattr(updater.provisioner, "load_json_with_fallback", lambda path: {})
+    monkeypatch.setattr(updater.provisioner, "load_json_with_fallback", lambda path, **kwargs: {})
     monkeypatch.setattr(updater, "check_components", lambda *args: {})
     monkeypatch.setattr(version, "load_version_info", lambda *args: {"version": "3.11.13"})
     monkeypatch.setattr(version_resolver, "resolve_latest", lambda **kwargs: {"status": "ok"})
+    python_status = {"checked": True, "installed": None, "commands": [], "report_lines": []}
     monkeypatch.setattr(check_tool_updates, "run", lambda **kwargs: {
         "artifact_dir": "mock", "updates_discovered": [],
-        "python_status": {"checked": True, "installed": None, "commands": [], "report_lines": []},
+        "python_status": python_status,
     })
-    fake_repair = SimpleNamespace(update_env_main=lambda ctx, components: {"components": components})
+    fake_repair = SimpleNamespace(update_env_main=lambda ctx, components: {"components": components},
+                                  python_update_status=lambda *args, **kwargs: python_status)
     monkeypatch.setattr(import_module("core"), "repair", fake_repair, raising=False)
     return sys_dir
 
@@ -150,8 +152,17 @@ def test_public_pack_preflight_requires_production_signature(update_root, capsys
 
 
 @pytest.fixture
-def installed_pack(update_root, catalog_inputs):
+def installed_pack(update_root, catalog_inputs, monkeypatch):
     """A production-shaped ContentFlow install with signed release metadata and offline archives."""
+    from core import pack_install, pack_launch
+
+    # The transaction tests use small PROGRAM payloads. Native wheel tests exercise the real builder.
+    monkeypatch.setattr(pack_install, "_managed_python", lambda root, package: root / "python.exe")
+
+    def build_venv(root, package, release, interpreter, slot):
+        (root / pack_launch.venv_relative(slot, "gen-" + release.manifest_sha256)).mkdir(parents=True)
+
+    monkeypatch.setattr(pack_install, "build_venv", build_venv)
     defaults, base, write_catalog = catalog_inputs
     metadata = defaults / "manifests"
     metadata.mkdir()
@@ -327,9 +338,13 @@ def test_verifier_folder_requires_pinned_dependencies(update_root, installed_pac
     _check(capsys, 0, "contentflow/lite: CURRENT (1.2.3)")
 
 
-@pytest.mark.parametrize("crash, mode", [("stage-signed-generation", "rollback"),
-                                         ("publish-pack-registry", "resume")])
-def test_interrupted_patch_is_recovered_by_confirmed_update(update_root, installed_pack, capsys, crash, mode):
+@pytest.mark.parametrize("crash, mode, legacy", [("stage-signed-generation", "rollback", False),
+                                                  ("publish-pack-registry", "resume", False),
+                                                  ("stage-signed-generation", "rollback", True),
+                                                  ("publish-pack-registry", "resume", True)])
+def test_interrupted_patch_is_recovered_by_confirmed_update(
+    update_root, installed_pack, capsys, monkeypatch, crash, mode, legacy
+):
     from core import env_ops, pack_apply, pack_installed, pack_update_catalog
 
     pack = installed_pack
@@ -338,8 +353,19 @@ def test_interrupted_patch_is_recovered_by_confirmed_update(update_root, install
     now = datetime.now(timezone.utc)
     catalog = pack_update_catalog.verify_shipped_catalog(update_root, now=now)
     findings, _, raw = pack_installed.inspect_installed(update_root, catalog)
-    with pytest.raises(env_ops.SimulatedCrash):
-        pack_apply.apply(update_root, catalog, findings, raw, now=now, crash_after=crash)
+    with monkeypatch.context() as scoped:
+        if legacy:
+            plan, steps = pack_apply._plan, pack_apply._steps
+
+            def legacy_plan(*args, **kwargs):
+                data, release, interpreter = plan(*args, **kwargs)
+                del data["venv_rel"], data["had_venv"]
+                return data, release, interpreter
+
+            scoped.setattr(pack_apply, "_plan", legacy_plan)
+            scoped.setattr(pack_apply, "_steps", lambda *args: steps(*args, with_venv=False))
+        with pytest.raises(env_ops.SimulatedCrash):
+            pack_apply.apply(update_root, catalog, findings, raw, now=now, crash_after=crash)
     staged = pack.generation.parent / ("gen-" + patch["manifest_sha256"])
     assert _tree(staged) == files
 

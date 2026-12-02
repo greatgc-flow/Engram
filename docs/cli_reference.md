@@ -15,6 +15,7 @@ Every command belongs to exactly one group.
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
 | Daily use | [`engram python`](#engram-python) | Manage and select local Python runtimes |
+| Daily use | [`engram pack`](#engram-pack) | List, install or remove managed app packs |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
 | Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
@@ -43,8 +44,9 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Check updates outside the app pack scope | `engram update --check --without-pack` |
 | Select or inspect a local Python runtime | `engram python --help` |
 | View local media reports | `engram media --help` |
-| Run media processing when ContentFlow is installed | `contentflow media --help` |
-| Check a provider when the Local AI app is installed | `engram-ai --help` |
+| List, install or remove app packs | `engram pack --help` |
+| Run media processing when ContentFlow is installed | `contentflow media --help` in an Engram terminal |
+| Check a provider when the Local AI app is installed | `engram-ai --help` in an Engram terminal |
 | Update only some tools | `engram update --only claude,codex,agy --yes` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
@@ -76,7 +78,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
   the environment lock and write a crash-safe journal (`_sys/data/state/env-op.journal.jsonl`). If one is
   interrupted, every command except `help`, `version`, `doctor`, `isolation`, `repair`, `relocate` and `snapshots`
   refuses with exit 14 until you run `engram repair --resume` or `--rollback`.
-  Core and tool update apply also holds the environment lock in the updater process.
+  `engram update` can recover interrupted pack transactions. Core and tool update apply also holds the environment lock in the updater process.
   `snapshots` stays usable for list/show/pin/unpin and the restore preview (`--dry-run` wins over `--apply`), but
   `snapshots restore --apply` also refuses with exit 14 (#112). Order: name/kind errors (exit 11) first, then the open
   journal (exit 14, checked again under the lock), then the environment lock (busy: exit 11); it never overwrites an existing target. `tidy` skips backups while the lock is held or a journal is open.
@@ -185,7 +187,7 @@ See also:
 engram update - check for and apply updates
 
 Usage: engram update [--yes] [--check | --dry-run] [--refresh]
-                     [--only NAMES | --without-pack]
+                     [--only NAMES | --without-pack] [--offline]
        engram update --only python|venv|packages [options]
        engram update --only python-versions [--check | --dry-run | --yes]
                      [--offline] [--json]
@@ -195,10 +197,12 @@ Description:
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
   Unscoped update includes managed app packs. It verifies the shipped
-  signed catalog, each installed program and its offline release archive.
-  Confirmed updates apply same-minor patches and restore changed programs,
-  one journal per pack. An interrupted pack change is finished when its
-  last step completed and rolled back otherwise. Unresolved packs appear
+  signed catalog, installed programs and available local release archives.
+  Confirmed same-minor patches download missing archives if the catalog
+  supplies a URL. Pack checks and previews never download archives.
+  Confirmed updates also restore changed programs, one journal per pack.
+  An interrupted pack change is finished when its last step completed and
+  rolled back otherwise. Unresolved packs appear
   under "Not checked".
   --without-pack excludes that scope from the unscoped update.
   Use --only packages for Python libraries in the managed venv.
@@ -312,8 +316,8 @@ Options:
                    Restore preflight and pip check remain mandatory.
   --json           With python, venv, packages or python-versions: print a
                    machine-readable result (default: off)
-  --offline        With --only python or python-versions: use only local
-                   files and metadata (default: off)
+  --offline        Use local files and metadata for --only python or
+                   python-versions. Skip pack downloads (default: off).
   -h, --help, /?   Show this help (default: off)
 
 Examples:
@@ -452,6 +456,74 @@ Exit codes:
 See also:
   engram doctor     check environment health
 ```
+
+#### engram pack
+
+```text
+engram pack - list, install or remove managed app packs
+
+Usage: engram pack list [--json]
+       engram pack install NAME [--from PATH] [--yes] [--dry-run]
+       engram pack remove NAME [--yes] [--dry-run]
+
+Description:
+  List releases in the signed catalog shipped with Engram and their local
+  installation state. Install the approved Lite release for contentflow
+  or ai. Engram reuses a verified local ZIP or downloads the signed catalog's
+  archive after confirmation. Install needs a compatible managed Python.
+  Python auto-provisioning commits separately, so the runtime remains
+  available for reuse if the pack install rolls back.
+  For an already installed pack, use engram update to change its release.
+  From the Engram folder, run bin\contentflow.cmd or bin\engram-ai.cmd.
+  Remove deactivates the pack, removes its shim and moves program
+  generations and venvs into the slot's app/quarantine directory.
+  Pack data stays in place and a later install reuses it. Close all pack
+  processes first. The launch gate cannot detect a process already running.
+
+Options:
+  NAME            Pack name (contentflow or ai)
+  --from PATH     Approved local ZIP for offline install (default: none)
+  --json          Machine-readable list output (default: off)
+  --yes           Skip confirmation (default: off)
+  --dry-run       Preview without writing or downloading (default: off).
+                  Install checks the local ZIP or shows the URL and size.
+  -h, --help, /?  Show this help (default: off)
+
+Examples:
+  engram pack list --json
+  engram pack install contentflow
+  engram pack install ai --from ai-1.0.0.zip --yes
+  engram pack remove contentflow --dry-run
+
+Exit codes:
+  0   list, preview, install or removal succeeded, or no change needed
+  1   catalog, archive or operation precondition failed
+  2   unknown action, option or argument
+  10  declined or non-interactive without --yes
+  11  lifecycle lock is busy
+  12  operation failed and was rolled back
+  13  rollback failed
+  14  an interrupted operation blocks the command
+
+See also:
+  engram python    provision a managed Python series
+  engram update    check for pack updates or recover interrupted changes
+  engram repair    recover interrupted pack changes
+```
+
+ContentFlow requires managed CPython 3.12. The AI pack uses a managed
+CPython 3.12, 3.13 or 3.14 already present. If a compatible series is
+missing, install uses the pinned 3.12 archive in
+`_sys/data/setup-files/python-archives/`. You can also provision it in
+advance with `engram python install 3.12`.
+
+From another folder, use the full shim path, for example
+`<Engram root>\bin\contentflow.cmd`.
+
+If first install is interrupted, `engram update --yes` or either
+`engram repair --resume` or `engram repair --rollback` rolls it back.
+The verified ZIP cache and provisioned shared Python can be reused
+when you retry the install.
 
 #### engram doctor
 
@@ -729,6 +801,8 @@ Description:
   It runs the same engine and plan as 'engram repair' (plus --from), so the
   safety is identical: preview by default, environment lock, crash-safe
   journal, backups moved into the registry and never deleted.
+  After a move, active Lite pack venvs rebuild offline from their local
+  generation wheels with managed Python (included in the venv scope).
   Recovery (--resume/--rollback) executes directly. If managed Python is
   missing, alternate-interpreter recovery is available only via repair:
   use engram repair --resume or engram repair --rollback.
@@ -1101,6 +1175,8 @@ Description:
   --yes. It refuses if a link under a target points outside the folder. The
   actual deletion is done by a helper that waits for Engram to exit.
   Optional package recovery state blocks uninstall before files are removed.
+  Run 'engram pack remove NAME' for each installed pack and keep or back up
+  its data. Retained package state still blocks whole-core uninstall.
   Managed Python runtimes, locks and recovery files stay when detected.
   --apply is accepted for consistency with other verbs and changes nothing.
 

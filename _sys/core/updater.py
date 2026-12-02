@@ -132,8 +132,18 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
         return _run_update(ctx, lifecycle)
 
 
-def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None, dict | None]:
+def _managed_pack_report(sys_dir: Path, *, allow_download=True) -> tuple[list, str | None, dict | None]:
     """Return pack display lines, any unresolved scope and the plan a confirmed update may apply."""
+    from core import pack_apply
+    try:
+        interrupted = pack_apply.interrupted(sys_dir)
+    except (OSError, env_ops.JournalError):
+        return [], "package state could not be inspected", None
+    if interrupted is not None:
+        line = (f"{interrupted['package']}/{interrupted['profile']}: INTERRUPTED "
+                f"({interrupted['action']} {interrupted['op_id']}; confirmed update will {interrupted['mode']})")
+        return [line], "an interrupted pack transaction requires recovery", {"recover": interrupted}
+
     registry, fixture = state_paths.package_recovery_markers(sys_dir)
     try:
         info = registry.lstat()
@@ -150,15 +160,6 @@ def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None, dict | None]:
     if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         return [], "package registry is not an ordinary file", None
 
-    from core import pack_apply
-    try:
-        interrupted = pack_apply.interrupted(sys_dir)
-    except OSError:
-        return [], "package state could not be inspected", None
-    if interrupted is not None:
-        line = (f"{interrupted['package']}/{interrupted['profile']}: INTERRUPTED "
-                f"({interrupted['action']} {interrupted['op_id']}; confirmed update will {interrupted['mode']})")
-        return [line], "an interrupted pack transaction requires recovery", {"recover": interrupted}
     from core.pack_update_catalog import verify_shipped_catalog
     try:
         catalog = verify_shipped_catalog(sys_dir, now=datetime.now(timezone.utc))
@@ -178,7 +179,7 @@ def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None, dict | None]:
     else:
         return [], "test fixture state requires a separate recovery review", None
     try:
-        findings, unresolved, raw = inspect_installed(sys_dir, catalog)
+        findings, unresolved, raw = inspect_installed(sys_dir, catalog, allow_download=allow_download)
     except (OSError, ValueError, env_ops.JournalError) as exc:
         return [], f"catalog sequence {catalog.sequence} verified; package registry rejected: {exc}", None
     actions = [finding for finding in findings if finding.state in ACTIONABLE]
@@ -186,7 +187,7 @@ def _managed_pack_report(sys_dir: Path) -> tuple[list, str | None, dict | None]:
     return [finding.display() for finding in findings], unresolved, plan
 
 
-def _apply_managed_packs(sys_dir: Path, plan: dict):
+def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
     """Run confirmed pack transactions; return result lines, unresolved scope and any failure."""
     from core import pack_apply
     print("\nApplying managed app packs...")
@@ -199,14 +200,14 @@ def _apply_managed_packs(sys_dir: Path, plan: dict):
         if label is None:
             return [line], None, (f"pack recovery failed: {outcome.get('detail')}. "
                                   "Run engram repair --rollback after fixing the cause.")
-        lines, unresolved, fresh = _managed_pack_report(sys_dir)
+        lines, unresolved, fresh = _managed_pack_report(sys_dir, allow_download=allow_download)
         for item in lines:
             print(f"  {item}")
         if fresh is not None:
             unresolved = unresolved or "run engram update again to review the remaining pack changes"
         return [line, *lines], unresolved, None
     results = pack_apply.apply(sys_dir, plan["catalog"], plan["findings"], plan["raw"],
-                               now=datetime.now(timezone.utc))
+                               now=datetime.now(timezone.utc), allow_download=allow_download)
     lines, failure = [], None
     for finding, outcome in results:
         phase = outcome.get("phase")
@@ -224,7 +225,7 @@ def _apply_managed_packs(sys_dir: Path, plan: dict):
                 failure += "; run engram update or engram repair --rollback to recover"
     unresolved = None
     if not failure:
-        _, unresolved, fresh = _managed_pack_report(sys_dir)
+        _, unresolved, fresh = _managed_pack_report(sys_dir, allow_download=allow_download)
         if fresh is not None:
             unresolved = unresolved or "run engram update again to review the remaining pack changes"
     return lines, unresolved, failure
@@ -425,7 +426,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     pack_unchecked = None
     pack_plan = None
     if only_set is None and not args.without_pack:
-        pack_lines, pack_unchecked, pack_plan = _managed_pack_report(sys_dir)
+        pack_lines, pack_unchecked, pack_plan = _managed_pack_report(sys_dir, allow_download=not args.offline)
         if pack_unchecked is not None:
             not_checked.append({"component": "Managed app packs", "reason": pack_unchecked})
     python_status = None
@@ -695,7 +696,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     pack_results = []
     if pack_changes:
         # Each pack transaction takes and releases the lifecycle lock before core/tool apply.
-        pack_results, pack_unchecked, pack_failed = _apply_managed_packs(sys_dir, pack_plan)
+        pack_results, pack_unchecked, pack_failed = _apply_managed_packs(
+            sys_dir, pack_plan, allow_download=not args.offline)
         if not has_actionable:
             if pack_failed:
                 return {"status": "failed", "detail": pack_failed, "exit_code": 1,
