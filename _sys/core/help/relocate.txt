@@ -11,6 +11,8 @@ Description:
   It runs the same engine and plan as 'engram repair' (plus --from), so the
   safety is identical: preview by default, environment lock, crash-safe
   journal, backups moved into the registry and never deleted.
+  After a move, active Lite pack venvs rebuild offline from their local
+  generation wheels with managed Python (included in the venv scope).
   Recovery (--resume/--rollback) executes directly. If managed Python is
   missing, alternate-interpreter recovery is available only via repair:
   use engram repair --resume or engram repair --rollback.

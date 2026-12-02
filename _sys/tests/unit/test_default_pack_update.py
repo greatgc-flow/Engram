@@ -23,7 +23,7 @@ def update_root(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "_SYS_DIR", sys_dir)
     monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
     monkeypatch.setattr(layout_migration, "supported_layout", lambda *args: True)
-    monkeypatch.setattr(updater.provisioner, "load_json_with_fallback", lambda path: {})
+    monkeypatch.setattr(updater.provisioner, "load_json_with_fallback", lambda path, **kwargs: {})
     monkeypatch.setattr(updater, "check_components", lambda *args: {})
     monkeypatch.setattr(version, "load_version_info", lambda *args: {"version": "3.11.13"})
     monkeypatch.setattr(version_resolver, "resolve_latest", lambda **kwargs: {"status": "ok"})
@@ -150,8 +150,17 @@ def test_public_pack_preflight_requires_production_signature(update_root, capsys
 
 
 @pytest.fixture
-def installed_pack(update_root, catalog_inputs):
+def installed_pack(update_root, catalog_inputs, monkeypatch):
     """A production-shaped ContentFlow install with signed release metadata and offline archives."""
+    from core import pack_install, pack_launch
+
+    # The transaction tests use small PROGRAM payloads. Native wheel tests exercise the real builder.
+    monkeypatch.setattr(pack_install, "_managed_python", lambda root, package: root / "python.exe")
+
+    def build_venv(root, package, release, interpreter, slot):
+        (root / pack_launch.venv_relative(slot, "gen-" + release.manifest_sha256)).mkdir(parents=True)
+
+    monkeypatch.setattr(pack_install, "build_venv", build_venv)
     defaults, base, write_catalog = catalog_inputs
     metadata = defaults / "manifests"
     metadata.mkdir()

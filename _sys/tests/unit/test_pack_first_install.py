@@ -1,5 +1,6 @@
 """Public pack install and launch against a real wheel and signed local catalog."""
 from base64 import urlsafe_b64encode
+from datetime import datetime, timezone
 from hashlib import sha256
 from importlib import import_module
 from io import BytesIO
@@ -15,7 +16,7 @@ from zipfile import ZipFile
 import pytest
 
 from core import dispatcher, env_lock, env_manifest, env_ops, pack_apply, pack_cli, pack_install, pack_launch
-from core import python_install
+from core import pack_installed, pack_remove, pack_update_catalog, python_install
 from core import updater
 from test_default_pack_update import catalog_inputs, update_root
 from test_pack_signed_release import signing, wire
@@ -29,13 +30,16 @@ def _release(defaults, source, package, version):
     dist_info = f"{spec.wheel_dist}-{version}.dist-info"
     files = {
         f"{spec.module}/__init__.py": b"",
-        f"{spec.module}/__main__.py": b"""import json, os, sys
+        f"{spec.module}/__main__.py": f"""import json, os, sys
 if sys.argv[1:] == ["--help"]:
     sys.exit(0)
+if sys.argv[1:] == ["--version"]:
+    print({version!r})
+    sys.exit(0)
 assert sys.flags.isolated and sys.flags.dont_write_bytecode
-print(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}))
+print(json.dumps({{"args": sys.argv[1:], "cwd": os.getcwd()}}))
 sys.exit(37)
-""",
+""".encode(),
         f"{dist_info}/METADATA": (
             f"Metadata-Version: 2.4\nName: {spec.wheel_dist.replace('_', '-')}\nVersion: {version}\n"
             "License-Expression: MIT\n\n"
@@ -78,13 +82,14 @@ sys.exit(37)
 def make_release(update_root, catalog_inputs, tmp_path):
     defaults, catalog, write_catalog = catalog_inputs
 
-    def make(package="contentflow", version="1.2.3", *, others=()):
+    def make(package="contentflow", version="1.2.3", *, others=(), history=()):
         source = tmp_path / f"{package}-{version}.zip"
         reference, members = _release(defaults, source, package, version)
         releases = [reference, *others]
         write_catalog(catalog | {"releases": releases}, policy={
             "approved_publishers": [{k: row[k] for k in ("package_id", "profile", "publisher_key_id")}
                                     for row in releases],
+            "installed_manifests": list(history),
         })
         slot = update_root / ("ContentFlow" if package == "contentflow" else "AI")
         generation = "gen-" + reference["manifest_sha256"]
@@ -135,6 +140,12 @@ def _cmd(path, args, cwd):
                           text=True, encoding="utf-8", timeout=60)
 
 
+def _install_host(root):
+    _runner(root / "env/python")
+    for path in (SYS / "core").glob("*.py"):
+        shutil.copy2(path, root / "core" / path.name)
+
+
 @pytest.mark.parametrize("package", ["contentflow", "ai"])
 def test_install_shim_and_reinstall(update_root, make_release, provision, tmp_path, capsys, monkeypatch, package):
     pack = make_release(package)
@@ -154,9 +165,7 @@ def test_install_shim_and_reinstall(update_root, make_release, provision, tmp_pa
     raw = pack.source.read_bytes()
     assert (update_root / f"data/packages/artifacts/{sha256(raw).hexdigest()}.zip").read_bytes() == raw
 
-    _runner(update_root / "env/python")
-    for path in (SYS / "core").glob("*.py"):
-        shutil.copy2(path, update_root / "core" / path.name)
+    _install_host(update_root)
     cwd = tmp_path / "a&b!"
     cwd.mkdir()
     result = _cmd(pack.shim, '"two words" "" "a&b!" --flag', cwd)
@@ -255,3 +264,216 @@ def test_batch_gate_routes_pack_recovery(update_root, make_release, provision):
     assert _cmd(cmd, "pack list", update_root.parent).returncode == 14
     result = _cmd(cmd, "update --yes", update_root.parent)
     assert result.returncode == 0 and "DISPATCH=update --yes" in result.stdout
+
+
+def test_remove_dry_run_keeps_the_entire_tree(update_root, make_release, provision, monkeypatch):
+    pack = make_release()
+    assert _install(update_root, pack)["exit_code"] == 0
+    _install_host(update_root)
+    shutil.copy2(SYS / "core/dispatch.bat", update_root / "core")
+    shutil.copy2(SYS / "dispatch.json", update_root)
+    cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+
+    def snapshot():
+        return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in update_root.parent.rglob("*")}
+
+    before = snapshot()
+    result = _cmd(cmd, f"pack remove {pack.package} --dry-run --yes", update_root.parent)
+    assert result.returncode == 0 and "retain its data" in result.stdout, (result.stdout, result.stderr)
+    assert snapshot() == before
+
+
+def test_remove_and_reinstall_retained_data(update_root, make_release, provision, capsys):
+    pack = make_release()
+    assert _install(update_root, pack)["exit_code"] == 0
+    receipt = pack.slot / "state/ownership.json"
+    owner = receipt.read_bytes()
+    data = pack.slot / "data"
+    data.mkdir()
+    (data / "notes.txt").write_text("keep me", encoding="ascii")
+    unknown = pack.generation.parent / "keep.me"
+    unknown.write_bytes(b"unknown")
+    document = json.loads(pack.registry.read_bytes())
+    [row] = document["entries"]
+    prior = "gen-" + "f" * 64
+    row.update(previous_generation=prior, runtime_binding_ids=["fixture-runtime"])
+    pack.registry.write_bytes(wire(document))
+    for parent in (pack.generation.parent, pack.venv.parent):
+        (parent / prior).mkdir()
+        (parent / prior / "keep").write_bytes(b"previous")
+
+    result = _run(update_root, "remove", pack.package, "--yes")
+    assert result["exit_code"] == 0, result
+    assert not any(path.exists() for path in (pack.generation, pack.venv, pack.shim))
+    retained = json.loads(pack.registry.read_bytes())
+    assert retained["revision"] == 2
+    assert retained["entries"] == [row | {"state": "DATA_RETAINED", "active_generation": None,
+                                         "previous_generation": None, "release_manifest_sha256": None,
+                                         "runtime_binding_ids": []}]
+    quarantine = pack.slot / "app/quarantine" / result["op_id"]
+    assert (quarantine / "generations" / pack.generation.name).is_dir()
+    assert (quarantine / "venvs" / pack.venv.name / "pyvenv.cfg").is_file()
+    for lane in ("generations", "venvs"):
+        assert (quarantine / lane / prior / "keep").read_bytes() == b"previous"
+    assert unknown.read_bytes() == b"unknown"
+    capsys.readouterr()
+    assert _run(update_root, "list")["exit_code"] == 0 and "retained data" in capsys.readouterr().out
+    before_reinstall = pack.registry.read_bytes()
+    with pytest.raises(env_ops.SimulatedCrash):
+        pack_install.install(update_root, pack.package, pack.source, yes=True, dry_run=False,
+                             confirm=None, crash_after=pack_install.RECEIPT)
+    assert pack_apply.recover(update_root)["phase"] == "ROLLED_BACK"
+    assert not pack.shim.exists() and receipt.read_bytes() == owner
+    assert pack.registry.read_bytes() == before_reinstall
+
+    assert _install(update_root, pack)["exit_code"] == 0
+    reinstalled = json.loads(pack.registry.read_bytes())
+    [active] = reinstalled["entries"]
+    assert reinstalled["revision"] == 3 and active["state"] == "INSTALLED"
+    assert active["active_generation"] == pack.generation.name
+    assert pack.shim.is_file() and pack.venv.is_dir() and quarantine.is_dir()
+    assert (data / "notes.txt").read_text(encoding="ascii") == "keep me"
+    assert receipt.read_bytes() == owner and provision == ["3.12.16"]
+
+
+@pytest.mark.parametrize("recovery", ["update", "--rollback"])
+def test_interrupted_remove_restores_partial_quarantine(update_root, make_release, provision, monkeypatch,
+                                                        capsys, recovery):
+    pack = make_release()
+    assert _install(update_root, pack)["exit_code"] == 0
+    before = pack.registry.read_bytes()
+    rename = pack_apply._rename
+
+    def crash(source, target, **kwargs):
+        assert env_lock.inspect(update_root)["state"] == "held"
+        if source == pack.venv:
+            raise env_ops.SimulatedCrash("mid-quarantine")
+        rename(source, target, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(pack_apply, "_rename", crash)
+        with pytest.raises(env_ops.SimulatedCrash):
+            pack_remove.remove(update_root, pack.package, yes=True, dry_run=False, confirm=None)
+    assert not pack.shim.exists() and not pack.generation.exists() and pack.venv.is_dir()
+    assert env_ops.active_journal(update_root)["kind"] == pack_remove.KIND
+    cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
+    (update_root / "core/dispatch.bat").write_text("@echo DISPATCH=%*\n@exit /b 0\n", encoding="ascii")
+    _runner(update_root / "env/python")
+    assert _cmd(cmd, "pack list", update_root.parent).returncode == 14
+    if recovery == "update":
+        result = _cmd(cmd, "update --yes", update_root.parent)
+        assert result.returncode == 0 and "DISPATCH=update --yes" in result.stdout
+        with pytest.raises(SystemExit) as checked:
+            updater.run({"args": ["--check"]})
+        assert checked.value.code == 1 and "confirmed update will rollback" in capsys.readouterr().out
+        assert updater.run({"args": ["--yes"]})["status"] == "success"
+        assert "ROLLED_BACK" in capsys.readouterr().out
+    else:
+        repair = import_module("core.repair")
+        monkeypatch.setattr(repair.layout_migration, "supported_layout", lambda *args, **kwargs: True)
+        result = repair.repair_main({"sys_dir": update_root, "base_dir": update_root.parent,
+                                     "args": [recovery, "--only", "python-envs"]})
+        assert result["exit_code"] == 0 and result["phase"] == "ROLLED_BACK"
+    assert env_ops.active_journal(update_root) is None
+    assert pack.shim.is_file() and pack.generation.is_dir() and pack.venv.is_dir()
+    assert pack.registry.read_bytes() == before
+
+
+def _offline_archive(root, pack):
+    raw = pack.source.read_bytes()
+    (root / "data/packages/artifacts" / f"{sha256(raw).hexdigest()}.zip").write_bytes(raw)
+
+
+def _apply_crash(root, step):
+    now = datetime.now(timezone.utc)
+    catalog = pack_update_catalog.verify_shipped_catalog(root, now=now)
+    findings, _, raw = pack_installed.inspect_installed(root, catalog)
+    with pytest.raises(env_ops.SimulatedCrash):
+        pack_apply.apply(root, catalog, findings, raw, now=now, crash_after=step)
+
+
+def _assert_shim_version(shim, version, cwd):
+    result = _cmd(shim, "--version", cwd)
+    assert result.returncode == 0 and result.stdout.strip() == version, (result.stdout, result.stderr)
+
+
+def test_patch_builds_venv_before_publication_and_rolls_it_back(update_root, make_release, provision):
+    old = make_release()
+    assert _install(update_root, old)["exit_code"] == 0
+    _install_host(update_root)
+    new = make_release(version="1.2.4", history=(old.reference,))
+    _offline_archive(update_root, new)
+    before = old.registry.read_bytes()
+    old_config = (old.venv / "pyvenv.cfg").read_bytes()
+    _apply_crash(update_root, pack_apply.BUILD)
+    assert (new.venv / "Scripts/python.exe").is_file() and new.registry.read_bytes() == before
+    assert updater.run({"args": ["--yes"]})["status"] == "incomplete"
+    assert not new.venv.exists() and not new.generation.exists()
+    assert (old.venv / "pyvenv.cfg").read_bytes() == old_config
+    _assert_shim_version(old.shim, "1.2.3", update_root.parent)
+
+    assert updater.run({"args": ["--yes"]})["status"] == "success"
+    [row] = json.loads(new.registry.read_bytes())["entries"]
+    assert row["active_generation"] == new.generation.name and row["previous_generation"] == old.generation.name
+    assert old.generation.is_dir() and old.venv.is_dir() and new.venv.is_dir()
+    _assert_shim_version(new.shim, "1.2.4", update_root.parent)
+
+
+def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_release, provision):
+    pack = make_release()
+    assert _install(update_root, pack)["exit_code"] == 0
+    _install_host(update_root)
+    wheel = next(pack.generation.glob("*.whl"))
+    wheel.write_bytes(b"tampered")
+    preserved = pack.venv / "original"
+    preserved.write_bytes(b"original venv")
+    _apply_crash(update_root, pack_apply.BUILD)
+    assert not preserved.exists()
+    result = env_ops.rollback(update_root, lambda active: pack_apply.recovery_steps(update_root, active, "rollback"))
+    assert result["phase"] == "ROLLED_BACK", result
+    assert preserved.read_bytes() == b"original venv" and wheel.read_bytes() == b"tampered"
+    assert updater.run({"args": ["--yes"]})["status"] == "success"
+    assert not preserved.exists() and wheel.read_bytes() == pack.members[wheel.name]
+    _assert_shim_version(pack.shim, "1.2.3", update_root.parent)
+
+
+def test_relocate_rebuilds_pack_venv_offline_after_move(update_root, make_release, provision, monkeypatch):
+    pack = make_release()
+    portable = update_root.parent
+    with monkeypatch.context() as scoped:
+        # Use a complete, movable base instead of the fixture's external-base launcher.
+        scoped.setitem(globals(), "_runner", lambda dest: shutil.copytree(
+            Path(sys._base_executable).parent, dest, dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "site-packages")))
+        assert _install(update_root, pack)["exit_code"] == 0
+    _install_host(update_root)
+    managed = pack_install._managed_python(update_root, pack.package)
+    relative_venv = pack.venv.relative_to(update_root)
+    config = pack.venv / "pyvenv.cfg"
+    assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
+    shim = pack.shim.read_bytes()
+    registry = pack.registry.read_bytes()
+    shutil.rmtree(update_root / "data/packages/artifacts")
+    pack.source.unlink()
+
+    moved = portable.with_name(portable.name + "-moved")
+    portable.rename(moved)
+    root = moved / update_root.name
+    config = root / relative_venv / config.name
+    assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
+    repair = import_module("core.repair")
+    monkeypatch.setattr(repair.layout_migration, "supported_layout", lambda *args, **kwargs: True)
+    monkeypatch.setattr(repair.venv_repair, "plan_venv_repair", lambda *args, **kwargs: [])
+    ctx = {"sys_dir": root, "base_dir": moved, "command": "relocate"}
+    preview = repair.relocate_main(ctx | {"args": ["--offline"]})
+    assert preview["exit_code"] == 0, preview
+    assert "relocate-pack-contentflow" in {step["name"] for step in preview["plan"]["steps"]}
+    assert f"home = {managed.parent}" in config.read_text(encoding="utf-8")
+    result = repair.relocate_main(ctx | {"args": ["--apply", "--yes", "--offline"]})
+    assert result["exit_code"] == 0 and result["phase"] == "COMMITTED", result
+    assert f"home = {root / managed.parent.relative_to(update_root)}" in config.read_text(encoding="utf-8")
+    assert (root / pack.registry.relative_to(update_root)).read_bytes() == registry
+    moved_shim = moved / pack.shim.relative_to(portable)
+    assert moved_shim.read_bytes() == shim
+    _assert_shim_version(moved_shim, "1.2.3", moved)

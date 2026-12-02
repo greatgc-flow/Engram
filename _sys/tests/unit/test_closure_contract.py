@@ -158,15 +158,27 @@ def _comparison_flags(fn):
     }
 
 
+def _parser_flags(parser):
+    """Collect the flags from the verb parser and its action parsers."""
+    for action in parser._actions:
+        if action.help == argparse.SUPPRESS:
+            continue
+        yield from action.option_strings
+        if isinstance(action, argparse._SubParsersAction):
+            for child in action.choices.values():
+                yield from _parser_flags(child)
+
+
 @pytest.mark.parametrize("verb", cli_help.verbs())
 def test_public_parser_options_equal_help_options(verb, tmp_path, monkeypatch):
-    from core import backups, doctor, isolation_check, python_cli, tidy_temp, uninstaller, updater
+    from core import backups, doctor, isolation_check, pack_cli, python_cli, tidy_temp, uninstaller, updater
     from core.media import portal
     from checks import backup_personal_data
 
     ctx = {"base_dir": tmp_path, "sys_dir": tmp_path / "_sys", "command": verb, "args": []}
     entries = {
         "python": lambda: python_cli.run(ctx),
+        "pack": lambda: pack_cli.run(ctx),
         "repair": lambda: repair.repair_main(ctx),
         "relocate": lambda: repair.relocate_main(ctx),
         "update": lambda: updater._parse_args([]),
@@ -180,8 +192,7 @@ def test_public_parser_options_equal_help_options(verb, tmp_path, monkeypatch):
     assert flags == {"-h", "--help"}
     if verb in entries:
         def capture(parser, *a, **k):
-            flags.update(option for action in parser._actions for option in action.option_strings
-                         if action.help != argparse.SUPPRESS)
+            flags.update(_parser_flags(parser))
             raise _ParserCaptured
 
         monkeypatch.setattr(cli_help.CliParser, "parse_args", capture)

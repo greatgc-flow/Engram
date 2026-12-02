@@ -79,7 +79,7 @@ if /i "%_HELPVERB%"=="python" (
     for %%A in (list where doctor run use install update pin unpin rebind rollback-app) do if /i "%~2"=="%%A" goto :action_help_check
 )
 if /i "%_HELPVERB%"=="pack" (
-    for %%A in (list install) do if /i "%~2"=="%%A" goto :action_help_check
+    for %%A in (list install remove) do if /i "%~2"=="%%A" goto :action_help_check
 )
 goto :verb_help_done
 :action_help_check
@@ -106,7 +106,7 @@ call :journal_active
 if not "%_JOURNAL_ACTIVE%"=="1" goto :journal_gate_pass
 for %%V in (help --help -h /? version --version -v python doctor isolation repair relocate snapshots) do if /i "%SUBCMD%"=="%%V" goto :journal_gate_pass
 if /i "%SUBCMD%"=="update" (
-    findstr /l /c:"\"kind\":\"pack-release-apply\"" /c:"\"kind\":\"pack-release-install\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
+    findstr /l /c:"\"kind\":\"pack-release-apply\"" /c:"\"kind\":\"pack-release-install\"" /c:"\"kind\":\"pack-release-remove\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
     if not errorlevel 1 goto :journal_gate_pass
 )
 goto :journal_blocked

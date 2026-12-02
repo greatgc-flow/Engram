@@ -83,6 +83,8 @@ def _resolve_path_entry(base: str, sub: str, sys_dir: Path, base_dir: Path | Non
         "env":    sys_dir / "env",
         "tools":  sys_dir / "tools",
         "engram": (base_dir if base_dir is not None else sys_dir.parent) / ".engram",
+        # Portable root (engram.cmd folder): pack launch shims live in <root>in.
+        "root":   base_dir if base_dir is not None else sys_dir.parent,
     }
     return bases.get(base, sys_dir) / sub
 

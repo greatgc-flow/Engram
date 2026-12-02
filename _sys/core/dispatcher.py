@@ -55,6 +55,7 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
                 "env": effective_sys / "env",
                 "tools": effective_sys / "tools",
                 "engram": base_dir / ".engram",
+                "root": base_dir,
             }
             entries = [
                 bases.get(e.get("base", "sys"), effective_sys) / e.get("sub", "")

@@ -15,7 +15,7 @@ Every command belongs to exactly one group.
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
 | Daily use | [`engram python`](#engram-python) | Manage and select local Python runtimes |
-| Daily use | [`engram pack`](#engram-pack) | List or install managed app packs |
+| Daily use | [`engram pack`](#engram-pack) | List, install or remove managed app packs |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
 | Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
@@ -44,7 +44,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Check updates outside the app pack scope | `engram update --check --without-pack` |
 | Select or inspect a local Python runtime | `engram python --help` |
 | View local media reports | `engram media --help` |
-| List or install app packs | `engram pack --help` |
+| List, install or remove app packs | `engram pack --help` |
 | Run media processing when ContentFlow is installed | `contentflow media --help` in an Engram terminal |
 | Check a provider when the Local AI app is installed | `engram-ai --help` in an Engram terminal |
 | Update only some tools | `engram update --only claude,codex,agy --yes` |
@@ -458,45 +458,52 @@ See also:
 #### engram pack
 
 ```text
-engram pack - list or install managed app packs
+engram pack - list, install or remove managed app packs
 
 Usage: engram pack list [--json]
        engram pack install NAME --from PATH [--yes] [--dry-run]
+       engram pack remove NAME [--yes] [--dry-run]
 
 Description:
   List releases in the signed catalog shipped with Engram and their local
   installation state. Install the approved Lite release for contentflow
   or ai from its release ZIP. Install needs a compatible managed Python.
   For an already installed pack, use engram update to change its release.
-  Then run contentflow or engram-ai in an Engram terminal.
+  From the Engram folder, run bin\contentflow.cmd or bin\engram-ai.cmd.
+  Remove deactivates the pack, removes its shim and moves program
+  generations and venvs into the slot's app/quarantine directory.
+  Pack data stays in place and a later install reuses it. Close all pack
+  processes first. The launch gate cannot detect a process already running.
 
 Options:
   NAME            Pack name (contentflow or ai)
   --from PATH     Approved release ZIP (required for install; default: none)
   --json          Machine-readable list output (default: off)
-  --yes           Skip the install confirmation (default: off)
-  --dry-run       Verify the ZIP and preview the install (default: off)
+  --yes           Skip confirmation (default: off)
+  --dry-run       Preview without writing (default: off); install verifies
+                  the ZIP
   -h, --help, /?  Show this help (default: off)
 
 Examples:
   engram pack list --json
   engram pack install contentflow --from contentflow-1.0.0.zip --dry-run
   engram pack install ai --from ai-1.0.0.zip --yes
+  engram pack remove contentflow --dry-run
 
 Exit codes:
-  0   list, preview or install succeeded, or release already installed
-  1   catalog, archive or install precondition failed
+  0   list, preview, install or removal succeeded, or no change needed
+  1   catalog, archive or operation precondition failed
   2   unknown action, option or argument
-  10  install declined or non-interactive without --yes
+  10  declined or non-interactive without --yes
   11  lifecycle lock is busy
-  12  install failed and was rolled back
+  12  operation failed and was rolled back
   13  rollback failed
   14  an interrupted operation blocks the command
 
 See also:
   engram python    provision a managed Python series
-  engram update    check for pack updates or recover an interrupted install
-  engram repair    recover an interrupted install
+  engram update    check for pack updates or recover interrupted changes
+  engram repair    recover interrupted pack changes
 ```
 
 ContentFlow requires managed CPython 3.12. The AI pack uses a managed
@@ -505,9 +512,8 @@ missing, install uses the pinned 3.12 archive in
 `_sys/data/setup-files/python-archives/`. You can also provision it in
 advance with `engram python install 3.12`.
 
-An Engram terminal puts `_sys\bin` on `PATH`, so `contentflow` and
-`engram-ai` work directly. From another shell, use the full path, for
-example `<Engram root>\_sys\bin\contentflow.cmd`.
+From another folder, use the full shim path, for example
+`<Engram root>\bin\contentflow.cmd`.
 
 If first install is interrupted, `engram update --yes` or either
 `engram repair --resume` or `engram repair --rollback` rolls it back.
@@ -790,6 +796,8 @@ Description:
   It runs the same engine and plan as 'engram repair' (plus --from), so the
   safety is identical: preview by default, environment lock, crash-safe
   journal, backups moved into the registry and never deleted.
+  After a move, active Lite pack venvs rebuild offline from their local
+  generation wheels with managed Python (included in the venv scope).
   Recovery (--resume/--rollback) executes directly. If managed Python is
   missing, alternate-interpreter recovery is available only via repair:
   use engram repair --resume or engram repair --rollback.
@@ -1162,6 +1170,8 @@ Description:
   --yes. It refuses if a link under a target points outside the folder. The
   actual deletion is done by a helper that waits for Engram to exit.
   Optional package recovery state blocks uninstall before files are removed.
+  Run 'engram pack remove NAME' for each installed pack and keep or back up
+  its data. Retained package state still blocks whole-core uninstall.
   Managed Python runtimes, locks and recovery files stay when detected.
   --apply is accepted for consistency with other verbs and changes nothing.
 

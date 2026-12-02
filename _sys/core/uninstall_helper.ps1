@@ -80,7 +80,9 @@ function Test-RecoveryMarker {
 # Recheck both kinds of recovery state after the parent exits.
 if (Test-RecoveryMarker @('data\state\package-registry.json', 'data\state\fixture-packs')) {
     Update-Journal -Status 'FAILED_RECOVERABLE' -Step 'package_recovery_guard' -ErrorRecoverable $true
-    Write-Warning 'Optional package recovery state blocks uninstall.'
+    Write-Warning ("Optional package recovery state blocks uninstall. " +
+        "Run 'engram pack remove NAME' for each installed pack and keep or back up its data. " +
+        "Retained package state still blocks whole-core uninstall.")
     exit 1
 }
 

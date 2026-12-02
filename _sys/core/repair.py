@@ -141,6 +141,7 @@ def build_plan(
 
     spec = []
     summary = []
+    pack_relocation = {}
     
     manifest_status = detection.get("manifest")
     drift = detection.get("drift", {})
@@ -150,6 +151,12 @@ def build_plan(
     stale_registry = detection.get("stale_registry", [])
 
     moved = drift.get("status") in ("moved", "copied")
+    if drift.get("status") == "moved" and (only is None or "venv" in only):
+        from core import pack_apply
+        digest, pack_specs = pack_apply.relocation_plan(sys_dir)
+        pack_relocation = {"pack_relocation": (digest, pack_specs)}
+        spec.extend(pack_specs)
+        summary.extend(f"Rebuild pack venv offline for {item['params']['package']}" for item in pack_specs)
     if manifest_status in ("absent", "corrupt") and not moved:
         # When the root moved, the relocation plan writes the manifest itself (write-manifest step).
         if only is None or "manifest" in only:
@@ -207,7 +214,8 @@ def build_plan(
         "steps": steps,
         "spec": spec,
         "summary": summary if summary else ["nothing to repair"],
-        "kind": "repair"
+        "kind": "repair",
+        **pack_relocation,
     }
 
 
@@ -262,6 +270,10 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
         elif kind == "python-envs":
             from core import python_env_restore
             out.append(python_env_restore.step(sys_dir, **params))
+
+        elif kind == "pack-venv":
+            from core import pack_apply
+            out.append(pack_apply.relocation_step(sys_dir, **params))
 
         elif kind == "python-versions":
             from core import python_restore
@@ -716,8 +728,9 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     if args.resume or args.rollback:
         from core import pack_apply
         active = detection["journal"]
+        active_kind = active.get("kind") if active else None
         # A first install with an open journal always returns to its before-image.
-        mode = "resume" if args.resume and (not active or active["kind"] != pack_apply.INSTALL_KIND) else "rollback"
+        mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND else "rollback"
         if not active:
             return {"status": "failed", "operation": "repair", "detail": f"No journal to {mode}", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
@@ -725,18 +738,19 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
             return _handoff_result(sys_dir, mode)
 
         def steps_for(locked):
-            if locked["op_id"] != active["op_id"] or locked["kind"] != active["kind"]:
+            kind = locked.get("kind")
+            if locked["op_id"] != active["op_id"] or kind != active_kind:
                 raise env_ops.JournalError("Active operation changed before recovery")
-            if locked["kind"] == python_registry.KIND:
+            if kind == python_registry.KIND:
                 return python_registry.recovery_steps(sys_dir, locked, mode)
             from core import python_app_rollback, python_rebind, python_runtime_backup
-            if locked["kind"] == python_runtime_backup.KIND:
+            if kind == python_runtime_backup.KIND:
                 return python_runtime_backup.recovery_steps(sys_dir, locked, mode)
-            if locked["kind"] == python_rebind.KIND:
+            if kind == python_rebind.KIND:
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
-            if locked["kind"] == python_app_rollback.KIND:
+            if kind == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
-            if locked["kind"] in pack_apply.KINDS:
+            if kind in pack_apply.KINDS:
                 return pack_apply.recovery_steps(sys_dir, locked, mode)
             return steps_from_spec(sys_dir, base_dir, spec, **seams)
 
@@ -803,11 +817,20 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         return _handoff_result(sys_dir, plan["kind"])
     op_id = env_ops.new_op_id(plan["kind"])
     paths = python_manager.allocate_paths(sys_dir, op_id, env_ops.utc_now)
+    def prepare():
+        if "pack_relocation" in plan:
+            from core import pack_apply
+            if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
+                raise ValueError("Pack state changed; review a fresh relocation plan.")
+        return {}
+
     try:
         res = env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
-                              initial_data={"spec": plan["spec"]})
+                              initial_data={"spec": plan["spec"]}, prepare=prepare if "pack_relocation" in plan else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}
+    except (OSError, ValueError) as exc:
+        return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
     return _cli_result(res, mode="apply", sys_dir=sys_dir)
 
 

@@ -761,7 +761,9 @@ def test_whole_uninstall_refuses_unexported_package_state(uninstall_fixture, cap
     with pytest.raises(SystemExit) as exc:
         uninstaller.run(ctx)
     assert exc.value.code == 1
-    assert "package" in capsys.readouterr().out.lower()
+    output = capsys.readouterr().out
+    assert "engram pack remove NAME" in output and "keep or back up" in output
+    assert "Retained package state still blocks whole-core uninstall." in output
     assert registry.read_bytes() == b"package recovery evidence, even if format is unknown"
     assert (ctx["base_dir"] / "Engram.exe").is_file()
 
@@ -855,6 +857,9 @@ def test_detached_uninstall_refuses_package_state_added_after_planning(tmp_path,
                            "-File", str(_SYS_DIR / "core/uninstall_helper.ps1"), "-PlanPath", str(plan)],
                           capture_output=True, timeout=20)
     assert proc.returncode == 1, proc.stdout + proc.stderr
+    if marker.startswith(("data/state/package-registry.json", "data/state/fixture-packs/")):
+        output = proc.stdout + proc.stderr
+        assert b"engram pack remove NAME" in output and b"keep or back up" in output
     assert launcher.read_bytes() == b"launcher"
     assert evidence.read_bytes() == b"optional recovery evidence"
     receipt = json.loads(journal.read_text(encoding="utf-8-sig"))

@@ -214,3 +214,12 @@ class TestVSCodeLaunchArg:
         assert hardcoded is None, \
             f"Hardcoded drive in vscode path: {hardcoded.group() if hardcoded else ''}"
         assert "sys_dir" in content and "vscode" in content
+
+
+def test_pack_shim_folder_is_on_terminal_path(tmp_path):
+    """Pack shims live in <root>\bin, so an Engram terminal can run them by name."""
+    from _sys.core import launcher
+    base_dir, sys_dir = tmp_path, tmp_path / "_sys"
+    assert launcher._resolve_path_entry("root", "bin", sys_dir, base_dir) == base_dir / "bin"
+    config = json.loads((Path(__file__).resolve().parents[2] / "env.json").read_text(encoding="utf-8"))
+    assert {"base": "root", "sub": "bin"} in config["path_entries"]

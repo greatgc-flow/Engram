@@ -177,7 +177,12 @@ def test_repair_main_journal_blocks(tmp_path, monkeypatch):
 def test_repair_main_resume(tmp_path, monkeypatch):
     det = {"manifest": "ok", "drift": {"status": "consistent"}, "findings": [], "journal": {"op_id": "123", "data": {"spec": []}}}
     monkeypatch.setattr(repair, "detect", lambda *a, **kw: det)
-    monkeypatch.setattr(env_ops, "resume", lambda *a, **kw: {"status": "success", "exit_code": 0})
+
+    def resume(sys_dir, steps_for):
+        assert steps_for(det["journal"]) == []
+        return {"status": "success", "exit_code": 0}
+
+    monkeypatch.setattr(env_ops, "resume", resume)
     ctx = {"sys_dir": tmp_path / "_sys", "base_dir": tmp_path, "args": ["--resume"]}
     res = repair.repair_main(ctx)
     assert res["exit_code"] == 0

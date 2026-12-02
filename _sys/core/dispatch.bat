@@ -26,6 +26,7 @@ if not exist "%PY%" (
 
 :: Execute via dispatcher.py
 set "PYTHONUTF8=1"
+if /i "%~1"=="pack" set "PYTHONDONTWRITEBYTECODE=1"
 "%PY%" "%SYS_DIR%\core\dispatcher.py" %*
 set "_RC=%errorlevel%"
 if /i "%~1"=="python" exit /b %_RC%

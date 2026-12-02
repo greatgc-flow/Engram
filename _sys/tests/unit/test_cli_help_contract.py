@@ -315,6 +315,13 @@ def test_pack_action_help_works_without_setup(cmd_root, action):
     assert proc.returncode == 0 and proc.stdout == _text("pack")
 
 
+def test_pack_remove_help_documents_retention_and_preview():
+    assert "engram pack remove NAME [--yes] [--dry-run]" in _text("pack")
+    assert "Pack data stays in place and a later install reuses it." in _text("pack")
+    proc = _dispatch("pack", "remove", "contentflow", "--aply")
+    assert proc.returncode == 2 and "Run 'engram pack --help'" in proc.stdout
+
+
 def test_help_unknown_topic_suggests_and_exits_2(cmd_root):
     proc = _engram(cmd_root, "help", "tidyy")
     assert proc.returncode == 2

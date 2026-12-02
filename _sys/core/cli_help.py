@@ -26,7 +26,7 @@ HELP_DIR = Path(__file__).resolve().parent / "help"
 HELP_FLAGS = ("-h", "--help", "/?")
 PYTHON_ACTIONS = ("list", "where", "doctor", "run", "use", "install", "update", "pin", "unpin",
                   "rebind", "rollback-app")
-PACK_ACTIONS = ("list", "install")
+PACK_ACTIONS = ("list", "install", "remove")
 SECTIONS = ("Usage:", "Description:", "Options:", "Examples:", "Exit codes:", "See also:")
 _FLAG_RE = re.compile(r"--?[A-Za-z][\w-]*")
 

@@ -7,14 +7,14 @@ import re
 import subprocess
 
 from core import env_manifest, env_ops, pack_apply, pack_launch, python_cli, python_install, python_registry
-from core.pack_installed import (_archive_members, _idle, _ordinary_directory, _registry, _registry_bytes,
+from core.pack_installed import (_archive_members, _idle, _ordinary_directory, _registry_bytes,
                                  _registry_entries, _release, _verify_owner)
 from core.pack_update_catalog import _SHA256, _matches, _ordinary, _require, decode_metadata
 from core.pack_update_catalog import read_metadata, verify_shipped_catalog
 from core.python_registry import _plain
 
 KIND = pack_apply.INSTALL_KIND
-BUILD = "build-pack-venv"
+BUILD = pack_apply.BUILD
 RECEIPT = "write-pack-ownership"
 _OP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-" + KIND + r"-[0-9a-f]{8}")
 _CACHE = "data/packages/artifacts"
@@ -30,7 +30,10 @@ def build_venv(root, package, release, interpreter, slot):
     """Build and smoke-test a venv in its final location outside the signed PROGRAM tree."""
     generation = f"gen-{release.manifest_sha256}"
     venv = _plain(root, pack_launch.venv_relative(slot, generation))
-    wheel = _plain(root, f"{slot}/app/generations/{generation}/{_wheel_name(package, release)}")
+    name = _wheel_name(package, release)
+    _require(name in release.members and release.compatibility[1] == _EMPTY_SHA,
+             "unsupported Lite pack wheel or runtime lock")
+    wheel = _plain(root, f"{slot}/app/generations/{generation}/{name}")
     python = venv / "Scripts/python.exe"
     env = python_cli._child_environment(root, interpreter)
     env["PIP_CONFIG_FILE"] = os.devnull
@@ -95,18 +98,26 @@ def _receipt(owner, data):
 
 def _transition(owner, data):
     before = data["before"]
+    row = None
     if before is None:
         after = {"fixture_only": False, "schema_version": "1.0", "installation_id": owner,
                  "revision": 0, "entries": []}
     else:
         raw = before.encode("utf-8")
-        _require(data["package"] not in _registry_entries(owner, raw), "package already has a registry entry")
+        row = _registry_entries(owner, raw).get(data["package"])
+        _require(row is None or (row["state"] == "DATA_RETAINED" and row["profile"] == data["profile"]),
+                 "package already has a registry entry")
         after = decode_metadata(raw)
+    _require(data.get("retained", False) is (row is not None), "pack install retention differs from the registry")
     digest = data["manifest_sha256"]
-    after["entries"].append({"package_id": data["package"], "profile": "lite", "slot_rel": data["slot_rel"],
-                             "state": "INSTALLED", "active_generation": f"gen-{digest}", "previous_generation": None,
-                             "release_manifest_sha256": digest, "runtime_binding_ids": [],
-                             "ownership_receipt_sha256": sha256(_receipt(owner, data).encode("ascii")).hexdigest()})
+    installed = {"state": "INSTALLED", "active_generation": f"gen-{digest}", "release_manifest_sha256": digest}
+    if row is None:
+        after["entries"].append({"package_id": data["package"], "profile": "lite", "slot_rel": data["slot_rel"],
+                                 "previous_generation": None, "runtime_binding_ids": [],
+                                 "ownership_receipt_sha256": sha256(_receipt(owner, data).encode("ascii")).hexdigest(),
+                                 **installed})
+    else:
+        next(entry for entry in after["entries"] if entry["package_id"] == data["package"]).update(installed)
     after["revision"] += 1
     wire = pack_apply._wire(after)
     _registry_entries(owner, wire.encode("ascii"))
@@ -170,7 +181,8 @@ def _steps(root, owner, prepared=None):
 
     def receipt(ctx):
         package = ctx.data["package"]
-        env_manifest._atomic_write_text(_plain(root, ctx.data["receipt_rel"]), _receipt(owner, ctx.data))
+        if not ctx.data.get("retained"):
+            env_manifest._atomic_write_text(_plain(root, ctx.data["receipt_rel"]), _receipt(owner, ctx.data))
         if ctx.data["new_shim"]:
             env_manifest._atomic_write_text(_plain(root.parent, pack_launch.shim_path(package)),
                                             pack_launch.shim_text(package))
@@ -179,7 +191,8 @@ def _steps(root, owner, prepared=None):
         package = ctx.data["package"]
         if ctx.data["new_shim"]:
             _unlink_exact(_plain(root.parent, pack_launch.shim_path(package)), pack_launch.shim_text(package))
-        _unlink_exact(_plain(root, ctx.data["receipt_rel"]), _receipt(owner, ctx.data))
+        if not ctx.data.get("retained"):
+            _unlink_exact(_plain(root, ctx.data["receipt_rel"]), _receipt(owner, ctx.data))
 
     def publish(ctx):
         pack_apply._reconcile(root, ctx.data["before"], ctx.data["after"])
@@ -202,15 +215,19 @@ def recovery_steps(root, active):
              and (data["before"] is None or type(data["before"]) is str), "invalid pack install recovery paths")
     owner = python_registry._installation(root)
     _require(data["after"] == _transition(owner, data), "pack install registry images differ")
+    if data.get("retained"):
+        _require(not data["new_slot"], "retained pack install claims a new slot")
+        _verify_owner(root, owner, _registry_entries(owner, data["before"].encode("utf-8"))[package])
     return _steps(root, owner)
 
 
-def _destination(root, package, release, op_id):
+def _destination(root, package, release, op_id, *, retained):
     data = _layout(package, release.manifest_sha256, op_id)
     slot = _plain(root, data["slot_rel"])
     new_slot = not pack_apply._exists(slot)
     _require(new_slot or _ordinary_directory(slot), "pack slot is occupied by a non-directory")
-    for key in ("staging_rel", "generation_rel", "venv_rel", "receipt_rel"):
+    vacant = ("staging_rel", "generation_rel", "venv_rel")
+    for key in vacant if retained else (*vacant, "receipt_rel"):
         _require(not pack_apply._exists(_plain(root, data[key])), f"pack destination exists: {data[key]}")
     pack_apply._check_space(root, data, release)
     shim_rel = pack_launch.shim_path(package)
@@ -229,20 +246,21 @@ def install(root, package, source, *, dry_run, yes, confirm, crash_after=None):
     release = _release(root, reference)
     _read_archive(source, package, release)
     before = _registry_bytes(root)
-    if before is not None:
-        owner, rows = _registry(root, catalog, before)
-        row = rows.get(package)
-        if row:
-            _verify_owner(root, owner, row)
-            _require(row["state"] == "INSTALLED", f"{package} has existing pack state ({row['state']})")
+    owner = python_registry._installation(root)
+    row = _registry_entries(owner, before, catalog).get(package) if before is not None else None
+    if row:
+        _verify_owner(root, owner, row)
+        _require(row["state"] in ("INSTALLED", "DATA_RETAINED") and row["profile"] == "lite",
+                 f"{package} has existing pack state ({row['profile']}, {row['state']})")
+        if row["state"] == "INSTALLED":
             _require(row["release_manifest_sha256"] == release.manifest_sha256,
                      f"{package} is already installed. Run engram update to change its release.")
             _require(journal == _idle(root) and before == _registry_bytes(root), "pack state changed during inspection")
             return {"exit_code": 0, "detail": f"{package} {release.version} is already installed."}
 
-    owner = python_registry._installation(root)
+    retained = row is not None
     op_id = env_ops.new_op_id(KIND)
-    _destination(root, package, release, op_id)
+    _destination(root, package, release, op_id, retained=retained)
     label = f"{package} {release.version} from {source}"
     if dry_run:
         return {"exit_code": 0, "detail": f"Would install {label}"}
@@ -256,13 +274,15 @@ def install(root, package, source, *, dry_run, yes, confirm, crash_after=None):
                  "shipped catalog changed; review a fresh install plan")
         _require(before == _registry_bytes(root) and owner == python_registry._installation(root),
                  "pack registry changed; review a fresh install plan")
+        if retained:
+            _verify_owner(root, owner, row)
         approved = _release(root, reference)
         raw, members = _read_archive(source, package, approved)
         interpreter = _managed_python(root, package)
         _require(interpreter is not None, "compatible managed Python is missing")
-        data = _destination(root, package, approved, op_id) | {
+        data = _destination(root, package, approved, op_id, retained=retained) | {
             "action": "install", "package": package, "profile": "lite", "manifest_sha256": approved.manifest_sha256,
-            "before": before.decode("utf-8") if before is not None else None, "reuse": False}
+            "before": before.decode("utf-8") if before is not None else None, "reuse": False, "retained": retained}
         data["after"] = _transition(owner, data)
         prepared.update(release=approved, archive=raw, members=members, interpreter=interpreter)
         return data

@@ -267,6 +267,8 @@ def run(ctx: dict) -> dict[str, Any] | None:
 
     if _has_package_recovery_state(sys_dir):
         print("[Error] Refusing to uninstall while optional package recovery state is present.")
+        print("Run 'engram pack remove NAME' for each installed pack and keep or back up its data.")
+        print("Retained package state still blocks whole-core uninstall.")
         sys.exit(1)
 
     # Parse arguments from ctx["args"]

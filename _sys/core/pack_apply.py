@@ -1,11 +1,13 @@
 """Journaled application of signed managed-pack patches and program restores.
 
 The confirmed public update runs one journal per package. A patch stages the
-approved release beside the active generation and then publishes the registry
-pointer. A restore quarantines a changed active program and stages the exact
-installed release in its place. Previous generations are never deleted here.
+approved release beside the active generation and builds its venv before
+publishing the registry pointer. A restore quarantines the changed program
+and rebuilds it and its venv from the exact installed release.
 """
 from copy import deepcopy
+from datetime import datetime, timezone
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -14,21 +16,23 @@ import shutil
 from subprocess import TimeoutExpired
 import time
 
-from core import env_manifest, env_ops
+from core import env_manifest, env_ops, pack_launch, python_registry
 from core.pack_installed import (_COMPAT_SLOTS, _MAX_METADATA, _REGISTRY, ACTIONABLE, Finding, _finding,
-                                 _ordinary_directory, _registry, _registry_bytes, _release, load_artifact,
-                                 verify_program)
+                                 _installed_reference, _ordinary_directory, _registry, _registry_bytes,
+                                 _registry_entries, _release, _verify_owner, load_artifact, verify_program)
 from core.pack_update_catalog import _ID, _SHA256, _matches, _require, decode_metadata, read_metadata
 from core.pack_update_catalog import verify_shipped_catalog
 from core.python_registry import _plain
 
 KIND = "pack-release-apply"
 INSTALL_KIND = "pack-release-install"
-KINDS = (KIND, INSTALL_KIND)
+REMOVE_KIND = "pack-release-remove"
+KINDS = (KIND, INSTALL_KIND, REMOVE_KIND)
 QUARANTINE = "quarantine-changed-program"
 STAGE = "stage-signed-generation"
+BUILD = "build-pack-venv"
 PUBLISH = "publish-pack-registry"
-_STEPS = {"patch": (STAGE, PUBLISH), "restore": (QUARANTINE, STAGE)}
+_STEPS = {"patch": (STAGE, BUILD, PUBLISH), "restore": (QUARANTINE, STAGE, BUILD)}
 _OP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-" + re.escape(KIND) + r"-[0-9a-f]{8}")
 # Windows MAX_PATH including the terminator; many tools still ignore the long path opt-in.
 _MAX_PATH = 260
@@ -130,7 +134,101 @@ def _unstage_generation(root, data):
         _remove_tree(root, data["generation_rel"])
 
 
-def _steps(root, action, prepared=None):
+def _venv_backup(slot, op_id):
+    return f"{slot}/app/quarantine/{op_id}-venv"
+
+
+def _venv_present(root, relative):
+    path = _plain(root, relative)
+    if not _exists(path):
+        return False
+    _require(_ordinary_directory(path), f"pack venv path is not a directory: {relative}")
+    return True
+
+
+def _venv_step(root, name, build, *, plan=None):
+    """Replace a venv in its final location, with its original held for rollback."""
+    def paths(ctx):
+        data = ctx.data if plan is None else plan
+        relative = data["venv_rel"]
+        backup = _plain(root, _venv_backup(data["slot_rel"], python_registry._identifier(ctx.op_id)))
+        return data["had_venv"], relative, _plain(root, relative), backup
+
+    def rebuild(ctx):
+        had_venv, relative, target, backup = paths(ctx)
+        if had_venv and not _exists(backup):
+            _require(_ordinary_directory(target), f"pack venv is missing: {relative}")
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            _rename(target, backup)
+        else:
+            _remove_tree(root, relative)
+        build()
+
+    def undo(ctx):
+        had_venv, relative, target, backup = paths(ctx)
+        if had_venv and not _exists(backup):
+            _require(_ordinary_directory(target), f"previous pack venv is missing: {relative}")
+            return
+        _remove_tree(root, relative)
+        if had_venv:
+            _require(_ordinary_directory(backup), "quarantined pack venv is not a directory")
+            _rename(backup, target)
+
+    return env_ops.Step(name, rebuild, undo=undo)
+
+
+def relocation_plan(root, *, op_id=None):
+    """Capture the active pack generations for the repair engine's relocation spec."""
+    raw = _registry_bytes(root)
+    if raw is None:
+        return None, []
+    owner = python_registry._installation(root)
+    digest = sha256(raw).hexdigest()
+    specs = []
+    for package, row in sorted(_registry_entries(owner, raw).items()):
+        if row["state"] == "DATA_RETAINED":
+            continue
+        _require(row["state"] == "INSTALLED" and package in pack_launch.PACKS and row["profile"] == "lite",
+                 f"pack {package} requires recovery before relocation")
+        _verify_owner(root, owner, row)
+        slot = row["slot_rel"]
+        relative = pack_launch.venv_relative(slot, row["active_generation"])
+        if op_id is not None:
+            _require(not _exists(_plain(root, _venv_backup(slot, op_id))), "pack venv quarantine already exists")
+        specs.append({"kind": "pack-venv", "name": f"relocate-pack-{package}", "group": "A",
+                      "params": {"package": package, "manifest": row["release_manifest_sha256"],
+                                 "registry_digest": digest, "had_venv": _venv_present(root, relative)}})
+    return digest, specs
+
+
+def relocation_step(root, *, package, manifest, registry_digest, had_venv):
+    from core import pack_install
+    _require(package in pack_launch.PACKS and _matches(_SHA256, manifest) and _matches(_SHA256, registry_digest)
+             and type(had_venv) is bool, "invalid pack relocation intent")
+    slot = _COMPAT_SLOTS[package]
+    relative = pack_launch.venv_relative(slot, f"gen-{manifest}")
+
+    def build():
+        raw = _registry_bytes(root)
+        _require(raw is not None and sha256(raw).hexdigest() == registry_digest,
+                 "pack registry changed; review a fresh relocation plan")
+        catalog = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+        owner, rows = _registry(root, catalog, raw)
+        row = rows[package]
+        _require(row["state"] == "INSTALLED" and row["release_manifest_sha256"] == manifest,
+                 "active pack release changed")
+        _verify_owner(root, owner, row)
+        release = _release(root, _installed_reference(row, catalog))
+        verify_program(root, f"{slot}/app/generations/gen-{manifest}", release)
+        interpreter = pack_install._managed_python(root, package)
+        _require(interpreter is not None, "compatible managed Python is missing; run engram python install")
+        pack_install.build_venv(root, package, release, interpreter, slot)
+
+    return _venv_step(root, f"relocate-pack-{package}", build,
+                      plan={"slot_rel": slot, "venv_rel": relative, "had_venv": had_venv})
+
+
+def _steps(root, action, prepared=None, *, with_venv=True):
     """Build the fixed step list from the journaled intent in ctx.data.
 
     Recovery passes no prepared release, so it can only undo or finish.
@@ -174,10 +272,17 @@ def _steps(root, action, prepared=None):
     def unpublish(ctx):
         _reconcile(root, ctx.data["before"], ctx.data["after"], undo=True)
 
+    def build():
+        from core import pack_install
+        release = program()
+        data = prepared["data"]
+        pack_install.build_venv(root, data["package"], release, prepared["interpreter"], data["slot_rel"])
+
     built = {QUARANTINE: env_ops.Step(QUARANTINE, quarantine, undo=unquarantine),
              STAGE: env_ops.Step(STAGE, stage, undo=unstage),
+             BUILD: _venv_step(root, BUILD, build),
              PUBLISH: env_ops.Step(PUBLISH, publish, undo=unpublish)}
-    return [built[name] for name in _STEPS[action]]
+    return [built[name] for name in _STEPS[action] if with_venv or name != BUILD]
 
 
 def _check_space(root, data, release):
@@ -226,7 +331,15 @@ def _plan(root, catalog, finding, raw, op_id, now):
                 raise ValueError(f"{data['generation_rel']} exists but is not the approved release ({exc}); "
                                  "move it aside and run the update again") from exc
             data["reuse"] = True
-    return data, release
+    from core import pack_install
+    _require(scope[0] in pack_launch.PACKS and scope[1] == "lite", "pack venv build requires a supported Lite pack")
+    interpreter = pack_install._managed_python(root, scope[0])
+    _require(interpreter is not None, "compatible managed Python is missing; run engram python install")
+    venv_rel = pack_launch.venv_relative(data["slot_rel"], f"gen-{manifest}")
+    had_venv = _venv_present(root, venv_rel)
+    _require(action == "restore" or not had_venv, f"candidate pack venv already exists: {venv_rel}")
+    _require(not _exists(_plain(root, _venv_backup(data["slot_rel"], op_id))), "pack venv quarantine already exists")
+    return data | {"venv_rel": venv_rel, "had_venv": had_venv}, release, interpreter
 
 
 def apply(root, catalog, findings, raw, *, now, crash_after=None):
@@ -238,7 +351,8 @@ def apply(root, catalog, findings, raw, *, now, crash_after=None):
         prepared = {}
 
         def prepare(finding=finding, op_id=op_id):
-            prepared["data"], prepared["release"] = _plan(root, catalog, finding, raw, op_id, now)
+            prepared["data"], prepared["release"], prepared["interpreter"] = _plan(
+                root, catalog, finding, raw, op_id, now)
             return prepared["data"]
 
         action = "patch" if finding.state == "PATCH_CANDIDATE" else "restore"
@@ -260,7 +374,7 @@ def _validated(active):
     """Rebuild and check a journal intent so recovery touches only its own paths."""
     data = active["data"]
     action = data.get("action")
-    _require(active["kind"] == KIND and action in _STEPS, "unexpected pack recovery operation")
+    _require(active.get("kind") == KIND and action in _STEPS, "unexpected pack recovery operation")
     package, manifest = data.get("package"), data.get("manifest_sha256")
     _require(_matches(_ID, package) and _matches(_ID, data.get("profile")) and _matches(_SHA256, manifest)
              and _matches(_OP_ID, active["op_id"]), "invalid pack recovery identity")
@@ -271,6 +385,11 @@ def _validated(active):
         _require(data.get("after") == _transition(data["before"], package, manifest), "registry images differ")
     else:
         _require(data.get("after") is None and data["reuse"] is False, "restore journal changes the registry")
+    if "venv_rel" in data or "had_venv" in data or BUILD in active["steps"]:
+        _require(package in pack_launch.PACKS and data["profile"] == "lite"
+                 and data.get("venv_rel") == pack_launch.venv_relative(data["slot_rel"], f"gen-{manifest}")
+                 and type(data.get("had_venv")) is bool and (action == "restore" or not data["had_venv"]),
+                 "pack venv recovery paths differ from the package layout")
     return data
 
 
@@ -281,29 +400,38 @@ def recovery_steps(root, active, mode):
             if mode == "rollback":
                 return []
             raise ValueError("The operation has no recoverable intent. Run repair --rollback.")
-        if active["kind"] == INSTALL_KIND:
+        kind = active.get("kind")
+        if kind == INSTALL_KIND:
             from core import pack_install
             _require(mode == "rollback", "An interrupted pack install must be rolled back.")
             return pack_install.recovery_steps(root, active)
+        if kind == REMOVE_KIND:
+            from core import pack_remove
+            return pack_remove.recovery_steps(root, active, mode)
         data = _validated(active)
         names = _STEPS[data["action"]]
         if mode == "resume" and any(active["steps"].get(name) != "done" for name in names):
             raise ValueError("An interrupted pack transaction can only be rolled back.")
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError) as exc:
         raise env_ops.JournalError(str(exc)) from exc
-    return _steps(root, data["action"])
+    return _steps(root, data["action"], with_venv="venv_rel" in data)
 
 
 def interrupted(root):
     """Describe an unfinished pack journal without changing it."""
     active = env_ops.active_journal(root)
-    if active is None or active.get("kind") not in KINDS:
+    kind = active.get("kind") if active else None
+    if kind not in KINDS:
         return None
     data = active.get("data") or {}
-    names = _STEPS.get(data.get("action"), ())
+    if kind == REMOVE_KIND:
+        from core import pack_remove
+        names = pack_remove.STEPS
+    else:
+        names = _STEPS.get(data.get("action"), ())
     finished = bool(names) and active["phase"] in ("PLANNED", "STEPS_RUNNING") and all(
         active["steps"].get(name) == "done" for name in names)
-    return {"op_id": active["op_id"], "kind": active["kind"], "package": data.get("package", "unknown"),
+    return {"op_id": active["op_id"], "kind": kind, "package": data.get("package", "unknown"),
             "profile": data.get("profile", "unknown"), "action": data.get("action", "unknown"),
             "mode": "resume" if finished else "rollback"}
 
@@ -315,7 +443,7 @@ def recover(root):
         return {"phase": "ABSENT", "detail": "no interrupted pack transaction remains"}
 
     def steps_for(locked):
-        if locked["op_id"] != state["op_id"] or locked["kind"] != state["kind"]:
+        if locked["op_id"] != state["op_id"] or locked.get("kind") != state["kind"]:
             raise env_ops.JournalError("Active operation changed before recovery")
         return recovery_steps(root, locked, state["mode"])
 
