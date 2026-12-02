@@ -53,7 +53,7 @@ def test_probe_venv_happy_path(tmp_path):
     runner = FakeRunner()
     runner.add("print(json.dumps([list(sys.version_info", 0, f'[[3,11,2], "{venv_dir.as_posix()}"]')
     runner.add("ProcessPoolExecutor", 0, "")
-    runner.add("['filelock', 'psutil'", 0, "[]")
+    runner.add(repr(list(venv_manager.BASELINE_MODULES)), 0, "[]")
     runner.add("--version", 0, "Python 3.11.2")
     
     scripts = venv_dir / "Scripts"
@@ -107,7 +107,7 @@ def test_probe_venv_spawn_failure(tmp_path):
     runner.add("print(json.dumps([list(sys.version_info", 0, f'[[3,11,2], "{venv_dir.as_posix()}"]')
     runner.add("ProcessPoolExecutor", -1, "Fail")
     runner.add("--version", 0, "Python 3.11.2")
-    runner.add("['filelock', 'psutil'", 0, "[]")
+    runner.add(repr(list(venv_manager.BASELINE_MODULES)), 0, "[]")
     
     findings = venv_manager.probe_venv(sys_dir, runner=runner)
     names = {f.name: f for f in findings}
@@ -140,7 +140,7 @@ def test_interpreter_skew(tmp_path):
     runner = FakeRunner()
     runner.add("print(json.dumps([list(sys.version_info", 0, f'[[3,11,2], "{venv_dir.as_posix()}"]')
     runner.add("ProcessPoolExecutor", 0, "")
-    runner.add("['filelock', 'psutil'", 0, "[]")
+    runner.add(repr(list(venv_manager.BASELINE_MODULES)), 0, "[]")
     runner.add("--version", 0, "Python 3.11.3")
     
     findings = venv_manager.probe_venv(sys_dir, runner=runner)
@@ -355,7 +355,7 @@ def test_imports_probe_script_semantics(tmp_path):
     out = subprocess.run([_sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     reported = set(json.loads(out.stdout))
-    expected = {m for m in ("filelock", "psutil", "pydantic", "winpty") if importlib.util.find_spec(m) is None}
+    expected = {m for m in venv_manager.BASELINE_MODULES if importlib.util.find_spec(m) is None}
     assert reported == expected
 
 

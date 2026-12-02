@@ -170,9 +170,23 @@ def test_all_packages_adds_requested_non_editable_packages(tmp_path):
                                    runner=lambda argv, t: calls.append(argv) or (0, ""))
     steps[1].do(env_ops.OpContext(sys_dir, "op", "update", {}, {}))
     names = set(calls[0][5:])
-    # An editable (developer) checkout of the baseline peerhub package is not replaced by the PyPI build.
+    # The snapshot's editable peerhub is a baseline name; it is dropped from the upgrade, other baseline names stay.
     assert "pytest" in names and "peerhub" not in names and "pluggy" not in names
     assert {"filelock", "psutil", "pydantic", "pywinpty"} <= names
+
+
+def test_upgrade_packages_skips_pip_when_nothing_is_left_to_upgrade(tmp_path, monkeypatch):
+    from core import venv_manager
+    sys_dir = _tree(tmp_path)
+    monkeypatch.setattr(repair, "_BASELINE_PIP_NAMES", frozenset({"peerhub"}))
+    venv_manager.write_snapshot(sys_dir, {"created_at": "2026-10-02T00:00:00Z", "packages": [
+        {"name": "peerhub", "requested": True, "editable": True}]})
+    calls = []
+    steps = repair.steps_from_spec(sys_dir, tmp_path, [{"name": "upgrade-packages", "group": "A", "kind": "packages",
+                                                       "params": {"all_packages": True}}],
+                                   runner=lambda argv, t: calls.append(argv) or (0, ""))
+    steps[1].do(env_ops.OpContext(sys_dir, "op", "update", {}, {}))
+    assert calls == []
 
 
 def test_package_upgrade_failure_raises_so_the_engine_reports_it(tmp_path):

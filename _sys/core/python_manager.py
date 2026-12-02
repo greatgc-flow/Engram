@@ -150,13 +150,7 @@ def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
 
 def baseline_install_specs(snapshot: dict) -> list[str]:
     """The T1 restore requirements, including pinned baseline and missing specs."""
-    baseline = list(venv_repair.restore_packages_step_data(snapshot)["t1"])
-    names = {re.split(r"[<>=!~\[]", spec, maxsplit=1)[0].lower() for spec in baseline}
-    for spec, _ in sorted(BASELINE_PACKAGES):
-        name = re.split(r"[<>=!~\[]", spec, maxsplit=1)[0].lower()
-        if name not in names:
-            baseline.append(spec)
-    return baseline
+    return venv_repair.baseline_restore_specs(snapshot)
 
 
 def classify_change(installed: str | None, target: str) -> str:

@@ -329,6 +329,9 @@ def steps_from_spec(sys_dir: Path | str, base_dir: Path | str, spec: list[dict],
                         p["name"] for p in latest["packages"]
                         if p.get("requested") and not p.get("editable") and p["name"].lower() not in _BASELINE_PIP_NAMES
                     )
+                if not names:
+                    ctx.data["packages_upgraded"] = names
+                    return
                 rc, out_text = runner([str(venv_python), "-m", "pip", "install", "--upgrade", *names], 600.0)
                 if rc != 0:
                     raise RuntimeError(f"pip upgrade failed: {out_text.strip()[-300:]}")

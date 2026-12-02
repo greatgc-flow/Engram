@@ -175,6 +175,40 @@ def test_restore_packages_step_data(tmp_path):
     assert "skipped-pkg" in plan["skipped_editable"]
     assert "pytest==7.0" in plan["constraints_text"]
 
+def test_editable_baseline_package_is_restored_from_source_never_from_pypi(tmp_path):
+    from core import python_manager
+    import urllib.request
+    checkout = tmp_path / "peerhub-src"
+    checkout.mkdir()
+    url = "file:///" + urllib.request.pathname2url(str(checkout)).lstrip("/")
+    snapshot = {"packages": [
+        {"name": "peerhub", "version": "0.31.0.dev0", "editable": True, "editable_url": url},
+        {"name": "psutil", "version": "7.0"},
+    ]}
+    plan = restore_packages_step_data(snapshot)
+    assert plan["t3"] == [str(checkout)] and plan["t1"] == ["psutil==7.0"]
+    assert "peerhub==0.31.0.dev0" not in plan["constraints_text"]
+    specs = python_manager.baseline_install_specs(snapshot)
+    assert not [s for s in specs if s.lower().startswith("peerhub")]
+    assert {"filelock", "pywinpty", "pydantic", "psutil==7.0"} <= set(specs)
+
+
+def test_rebuild_installs_baseline_packages_missing_from_an_old_snapshot(tmp_path):
+    """A snapshot taken before peerhub became a baseline package still gets it on rebuild."""
+    sys_dir = tmp_path / "_sys"
+    old_snapshot = {"packages": [
+        {"name": "filelock", "version": "3.0"}, {"name": "psutil", "version": "7.0"},
+        {"name": "pydantic", "version": "2.12"}, {"name": "pywinpty", "version": "3.0"},
+    ]}
+    runner = FakeRunner()
+    steps = plan_venv_repair(sys_dir, [{"name": "venv_interpreter", "level": "error"}], runner=runner)
+    restore = next(s for s in steps if s.name == "restore-packages")
+    restore.do(OpContext(sys_dir, "op", "repair", {}, {"snapshot": old_snapshot}))
+    install = [c for c in runner.calls if c[1:4] == ["-m", "pip", "install"]]
+    assert len(install) == 1
+    assert "peerhub" in install[0] and "psutil==7.0" in install[0]
+
+
 def test_restore_packages_credential_scrubbing(tmp_path):
     snapshot = {
         "packages": [

@@ -197,24 +197,43 @@ def rebase_path(path: str, old_root: str, new_root: str) -> str | None:
         
     return None
 
+def _dist_key(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", re.split(r"[<>=!~\[]", name, maxsplit=1)[0]).lower()
+
+
+def baseline_restore_specs(snapshot: dict) -> list[str]:
+    """T1 requirements: snapshot-pinned baseline packages plus any baseline package the snapshot lacks.
+
+    A snapshot taken before a package joined the baseline still gets it installed, unpinned. A baseline package
+    the snapshot records as editable is never replaced by a PyPI install; it is restored from its source (T3).
+    """
+    baseline = list(restore_packages_step_data(snapshot)["t1"])
+    present = {_dist_key(spec) for spec in baseline}
+    present |= {_dist_key(p.get("name", "")) for p in snapshot.get("packages", []) if p.get("editable")}
+    for spec, _ in sorted(BASELINE_PACKAGES):
+        if _dist_key(spec) not in present:
+            baseline.append(spec)
+    return baseline
+
+
 def restore_packages_step_data(snapshot: dict, *, wheelhouse: Path | None = None) -> dict:
     t1, t2, t3, skipped_editable, constraints = [], [], [], [], []
     rebase = snapshot.get("rebase")
     baseline_names = {re.split(r"[<>=!~\[]", spec, maxsplit=1)[0].lower()
                       for pair in BASELINE_PACKAGES for spec in pair}
-    
+
     for pkg in snapshot.get("packages", []):
         name = pkg.get("name", "")
         if not name:
             continue
-            
+
         version = pkg.get("version", "")
         spec = f"{name}=={version}" if version else name
-        
-        if name.lower() in baseline_names:
+
+        if name.lower() in baseline_names and not pkg.get("editable"):
             t1.append(spec)
             continue
-            
+
         if pkg.get("editable"):
             url = pkg.get("editable_url", "")
             if url:
@@ -436,8 +455,9 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
             plan = restore_packages_step_data(snapshot)
             venv_python = ctx.sys_dir / "env" / "venv" / "Scripts" / "python.exe"
             
-            if plan["t1"]:
-                rc, out = runner([str(venv_python), "-m", "pip", "install"] + plan["t1"], 120.0)
+            baseline = baseline_restore_specs(snapshot)
+            if baseline:
+                rc, out = runner([str(venv_python), "-m", "pip", "install"] + baseline, 120.0)
                 if rc != 0: raise RuntimeError(f"T1 baseline install failed: {out}")
                 
             if plan["t2"]:

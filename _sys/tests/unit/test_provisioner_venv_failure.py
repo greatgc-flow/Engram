@@ -96,5 +96,5 @@ def test_runtime_pins_apply_only_to_fresh_targets(monkeypatch, tmp_path, existin
     monkeypatch.setattr(pv.subprocess, 'run', run)
     pv.deploy(ctx)
     specs = [c[4] for c in calls if c[1:4] == ['-m', 'pip', 'install']]
-    assert len(specs) == 5
+    assert len(specs) == len(pv.BASELINE_PACKAGES) + 1  # every baseline package plus virtualenv
     assert all(('==' in spec) == (not existing) for spec in specs)
