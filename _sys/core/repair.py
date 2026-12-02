@@ -850,10 +850,12 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
 
     try:
         from core.pack_installed import _MAX_METADATA
-        res = env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
+        # The estimate covers the planned records only; half the read cap leaves
+        # room for step data added later and for records appended on resume.
+        res =env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
                               initial_data={"spec": plan["spec"]},
                               prepare_once=prepare if "pack_relocation" in plan else None,
-                              journal_limit=_MAX_METADATA if copy_install_id is not None else None)
+                              journal_limit=_MAX_METADATA // 2 if copy_install_id is not None else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}
     except (OSError, ValueError) as exc:

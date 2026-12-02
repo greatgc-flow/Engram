@@ -128,7 +128,7 @@ def test_copy_relocation_refuses_an_oversized_journal_before_writes(tmp_path):
 
     before = files()
     result = repair.relocate_main(ctx | {"args": ["--apply", "--yes", "--only", "state"]})
-    assert result["exit_code"] == 11 and "exceeds the 1048576-byte limit" in result["detail"], result
+    assert result["exit_code"] == 11 and "exceeds the 524288-byte limit" in result["detail"], result
     assert files() == before
 
 
