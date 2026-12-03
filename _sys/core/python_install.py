@@ -245,6 +245,11 @@ def run(root, selected, *, all_supported, offline, cache, preview, yes, patch=Fa
     eligible = _eligible(proposal)
     if preview or not eligible:
         return _result(0 if eligible else 1, plan=proposal.rows, preview=True, offline=offline)
+    return execute(root, proposal, yes=yes)
+
+
+def execute(root, proposal, *, yes):
+    """Confirm and apply a prepared plan."""
     if not proposal.staged:
         return _result(0, plan=proposal.rows, revision=proposal.registry["revision"])
     if sys.platform != "win32":
@@ -262,3 +267,43 @@ def run(root, selected, *, all_supported, offline, cache, preview, yes, patch=Fa
         if answer.strip().lower() not in ("y", "yes"):
             return _result(10, plan=proposal.rows, detail="Python change cancelled.")
     return apply(root, proposal)
+
+
+def apply_updates(root, proposal):
+    """Apply the confirmed candidates independently, preserving registry revision checks."""
+    rows = {row["series"]: row for row in proposal.rows}
+    revision = proposal.registry["revision"]
+    installation_id = proposal.registry["installation_id"]
+    results = []
+    exit_code = 0
+    for item in proposal.staged:
+        minor, _, source = item
+        row = rows[minor].copy()
+        results.append(row)
+        if exit_code == 14:
+            row["status"] = "NOT_ATTEMPTED"
+            continue
+        try:
+            if proposal.offline and not source.is_file():
+                row["status"] = "MISSING_CACHE"
+                continue
+            registry = python_registry.inventory(root)["registry"]
+            if (registry is None or registry["revision"] != revision
+                    or registry["installation_id"] != installation_id):
+                raise ProviderError("The Python registry changed. Review a fresh update plan.")
+            outcome = execute(root, InstallPlan(registry, [row], [item], proposal.offline, patch=True), yes=True)
+        except (ValueError, OSError, subprocess.SubprocessError, tarfile.TarError, EOFError,
+                env_ops.JournalError) as exc:
+            outcome = _result(1, detail=str(exc))
+        if outcome["exit_code"] == 0:
+            row["status"] = "UPDATED"
+            revision = outcome["revision"]
+            continue
+        row.update(status="FAILED", detail=outcome["detail"])
+        exit_code = 1
+        try:
+            if env_ops.active_journal(root) is not None or outcome["exit_code"] == 14:
+                exit_code = 14
+        except env_ops.JournalError:
+            exit_code = 14
+    return results, exit_code

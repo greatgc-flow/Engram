@@ -51,7 +51,9 @@ source repository alone does not make the command installable.
 The first run will prompt to bootstrap the portable environment (Python, Node, Git, VS Code, tools) and optionally register the Explorer right-click context menu.
 
 **Upgrading an existing install:**
-Run `engram update` (or `engram update --yes`) to check for Engram, runtime, tool and compatible installed-pack updates. Use `--without-pack` to skip packs. Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. Anything that cannot be checked automatically is listed under "Not checked" — never counted as up to date. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).
+Run `engram update --check` to preview updates for Engram, runtimes, tools, installed app packs, and registered extra Python series. Run `engram update` to apply after confirmation, or add `--yes` to skip the prompt. Extra series receive compatible patches within their installed minor and keep the prior build. Use `--without-python-versions` to skip extra series or `--without-pack` to skip packs. Anything that cannot be checked automatically appears under "Not checked".
+
+Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).
 
 ## Optional app packs
 

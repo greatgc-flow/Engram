@@ -4,6 +4,12 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
+## [Unreleased]
+
+### Changed
+
+- `engram update` and `engram update --check` include patch updates for registered extra Python series, using the same planner as `--only python-versions`. Each series applies as its own transaction before core and tool apply; a failed series does not undo the others. Offline, a missing cached archive is listed under "Not checked". `--without-python-versions` skips them.
+
 ## [3.13.1] - 2026-12-03
 
 ### Added

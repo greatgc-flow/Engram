@@ -205,7 +205,8 @@ def test_report_tool_and_python_footer_before_prompt(report, monkeypatch, capsys
     def assert_output():
         output = capsys.readouterr().out
         assert "rg: 1 -> 2" in output
-        assert "Core/tools apply here; python/venv/packages need -o, without tool names." in output
+        assert ("Core, tools, packs and extra Python series apply here;\n"
+                "  python/venv/packages need -o, without tool names.\n") in output
         footer = output.split("Next steps:\n")[1].split("\n\n", 1)[0].strip().splitlines()
         assert len(footer) <= 7
         assert "engram update     Apply core + tools after confirmation" in footer[0]

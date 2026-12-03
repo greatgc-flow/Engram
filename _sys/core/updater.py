@@ -96,6 +96,7 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--refresh", "-r", action="store_true")
     parser.add_argument("--only", "-o", nargs="+")
     parser.add_argument("--without-pack", action="store_true")
+    parser.add_argument("--without-python-versions", action="store_true")
     parser.add_argument("--allow-major-runtime-upgrade", action="store_true")
     # python/venv/packages only (forwarded to the repair engine by _env_update_args)
     target = parser.add_mutually_exclusive_group()
@@ -109,6 +110,8 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     only = check_tool_updates.normalize_only_list(parsed.only) or []
     if parsed.without_pack and only:
         parser.error("--without-pack applies to an unscoped update")
+    if parsed.without_python_versions and only:
+        parser.error("--without-python-versions applies to an unscoped update")
     if _EXTRA_PYTHON in only:
         if only != [_EXTRA_PYTHON]:
             parser.error("--only python-versions requires an exclusive component scope")
@@ -229,6 +232,35 @@ def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
         if fresh is not None:
             unresolved = unresolved or "run engram update again to review the remaining pack changes"
     return lines, unresolved, failure
+
+
+def _extra_python_plan(sys_dir: Path, *, offline: bool):
+    from core import python_install, python_registry
+
+    try:
+        python_registry.registry_path(sys_dir).lstat()
+    except FileNotFoundError:
+        return None
+    return python_install.plan_update(sys_dir, [], offline, sys_dir / "data/setup-files/python-archives")
+
+
+def _extra_python_line(row: dict) -> str:
+    version = row["installed"]
+    if row["version"] != version:
+        version += f" -> {row['version']}"
+    detail = f": {row['detail']}" if row.get("detail") else ""
+    return f"{row['series']}: {row['status']} ({version}){detail}"
+
+
+def _write_update_receipt(sys_dir: Path, receipt: dict) -> Path:
+    artifact_dir = receipt["artifact_dir"]
+    receipt_dir = sys_dir / "data" / "state" / "update" / "receipts"
+    receipt_dir.mkdir(parents=True, exist_ok=True)
+    receipt_path = receipt_dir / f"{Path(artifact_dir).name}.json"
+    if artifact_dir:
+        check_tool_updates._write_json(receipt_path, receipt)
+        print(f"\nUpdate receipt written to {receipt_path}")
+    return receipt_path
 
 
 def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
@@ -429,6 +461,17 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         pack_lines, pack_unchecked, pack_plan = _managed_pack_report(sys_dir, allow_download=not args.offline)
         if pack_unchecked is not None:
             not_checked.append({"component": "Managed app packs", "reason": pack_unchecked})
+    extra_python = None
+    if only_set is None and not args.without_python_versions:
+        try:
+            extra_python = _extra_python_plan(sys_dir, offline=args.offline)
+        except Exception as exc:  # discovery must never abort the update; report it unchecked
+            not_checked.append({"component": "Extra Python series", "reason": str(exc)})
+        if extra_python is not None:
+            for row in extra_python.rows:
+                if row["status"] not in ("READY", "NO_NEWER_BUILD"):
+                    not_checked.append({"component": f"Extra Python series {row['series']}",
+                                        "reason": f"{row['version']}: {row['status']}"})
     python_status = None
     if only_set is None:
         from core import repair
@@ -576,8 +619,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         from core.pack_installed import ACTIONABLE
         pack_changes = 1 if "recover" in pack_plan else sum(
             finding.state in ACTIONABLE for finding in pack_plan["findings"])
+    python_changes = len(extra_python.staged) if extra_python is not None else 0
     python_commands = python_status["commands"] if python_status else []
-    print("\nCore/tools apply here; python/venv/packages need -o, without tool names.")
+    print("\nCore, tools, packs and extra Python series apply here;\n"
+          "  python/venv/packages need -o, without tool names.")
     if python_status:
         print("\n" + "\n".join(python_status["report_lines"]))
 
@@ -628,6 +673,11 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         for line in pack_lines:
             print(f"  {line}")
 
+    if extra_python is not None and extra_python.rows:
+        print("\nExtra Python series:")
+        for row in extra_python.rows:
+            print(f"  {_extra_python_line(row)}")
+
     if not_checked:
         print("\nNot checked:")
         for nc in not_checked:
@@ -638,13 +688,21 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                     subsequent_indent="    "))
             print(line)
 
-    if has_actionable or python_commands or pack_changes:
+    if has_actionable or python_commands or pack_changes or python_changes:
         print("\nNext steps:")
         if has_actionable:
             print("  engram update     Apply core + tools after confirmation")
             print("  engram update -y  Apply core + tools without prompting")
             if pack_changes:
                 print("  The same confirmation applies the managed app pack changes above.")
+            if python_changes:
+                print("  The same confirmation applies the extra Python patches above.")
+        elif python_changes:
+            changes = "extra Python patches"
+            if pack_changes:
+                changes += " and managed app pack changes"
+            print(f"  engram update     Apply {changes} after confirmation")
+            print(f"  engram update -y  Apply {changes} without prompting")
         elif pack_changes:
             print("  engram update     Apply managed app pack changes after confirmation")
             print("  engram update -y  Apply managed app pack changes without prompting")
@@ -665,7 +723,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         sys.exit(0)
         return {"status": "success", "detail": "Update check complete"}
 
-    if not has_actionable and not pack_changes:
+    if not has_actionable and not pack_changes and not python_changes:
         if pack_unchecked is not None and not args.dry_run:
             return {"status": "incomplete", "detail": pack_unchecked, "exit_code": 1}
         return {"status": "success", "detail": "No updates discovered"}
@@ -678,6 +736,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         + len(repairs_needed)
         + len(self_update_tools)
         + pack_changes
+        + python_changes
     )
 
     if args.dry_run:
@@ -694,11 +753,12 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             sys.exit(3)
 
     pack_results = []
+    pack_failed = None
     if pack_changes:
         # Each pack transaction takes and releases the lifecycle lock before core/tool apply.
         pack_results, pack_unchecked, pack_failed = _apply_managed_packs(
             sys_dir, pack_plan, allow_download=not args.offline)
-        if not has_actionable:
+        if not has_actionable and not python_changes:
             if pack_failed:
                 return {"status": "failed", "detail": pack_failed, "exit_code": 1,
                         "managed_pack_results": pack_results}
@@ -714,6 +774,38 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                 return {"status": "failed", "detail": pack_failed, "exit_code": 14,
                         "managed_pack_results": pack_results}
 
+    extra_receipt = {}
+    python_failed = None
+    if python_changes:
+        from core import python_install
+
+        print("\nApplying extra Python patches...")
+        results, python_exit = python_install.apply_updates(sys_dir, extra_python)
+        extra_receipt["python_version_results"] = results
+        if pack_results:
+            extra_receipt["managed_pack_results"] = pack_results
+        for row in results:
+            print(f"  {_extra_python_line(row)}")
+        missing_cache = [row for row in results if row["status"] == "MISSING_CACHE"]
+        if missing_cache:
+            print("\nNot checked:")
+            for row in missing_cache:
+                print(f"  - Extra Python series {row['series']} ({row['version']}: MISSING_CACHE)")
+        if python_exit:
+            python_failed = "One or more extra Python patches did not complete."
+        if python_exit == 14 or not has_actionable:
+            _write_update_receipt(sys_dir, {"artifact_dir": artifact_dir, **extra_receipt})
+            if python_exit == 14:
+                return {"status": "failed", "exit_code": 14, **extra_receipt,
+                        "detail": f"{python_failed} Finish the current Engram lifecycle operation or run "
+                                  "engram repair --resume or engram repair --rollback if recovery is pending."}
+            if python_failed or pack_failed:
+                return {"status": "failed", "detail": python_failed or pack_failed,
+                        "exit_code": 1, **extra_receipt}
+            if pack_unchecked is not None:
+                return {"status": "incomplete", "detail": pack_unchecked, "exit_code": 1, **extra_receipt}
+            return {"status": "success", **extra_receipt}
+
     try:
         lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
         active = env_ops.active_journal(sys_dir)
@@ -722,7 +814,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                 f"Environment operation {active['op_id']} requires recovery. "
                 "Run engram repair --resume or engram repair --rollback.")
     except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
-        return {"status": "failed", "detail": str(exc), "exit_code": 14}
+        return {"status": "failed", "detail": str(exc), "exit_code": 14, **extra_receipt}
 
     print("\nApplying declarations...")
     exit_code, apply_result = check_tool_updates.apply_proposal(
@@ -730,15 +822,17 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     )
 
     if exit_code in (1, 2):
-        return {"status": "failed", "detail": "Apply failed or proposal invalid/stale", "apply_result": apply_result}
+        return {"status": "failed", "detail": "Apply failed or proposal invalid/stale",
+                "apply_result": apply_result, **extra_receipt}
     elif exit_code != 0:
-        return {"status": "failed", "detail": f"Unknown exit code {exit_code}", "apply_result": apply_result}
+        return {"status": "failed", "detail": f"Unknown exit code {exit_code}",
+                "apply_result": apply_result, **extra_receipt}
 
     maintenance_ctx = {**ctx, "base_dir": _PORTABLE_ROOT, "sys_dir": sys_dir,
                        "update_confirmed": True}
     maintenance = layout_migration.update_layout(maintenance_ctx)
     if maintenance["status"] == "failed":
-        return maintenance
+        return {**maintenance, **extra_receipt}
 
     print("\nReconciling via provisioner (in-process)...")
     try:
@@ -748,10 +842,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         deploy_result = provisioner.deploy(deploy_ctx)
         if deploy_result.get("status") == "error":
             print(f"Provisioner deploy error: {deploy_result.get('detail')}")
-            return {"status": "incomplete", "detail": "applied but deploy failed"}
+            return {"status": "incomplete", "detail": "applied but deploy failed", **extra_receipt}
     except Exception as e:
         print(f"Provisioner deploy exception: {e}")
-        return {"status": "incomplete", "detail": "applied but deploy threw exception"}
+        return {"status": "incomplete", "detail": "applied but deploy threw exception", **extra_receipt}
 
     failed = deploy_result.get("failed", [])
     deferred = deploy_result.get("deferred", [])
@@ -847,6 +941,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         "reverted": reverted_components,
         "deferred": deferred,
         "errors": failed,
+        **extra_receipt,
     }
     if pack_unchecked is not None:
         receipt["managed_packs_unchecked"] = pack_unchecked
@@ -854,13 +949,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         receipt["managed_pack_findings"] = pack_lines
     if pack_results:
         receipt["managed_pack_results"] = pack_results
-    receipt_dir = _SYS_DIR / "data" / "state" / "update" / "receipts"
-    receipt_dir.mkdir(parents=True, exist_ok=True)
-    stamp = Path(artifact_dir).name
-    receipt_path = receipt_dir / f"{stamp}.json"
-    if artifact_dir:
-        check_tool_updates._write_json(receipt_path, receipt)
-        print(f"\nUpdate receipt written to {receipt_path}")
+    receipt_path = _write_update_receipt(sys_dir, receipt)
 
     # Core update handoff would go here (Section 8.4)
     if core_update:
@@ -977,6 +1066,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     if failed:
         sys.exit(1)
 
+    if python_failed:
+        return {"status": "failed", "detail": python_failed, "exit_code": 1,
+                "apply_result": apply_result, **extra_receipt}
     if pack_unchecked is not None:
-        return {"status": "incomplete", "detail": pack_unchecked, "exit_code": 1, "apply_result": apply_result}
-    return {"status": "success", "apply_result": apply_result}
+        return {"status": "incomplete", "detail": pack_unchecked, "exit_code": 1,
+                "apply_result": apply_result, **extra_receipt}
+    return {"status": "success", "apply_result": apply_result, **extra_receipt}
