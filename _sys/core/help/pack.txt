@@ -41,7 +41,7 @@ Examples:
   engram pack list --json
   engram pack install contentflow
   engram pack install ai --from ai-1.0.0.zip --yes
-  engram pack install contentflow --verify-only --from contentflow-0.2.0.zip
+  engram pack install contentflow --verify-only --from contentflow-0.2.1.zip
   engram pack remove contentflow --dry-run
 
 Exit codes:

@@ -4,7 +4,11 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
-## [Unreleased]
+## [3.13.1] - 2026-12-03
+
+### Added
+
+- ContentFlow Lite 0.2.1 with AI Lite 0.1.0, signed catalog sequence 3. ContentFlow 0.2.1 ships the refreshed tool catalog (whisper.cpp 1.9.6, build b5907, and current tessdata). An installed ContentFlow Lite 0.2.0 updates to 0.2.1 as a compatible patch through `engram update`. The catalog retains the historical manifests for installed ContentFlow Lite 0.1.0 and 0.2.0.
 
 ### Changed
 

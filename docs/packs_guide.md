@@ -1,10 +1,10 @@
 # Optional app packs
 
-An optional app pack adds a command and has its own installation and data folder. Engram v3.13.0 ships signed catalog sequence 2 with these approved releases. Engram verifies each ZIP against the signed catalog.
+An optional app pack adds a command and has its own installation and data folder. Engram v3.13.1 ships signed catalog sequence 3 with these approved releases. Engram verifies each ZIP against the signed catalog.
 
 | Pack name | What it adds | Try it after installing |
 | --- | --- | --- |
-| `contentflow` (Lite 0.2.0) | Local PDF OCR, transcription, narration and workflow previews | `contentflow brief preview` |
+| `contentflow` (Lite 0.2.1) | Local PDF OCR, transcription, narration and workflow previews | `contentflow brief preview` |
 | `ai` (Lite 0.1.0) | Local Ollama text generation and provider checks | `engram-ai --help` |
 
 For standalone setup, media tools, models and first commands, see [Install and use ContentFlow](https://github.com/greatgc-flow/ContentFlow/blob/main/docs/INSTALL.md).
@@ -66,7 +66,9 @@ engram update --offline
 
 `--offline` skips pack downloads. Engram can still check core and tools online. Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
 
-### Migrate ContentFlow from 0.1.0 to 0.2.0
+### Migrate ContentFlow from 0.1.0 to 0.2.x
+
+An installed 0.2.0 updates to 0.2.1 as a normal patch. Only 0.1.0 needs these steps.
 
 `engram update --check` and `engram pack install contentflow` report `MIGRATION_REQUIRED` for this upgrade. Download the candidate ZIP from the displayed signed catalog URL to a location you choose. The message gives its expected size and SHA-256. Keep that ZIP for the reinstall.
 
@@ -86,7 +88,7 @@ engram pack list
 
 Engram removes the launcher and keeps pack data under `<Engram root>\_sys\ContentFlow` or `<Engram root>\_sys\AI`. Workspaces and settings stored there stay in place for reinstall. Files you saved elsewhere and separately managed Ollama models stay where you put them. Removal moves program generations and venvs to `app\quarantine\<operation ID>` under the pack folder, so it may leave disk space in use.
 
-If ContentFlow 0.2.0 fails to install after `engram pack remove contentflow` succeeds, the CLI cannot restore 0.1.0. The 0.1.0 programs stay in quarantine and your data stays in the pack folder. Fix the reported error, then retry `engram pack install contentflow --from PATH` with the verified 0.2.0 ZIP.
+If ContentFlow 0.2.x fails to install after `engram pack remove contentflow` succeeds, the CLI cannot restore 0.1.0. The 0.1.0 programs stay in quarantine and your data stays in the pack folder. Fix the reported error, then retry `engram pack install contentflow --from PATH` with the verified 0.2.x ZIP.
 
 ## Recover an interrupted install
 

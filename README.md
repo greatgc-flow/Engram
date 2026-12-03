@@ -55,7 +55,7 @@ Run `engram update` (or `engram update --yes`) to check for Engram, runtime, too
 
 ## Optional app packs
 
-Engram v3.13.0 ships signed catalog sequence 2 with ContentFlow Lite 0.2.0
+Engram v3.13.1 ships signed catalog sequence 3 with ContentFlow Lite 0.2.1
 and AI Lite 0.1.0. Install either pack or both from an Engram terminal.
 
 ```powershell
