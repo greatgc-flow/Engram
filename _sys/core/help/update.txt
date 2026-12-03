@@ -1,7 +1,8 @@
 engram update - check for and apply updates
 
 Usage: engram update [--yes] [--check | --dry-run] [--refresh]
-                     [--only NAMES | --without-pack] [--offline]
+                     [--only NAMES] [--offline]
+                     [--without-pack] [--without-python-versions]
        engram update --only python|venv|packages [options]
        engram update --only python-versions [--check | --dry-run | --yes]
                      [--offline] [--json]
@@ -26,8 +27,6 @@ Description:
   python, venv and packages are managed environment components: they run
   through the journaled repair engine (a backup is taken before the swap,
   dry-run by default, --yes applies) and cannot be mixed with tool names.
-  python-versions alone uses the extra Python patch planner. It includes all
-  registered extra series. The default is a preview and --yes applies.
   Core and tool apply uses the shared environment lock. Exit 14 means
   another operation holds it or environment recovery is pending.
   Online checks already fetch fresh metadata. Offline mode uses the local
@@ -64,6 +63,20 @@ Description:
       engram update -y  Apply core + tools without prompting
       engram update -o python -y
       engram update -o python --latest -y
+
+Extra Python series:
+  Unscoped update shows patches for registered extra Python series, if any.
+  Each series takes the newest compatible patch in its installed minor and
+  retains the previous build. The same confirmation covers extra Python and
+  the other changes. --check and --dry-run only show the plan.
+  Each confirmed series patch uses its own transaction before core and tool
+  apply. A series failure exits 1 and preserves other successful changes.
+  A pending environment journal blocks core and tool apply with exit 14.
+  Offline patches use cached archives. Missing archives and failed online
+  discovery appear under "Not checked".
+  Use --without-python-versions to skip extra series in an unscoped update.
+  Use --only python-versions to preview just the extra series, or add --yes
+  to apply that scoped plan.
 
 Venv:
   A PATCH swap keeps env/venv and its packages and refreshes the interpreter
@@ -114,6 +127,9 @@ Options:
                    aliases cc, cx, ag work (default: unscoped update)
   --without-pack   Exclude managed app packs from an unscoped update
                    (default: off).
+  --without-python-versions
+                   Exclude extra Python series from an unscoped update
+                   (default: off). Cannot be combined with --only.
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
@@ -130,8 +146,8 @@ Options:
                    Restore preflight and pip check remain mandatory.
   --json           With python, venv, packages or python-versions: print a
                    machine-readable result (default: off)
-  --offline        Use local files and metadata for --only python or
-                   python-versions. Skip pack downloads (default: off).
+  --offline        Use local files and metadata for Python and extra Python
+                   series. Skip pack downloads (default: off).
   -h, --help, /?   Show this help (default: off)
 
 Examples:
@@ -139,6 +155,7 @@ Examples:
   engram update --yes
   engram update --check
   engram update --check --without-pack
+  engram update --check --without-python-versions
   engram update --only claude,codex,agy --yes
   engram update --only python --yes
   engram update --only python-versions --offline --check --json
@@ -149,7 +166,7 @@ Examples:
 
 Exit codes:
   0   success or nothing to do; --check completed all requested checks
-  1   a write failed, --check found an unchecked item, or packs are unresolved
+  1   an apply failed, --check found an unchecked item, or packs are unresolved
   2   usage error (unknown option or component)
   3   declined at the prompt
   10-14  managed environment codes; 11 is preflight refusal before mutation
