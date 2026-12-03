@@ -31,6 +31,8 @@ The separately maintained PeerHub candidate `d1a59383c8f668a7f65585d08b4d29f33c2
 
 ## Hermes upstream contract check
 
+Closed 2026-12-03 with the Rev. 0.6 plan (BL-06).
+
 Hermes v0.23.4 resolves to commit `8fc0374447313e276f6b9a2764bfc750190c966a`. Its developer environment builder exposes `--python` for the build target and first resolves the vendor toolchain, including the vendor-pinned Python. The standard Windows bootstrap publishes the launcher through a persisted user PATH write. That route fails the portable footprint requirement. The Engram decision remains open until a supported launcher and update flow is shown with an external interpreter or the owner approves an isolated vendor-private footprint. No native Hermes installation was run.
 
 [Explicit developer build argument](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/pm/build_env.py#L37-L58) · [Tool resolution](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/pm/environment.py#L279-L303) · [Windows launcher publication](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/scripts/install.ps1#L1429-L1478).
@@ -55,6 +57,8 @@ is byte-exact. Windows CI supplies the native interpreter, relocation, and
 replacement identity evidence separately.
 
 ## Remaining dependencies
+
+Closed 2026-12-03. Engram core and signed optional packs supersede the Rev. 0.6 plan (BL-06).
 
 | WP | Status and next gate |
 | --- | --- |
@@ -100,10 +104,10 @@ packages from other repositories.
   review in ContentFlow. Its standalone CLI uses local tools and supports
   execution without the AI package. MarkItDown GC remains the source of native
   document inspection.
-- Retain portable Python, package admission and lifecycle, database service
-  provisioning, physical device observation and shared admission in Engram.
-  Package-level model configuration, schema and workload qualification live
-  in the owning package.
+- Retain portable Python, package lifecycle, physical device observation and
+  shared admission in Engram. The owning package handles model configuration
+  and workload qualification. Hindsight and PostgreSQL/pgvector are user-installed
+  with guidance only. Users provision their database service.
 - The existing `engram media` command remains an inventory and exception report
   for installed users. Follow the ContentFlow entry points for media execution.
   Production catalog and signed apply are open in [#176](https://github.com/greatgc-flow/Engram/pull/176).
@@ -298,8 +302,9 @@ generations and quarantined programs have no reclamation policy yet.
 
 - Owner request ledger and backlog for Engram and ContentFlow: [OWNER_REQUESTS.md](../OWNER_REQUESTS.md).
 
-- Current baseline: Engram v3.12.0 shipped; ContentFlow `contentflow-v0.1.0` and AI `ai-v0.1.0` archives are published. Their signed production catalog and trusted verifier are not yet shipped in an Engram core release.
+- Owner decisions (2026-12-03): MarkItDown GC, PeerHub, faster-whisper, the Hindsight dependency closure and similar pip packages get manual install guidance only. Hindsight and PostgreSQL/pgvector are outside Engram and AI pack management, including database provisioning (BL-03).
 - v3.13.0 shipped 2026-12-03 (tag on 3802640; all tag gates passed: CI, build-candidate, winget-smoke, clean-room-hosted, upgrade-gate, promotion; clean-room-sandbox skipped as a self-hosted job). Ships signed catalog sequence 2 (ContentFlow Lite 0.2.0 + AI Lite 0.1.0, historical ContentFlow 0.1.0 manifest), the Python prerequisite preview and the `--verify-only` 0.1 to 0.2 migration. Design: [TRAIN_v3.13.0_DESIGN.md](../optional-pack/TRAIN_v3.13.0_DESIGN.md); host evidence in #192. Key backup (REL-3): a verified same-disk copy of both keys exists (2026-12-03); an off-disk copy with separately recoverable passphrases is still recommended (owner). The design's Backlog EDGE items are closed (2026-12-03, branch `docs/edge-backlog-notes`): the staging leftover, the no-return-to-0.1.0 after `pack remove`, and the unpinned `link` tools on PATH are documented in `packs_guide.md` and ContentFlow `INSTALL.md`. CF-1 timings stay under the 2 s `path` threshold (see the ContentFlow handoff), so no change. No WinGet upstream submission.
+- The Rev. 0.6 plan (WP0-WP10, including Hermes) is closed (BL-06). Verify remaining Windows portability cases on demand when a field report shows a failure (BL-02 folded into BL-04). BL-01 and BL-04 remain open.
 - Production key custody decision currently permits encrypted PKCS#8 keys and DPAPI-protected passphrases in a per-user folder outside checkouts, with an offline backup recommended. The earlier decision required offline-only custody; follow the newer owner-approved procedure in [PACK_SIGNING.md](../optional-pack/PACK_SIGNING.md). Never put keys or passphrases in Git or CI.
 - ContentFlow and AI releases are separate GitHub release assets; Engram catalog is their single root of trust, with no publisher signatures. Verifier is static OpenSSL 3.5.10. Both packs are MIT licensed.
 - `pack_catalog.py sign` accepts a passphrase environment variable via `--passin-env`; use the DPAPI recipe in PACK_SIGNING.md, which removes the variable afterward. Do not use the old recipe that expects an interactive passphrase prompt.

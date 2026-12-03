@@ -1,17 +1,22 @@
 # Optional app packs
 
-An app pack adds a command to Engram and has its own installation and data folder. Install either pack or both. Engram checks each ZIP against the approved versions shipped with Engram.
+An optional app pack adds a command and has its own installation and data folder. Engram v3.13.0 ships signed catalog sequence 2 with these approved releases. Engram verifies each ZIP against the signed catalog.
 
 | Pack name | What it adds | Try it after installing |
 | --- | --- | --- |
-| `contentflow` | Local PDF OCR, transcription, narration and workflow previews | `contentflow brief preview` |
-| `ai` | Local Ollama text generation and provider checks | `engram-ai --help` |
+| `contentflow` (Lite 0.2.0) | Local PDF OCR, transcription, narration and workflow previews | `contentflow brief preview` |
+| `ai` (Lite 0.1.0) | Local Ollama text generation and provider checks | `engram-ai --help` |
 
 For standalone setup, media tools, models and first commands, see [Install and use ContentFlow](https://github.com/greatgc-flow/ContentFlow/blob/main/docs/INSTALL.md).
 
+Install and update MarkItDown GC, PeerHub, faster-whisper and similar pip
+packages separately. Hindsight, its Python dependencies and PostgreSQL/pgvector
+are also user-installed, with guidance only. The AI pack can check a separately
+prepared Hindsight environment. [AI pack setup](https://github.com/greatgc-flow/ContentFlow/blob/main/packs/ai/README.md)
+
 ## List and install
 
-Open an Engram terminal. `engram pack list` shows each approved version and its install status. If the ZIP is missing locally, Engram downloads it from the URL in the signed catalog after you approve the install. The preview shows the URL and expected size for a download and identifies the selected managed Python or verified cached Python archive.
+Open an Engram terminal. `engram pack list` shows each approved version and its install status. If the ZIP is missing locally, Engram downloads it from the URL in the signed catalog after you approve the install. `--dry-run` previews without writes or downloads. It shows the download URL and size and identifies the selected managed Python or verified cached Python archive.
 
 ```powershell
 engram pack list

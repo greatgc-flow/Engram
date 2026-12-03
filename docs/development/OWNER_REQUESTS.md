@@ -3,8 +3,8 @@
 Audited 2026-12-03. Source: the owner's own prompts in local Claude Code
 sessions from 2026-11-30 to 2026-12-03, checked against both repositories,
 GitHub (open issues, PRs and branches) and the handoffs. Requests made
-before 2026-11-30 in other tools are not in that history; their open work
-is tracked under [Remaining dependencies](local-ai/RESUME_HANDOFF.md#remaining-dependencies).
+before 2026-11-30 in other tools are outside that audit. The earlier Local
+AI plan is recorded under [Remaining dependencies](local-ai/RESUME_HANDOFF.md#remaining-dependencies).
 Process-only instructions (language, pace, peer use, approvals) live in
 assistant memory and are not listed.
 
@@ -13,12 +13,12 @@ assistant memory and are not listed.
 | ID | Date | Request | Status and evidence |
 | --- | --- | --- | --- |
 | OR-01 | 11-30 | Connect signed pack verify, apply and recovery to the default `engram update` | DONE. #182 merged (`626a85c`), shipped in v3.12.0. |
-| OR-02 | 11-30 | Verify independent portable install of both packs and the Windows system requirements | PARTIAL. See [PORTABLE_HOST_REQUIREMENTS](local-ai/PORTABLE_HOST_REQUIREMENTS.md) and ContentFlow `development/PORTABLE_INSTALL.md`. Open items in BL-02. |
+| OR-02 | 11-30 | Verify independent portable install of both packs and the Windows system requirements | CLOSED (2026-12-03). See [PORTABLE_HOST_REQUIREMENTS](local-ai/PORTABLE_HOST_REQUIREMENTS.md) and ContentFlow `development/PORTABLE_INSTALL.md` for evidence. Check remaining cases on demand under BL-04 (BL-02). |
 | OR-03 | 11-30 | State where production signing and release need owner approval | DONE. [Approval table](optional-pack/E4_SIGNED_FIXTURE.md#public-pack-apply-and-recovery), [PACK_SIGNING](optional-pack/PACK_SIGNING.md). |
 | OR-04 | 11-30 | Release Engram and ContentFlow | DONE. Engram v3.12.0 and v3.13.0; ContentFlow 0.1.0 and 0.2.0; AI 0.1.0. |
 | OR-05 | 11-30 | Code review; clean up issues and branches | DONE. 0 open issues and PRs in both repos. Branches: `main`, plus Engram `test/local-ai-wp0-windows` kept because [WP0](local-ai/WP0.md) links to it. |
 | OR-06 | 11-30 | Two-peer cross-review before merge; packs work alone and together | DONE. Batch `engram-cf-merge-review-20261130` AGREE; `together: PASS`. |
-| OR-07 | 11-30 | pgvector and Hindsight move to ContentFlow | PARTIAL. The Hindsight proof and lock live in ContentFlow `packs/ai`; the shipped AI pack has no Hindsight closure. Engram docs still assign database service provisioning to Engram. See BL-03. |
+| OR-07 | 11-30 | pgvector and Hindsight move to ContentFlow | SUPERSEDED (2026-12-03). Hindsight and PostgreSQL/pgvector are user-installed, with guidance only. The Hindsight proof and lock remain in ContentFlow `packs/ai`. See BL-03. |
 | OR-08 | 12-02 | Production pack signing (custody confirmed first), release archives, signed catalog, core first install and run | DONE. #187, #188, #190; keys generated; catalog sequence 2 in v3.13.0. |
 | OR-09 | 12-02 | ContentFlow release and a use-case install guide, standalone and inside Engram | DONE. ContentFlow `docs/INSTALL.md` and [packs guide](../packs_guide.md); use-case audit 2026-12-03 (`2272d82`, ContentFlow `ae89682`). |
 | OR-10 | 12-02 | Check that every content tool used in the private LK repository is covered by ContentFlow; guide users to report real use as issues | DONE. ContentFlow #15 (tool table, Field report form, `--version`) and #16 (tool catalog). Real-use reports pending, BL-04. |
@@ -33,13 +33,12 @@ assistant memory and are not listed.
 
 ## Backlog
 
-Owner decision 2026-12-03: pip packages that are hard to install and update (markitdown-gc, PeerHub, faster-whisper and similar) are excluded from managed install and update; they get install guidance only.
+Owner decision 2026-12-03: pip packages that are hard to install and update (markitdown-gc, PeerHub, faster-whisper, the Hindsight dependency closure and similar) are guidance only. Install and update them separately.
 
-
-| ID | Item | Owner | Next step |
+| ID | Item | Owner | Status and next step |
 | --- | --- | --- | --- |
-| BL-01 | Off-disk signing key backup with separately recoverable passphrases (REL-3) | Owner | Copy both `.key.pem` files to external media; store each passphrase outside this Windows account. |
-| BL-02 | Remaining Windows portability evidence: ContentFlow portable install under a hosted runner and the Basic User token, on hosts without long paths or the VC++ redistributable; Windows folder-local Ollama and GPU placement | Agent | Qualify on target hosts when this becomes the release focus. |
-| BL-03 | Ownership of PostgreSQL/pgvector after the move to ContentFlow; Hindsight closure is not shipped | Owner decision | Decide whether database service provisioning stays in Engram or moves to the AI pack, then align the docs and plan the Hindsight runtime. |
-| BL-04 | Real-use validation of ContentFlow features (scanned OCR, Korean STT, Windows Ollama) through Field report issues | Owner | Use the features, then file reports using `docs/INSTALL.md` "Report what you tried". |
-| BL-06 | Local AI Rev. 0.6 work packages still PARTIAL or NOT_RUN (WP0, WP3 to WP10), including the Hermes footprint decision | Owner decision | Pick the next work package, or close the plan. |
+| BL-01 | Off-disk signing key backup with separately recoverable passphrases (REL-3) | Owner | OPEN. Copy both `.key.pem` files to external media; store each passphrase outside this Windows account. |
+| BL-02 | Remaining Windows portability evidence for a Basic User token, hosts without long paths or the VC++ redistributable, and Windows folder-local Ollama and GPU placement | Agent | CLOSED (2026-12-03). Folded into BL-04. Verify the affected Windows setup on demand when a field report shows a failure. |
+| BL-03 | Ownership of PostgreSQL/pgvector after the move to ContentFlow; Hindsight closure is not shipped | Owner decision | CLOSED (2026-12-03). Hindsight and PostgreSQL/pgvector are user-installed, with guidance only. Engram and the AI pack leave database service provisioning to the user. |
+| BL-04 | Real-use validation of ContentFlow features (scanned OCR, Korean STT, Windows Ollama) through Field report issues | Owner | OPEN. Use the features, then file reports using ContentFlow `docs/INSTALL.md` under "Report what you tried". Verify Windows portability on demand when a report shows a failure. |
+| BL-06 | Local AI Rev. 0.6 plan (WP0-WP10), including the Hermes footprint decision | Owner decision | CLOSED (2026-12-03). Superseded by the shipped Engram core and signed optional packs. |

@@ -8,10 +8,9 @@ verified rebuild/recovery path after a move to a different path or volume.
 
 ## Program inventory and media support
 
-This inventory follows the Engram integration branch and ContentFlow
-[#11](https://github.com/greatgc-flow/ContentFlow/pull/11). Engram's
-defaults are managed install declarations. Actual local versions depend
-on the installation and its applied declarations.
+This inventory covers Engram v3.13.0 with optional ContentFlow Lite 0.2.0
+and AI Lite 0.1.0. Engram's defaults declare managed installs. Actual
+local versions depend on the applied declarations.
 
 | Owner | Programs or entry points | Media coverage |
 | --- | --- | --- |
@@ -24,11 +23,11 @@ on the installation and its applied declarations.
 | ContentFlow audio | `contentflow media transcribe`, `synthesize` and `voice-digest`. Use separately staged whisper.cpp and eSpeak NG. | Local PCM WAV to timestamped text and local text to WAV. Native CPU execution passed for English/Korean. The synthetic Korean input still produced transcription errors. |
 | ContentFlow video | Workflow plan and `tools/probe_cpu.py` with external FFmpeg and FFprobe. | A Linux CPU fixture rendered and decoded a 15-second 1080×1920 H.264 clip with AAC tone and captions. General editing/encoding/export CLI, Studio, Windows renderer admission and automated publishing are still open. |
 | ContentFlow workflow and storage | `brief`, `workflow`, `assets`, `sources`, `outbox`, `workspace`. | Local brief/plan preview, asset and source tracking, and checkpoint/restore of review data. |
-| Local AI pack | `engram-ai ollama list-models`, `generate`, and `hindsight check-dependencies`. | Text-only Ollama generation through an existing local server and reconstruction of pinned Windows Hindsight dependencies. Full agent, database and memory service deployment remains open. |
+| Local AI pack | `engram-ai ollama list-models`, `engram-ai ollama generate`, and `engram-ai hindsight check-dependencies`. | Text generation through an existing local Ollama server. The Hindsight check inspects a separately prepared Windows venv. |
 
 Engram's [runtime declaration](../../../_sys/defaults/runtimes.json),
 [AI CLI catalog](../../../_sys/defaults/tool-catalog.v1.json) and
-[ContentFlow CLI guide](https://github.com/greatgc-flow/ContentFlow/blob/cb4921cd856331ef8eece799687e45394289c84f/development/CLI_REFERENCE.md)
+[ContentFlow CLI guide](https://github.com/greatgc-flow/ContentFlow/blob/main/development/CLI_REFERENCE.md)
 are the command and tool sources. PeerHub is a standalone integration.
 
 ## Components staged within the portable folder
@@ -36,10 +35,13 @@ are the command and tool sources. PeerHub is a standalone integration.
 | Component | Placement | Evidence and remaining checks |
 | --- | --- | --- |
 | Engram and managed Python | Engram portable ZIP and folder-local CPython and virtual environments. | Windows CI has verified local bootstrap and managed Python recovery across separate volumes. |
-| ContentFlow and Local AI | Two independently installed wheels under `SYSTEM/ContentFlow` and `SYSTEM/AI` in managed mode. Each wheel also has a standalone CLI. | Installed-wheel tests and signed test recovery are available. Production one-command installation and patching are gated on approved release inputs and the deployment transaction. |
+| ContentFlow and Local AI | Separate wheels under `_sys/ContentFlow` and `_sys/AI` in managed mode. Each wheel also has a standalone CLI. | Engram v3.13.0 installs either pack from its signed catalog and applies compatible patches through `engram update`. See the [packs guide](../../packs_guide.md). |
 | CPU OCR and speech | Stage Poppler, Tesseract and language data, whisper.cpp and its models, and eSpeak NG and its voice data in local folders. | Windows Basic User tests ran staged binaries. The eSpeak NG MSI was extracted to an administrative image used as a source layout. The wheels do not contain these engines or models. |
-| Local Ollama | Stage the standalone Windows CLI and relevant backend libraries together. Select a local model directory and run a loopback process when needed. | The Windows standalone ZIP is available upstream. Actual inference was verified on Linux CPU. Windows folder-local execution and GPU placement still require exact target evidence. See the [Ollama Windows guide](https://docs.ollama.com/windows). |
-| Hindsight, PostgreSQL and additional AI providers | Keep application-provided wheels, tools, models and data inside their assigned pack/runtime roots when that provider has a verified portable profile. | Windows Hindsight dependency reconstruction passed. The complete Hindsight/database/agent service stack and other vendor installs need their own runtime and relocation proof. |
+| Local Ollama | Stage the standalone Windows CLI and relevant backend libraries together. Select a local model directory and run a loopback process when needed. | The Windows standalone ZIP is available upstream. Actual inference was verified on Linux CPU. Windows folder-local execution and GPU placement are unverified. See the [Ollama Windows guide](https://docs.ollama.com/windows). |
+| Hindsight and PostgreSQL/pgvector | User-installed outside Engram and AI pack management. | Guidance only. Users provision the database service. |
+
+Verify remaining Windows portability cases on demand when a field report
+shows a failure. See [BL-04](../OWNER_REQUESTS.md#backlog).
 
 ## Host or Windows-level changes
 
@@ -58,7 +60,7 @@ are the command and tool sources. PeerHub is a standalone integration.
   includes its VC runtime DLLs. The media probes used hosted Windows
   images, so they cannot establish that every supported image already
   has every prerequisite. Record any installer or redistributable
-  required by an exact bundle during clean-machine qualification.
+  required by the affected bundle when investigating a field failure.
 - **WinGet, Explorer registration and Windows service registration**
   are optional host integrations. The folder-local workflow uses the
   portable ZIP and local processes. Leave integrations off when testing a

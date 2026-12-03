@@ -11,9 +11,9 @@
 
 <br/>
 
-Engram bootstraps a self-contained Windows dev environment — Python, Node.js, Git, VS Code, and a handful of CLI tools — into one portable folder, with no host-machine installs and no registry residue. `menu enable`/`menu disable` add/remove the right-click context menu; `uninstall` removes every trace, including a background helper that finishes cleanup after the process holding the folder open has exited.
+Engram installs its runtimes and CLI tools inside the portable folder. Use `menu enable` or `menu disable` to manage the optional Explorer context menu. `engram uninstall` removes Engram program files and keeps user data by default. It stops if installed or retained pack state requires recovery.
 
-> **Note on scope:** Engram used to also orchestrate AI-to-AI peer collaboration directly. That entire layer has moved to the standalone [**peerhub**](https://github.com/greatgc-flow/peerhub) package — Engram itself no longer knows what a "peer debate" or "consensus round" is. What Engram *does* still do on the AI-tooling side is install, update, and status-check third-party AI CLIs (Claude Code, Codex, etc.) as ordinary managed tools, exactly like it manages ripgrep or Node.js. PeerHub is installed, configured, discovered, and run independently; neither product requires the other.
+Engram manages vendor AI CLIs such as Claude Code and Codex. PeerHub runs separately. See [manual PeerHub setup](#ai-to-ai-collaboration--peerhub).
 
 ## What it does
 
@@ -51,7 +51,22 @@ source repository alone does not make the command installable.
 The first run will prompt to bootstrap the portable environment (Python, Node, Git, VS Code, tools) and optionally register the Explorer right-click context menu.
 
 **Upgrading an existing install:**
-Run `engram update` (or `engram update --yes`) to discover and apply updates for Engram, runtimes, and managed tools. Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. Anything that cannot be checked automatically is listed under "Not checked" — never counted as up to date. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).
+Run `engram update` (or `engram update --yes`) to check for Engram, runtime, tool and compatible installed-pack updates. Use `--without-pack` to skip packs. Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. Anything that cannot be checked automatically is listed under "Not checked" — never counted as up to date. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).
+
+## Optional app packs
+
+Engram v3.13.0 ships signed catalog sequence 2 with ContentFlow Lite 0.2.0
+and AI Lite 0.1.0. Install either pack or both from an Engram terminal.
+
+```powershell
+engram pack list
+engram pack install contentflow
+engram pack install ai
+```
+
+Engram verifies each pack ZIP against the signed catalog. See the
+[packs guide](docs/packs_guide.md) for Python prerequisites, offline setup,
+updates and removal.
 
 ## Quick start for AI agents
 
@@ -69,7 +84,10 @@ the complete reference is [`docs/cli_reference.md`](docs/cli_reference.md).
 | Group | Command | Purpose |
 |---|---|---|
 | Daily use | `engram` / `open [PATH]` | Open a workspace (the default action). First run offers to set Engram up here. |
-| | `update` | Check for and apply updates (runtimes, tools, AI CLIs, `--only python` for the embedded Python). |
+| | `update` | Check for and apply core, tool and compatible installed-pack updates. Select runtime updates with `--only`. |
+| | `python` | Manage and select local Python runtimes. |
+| | `pack` | List, install or remove optional app packs. |
+| | `media` | View local media reports and file exceptions. |
 | | `doctor [--json]` | Read-only, zero-network health report. |
 | | `menu [status\|enable\|disable\|clean]` | Manage the Explorer right-click entry. |
 | | `version` | Print the version (`--version`, `-v`). |
@@ -143,7 +161,7 @@ engram update --only nodejs,vscode
 
 ## AI-to-AI collaboration → peerhub
 
-Engram's job ends at "the AI CLI binary is installed, current, and reachable." Everything past that — inter-peer messaging, consensus rounds, quota-aware routing, governance directives — lives in the separate [**peerhub**](https://github.com/greatgc-flow/peerhub) package. Engram never installs it, pins its version, invokes it, or injects PeerHub-specific environment variables. PeerHub owns its installation, configuration, CLI discovery, and runtime state, and works without Engram:
+Install PeerHub in a separate Python environment. PeerHub and similar pip tools use manual installation and updates. See the [PeerHub guide](https://github.com/greatgc-flow/peerhub).
 
 ```bash
 pip install peerhub
