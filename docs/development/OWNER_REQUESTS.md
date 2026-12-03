@@ -4,7 +4,7 @@ Audited 2026-12-03. Source: the owner's own prompts in local Claude Code
 sessions from 2026-11-30 to 2026-12-03, checked against both repositories,
 GitHub (open issues, PRs and branches) and the handoffs. Requests made
 before 2026-11-30 in other tools are outside that audit. The earlier Local
-AI plan is recorded under [Remaining dependencies](local-ai/RESUME_HANDOFF.md#remaining-dependencies).
+AI plan is recorded under [Remaining dependencies](local-ai/RESUME_HISTORY.md#remaining-dependencies).
 Process-only instructions (language, pace, peer use, approvals) live in
 assistant memory and are not listed.
 
@@ -33,6 +33,7 @@ assistant memory and are not listed.
 | OR-19 | 12-03 | Update every component and dependency to the latest version, apply the recommendations, update README and install guides, push | DONE. Docs `2daec87`, ContentFlow `f0f08af`; dependencies #193 and ContentFlow #17; ContentFlow 0.2.1 (whisper.cpp 1.9.6 build b5907, tessdata) released; Engram v3.13.1 with signed catalog sequence 3 released (#195). Tesseract stays 5.5.3: newer releases have no Windows installer. |
 | OR-20 | 12-03 | Give users commands to install and update unmanaged pip tools themselves | DONE. [Manage pip tools yourself](../packs_guide.md#manage-pip-tools-yourself) (`bb506f8`), linked from README and ContentFlow `docs/INSTALL.md` (`38f5cf1`). Command list, not a script, so the tools stay unmanaged. |
 | OR-21 | 12-03 | Install the latest Python 3.12 to 3.15 in Engram and keep them updated | Install DONE locally: `engram python install 3.12 3.13 3.14 3.15` (3.12.16, 3.13.18, 3.14.10, 3.15.2). Default-update coverage is BL-07. |
+| OR-22 | 12-03 | Analyse token and context bloat, file root causes and prevention, remove inefficiencies | DONE. greatgc-flow/workspace-env#6, peerhub#573; connectors off and Bash output cap in settings; handoffs slimmed (history in `RESUME_HISTORY.md`, ContentFlow `WORK_HISTORY.md`). |
 
 ## Backlog
 
@@ -45,4 +46,4 @@ Owner decision 2026-12-03: pip packages that are hard to install and update (mar
 | BL-03 | Ownership of PostgreSQL/pgvector after the move to ContentFlow; Hindsight closure is not shipped | Owner decision | CLOSED (2026-12-03). Hindsight and PostgreSQL/pgvector are user-installed, with guidance only. Engram and the AI pack leave database service provisioning to the user. |
 | BL-04 | Real-use validation of ContentFlow features (scanned OCR, Korean STT, Windows Ollama) through Field report issues | Owner | OPEN. Use the features, then file reports using ContentFlow `docs/INSTALL.md` under "Report what you tried". Verify Windows portability on demand when a report shows a failure. |
 | BL-06 | Local AI Rev. 0.6 plan (WP0-WP10), including the Hermes footprint decision | Owner decision | CLOSED (2026-12-03). Superseded by the shipped Engram core and signed optional packs. |
-| BL-07 | Plain `engram update` and `--check` also patch registered extra Python series (today only `--only python-versions` does), with a `--without-python-versions` opt-out | Agent | IN PROGRESS (2026-12-03). Branch `feat/update-python-versions`; needs review, merge and release approval. |
+| BL-07 | Plain `engram update` and `--check` also patch registered extra Python series (today only `--only python-versions` does), with a `--without-python-versions` opt-out | Agent | MERGED (#196, 2026-12-03); ships in v3.13.2 (#197). |
