@@ -163,24 +163,16 @@ def test_check_engram_release_identity_and_notes(tmp_path, monkeypatch):
     from tools.winget.build_package import DEFAULT_VERSION, create_portable_archive, get_release_notes_en
 
     version = load_version_info()["version"]
-    assert version == DEFAULT_VERSION == "3.13.0"
+    assert version == DEFAULT_VERSION == "3.13.1"
     notes = get_release_notes_en(version)
     for entry in (
-        "#187",
-        "#188",
-        "#190",
-        "ContentFlow Lite 0.2.0 and AI Lite 0.1.0, signed catalog sequence 2",
-        "managed Python",
-        "pinned offline Python archive",
-        "MIGRATION_REQUIRED",
-        "retains workspace data",
+        "ContentFlow Lite 0.2.1 with AI Lite 0.1.0, signed catalog sequence 3",
+        "compatible patch",
+        "historical manifests for installed ContentFlow Lite 0.1.0 and 0.2.0",
+        "Node.js 26.14.0",
+        "VS Code 1.149.0",
     ):
         assert entry in notes
-
-    verify = notes.index("engram pack install contentflow --verify-only --from PATH")
-    remove = notes.index("engram pack remove contentflow")
-    reinstall = notes.index("engram pack install contentflow --from PATH")
-    assert verify < remove < reinstall
 
     source = tmp_path / "source"
     for name in ("engram.cmd", "_sys/core/dispatch.bat", "_sys/core/version.json"):

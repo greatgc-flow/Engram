@@ -27,14 +27,15 @@ def test_verify_repository_shipped_catalog():
     root = Path(__file__).resolve().parents[2]
     verified = verify_shipped_catalog(root, now=datetime(2026, 12, 2, tzinfo=timezone.utc))
 
-    assert verified.sequence == 2
+    assert verified.sequence == 3
     assert set(verified.candidates) == {("contentflow", "lite"), ("ai", "lite")}
     assert verified.candidates["contentflow", "lite"]["source_url"] == (
-        "https://github.com/greatgc-flow/ContentFlow/releases/download/contentflow-v0.2.0/contentflow-0.2.0.zip"
+        "https://github.com/greatgc-flow/ContentFlow/releases/download/contentflow-v0.2.1/contentflow-0.2.1.zip"
     )
     assert "5df102791022cf84bcc3d6b5092c7ee59883775a8da7fd89e38f582f9bfdd5f8" in str(verified.historical)
+    assert "886e7c1f9d2c53273646afd587e2961ccaa403b18b106bfc8c44402c5b329b60" in str(verified.historical)
     trust = json.loads((root / "defaults/packages/update-trust.json").read_text(encoding="utf-8"))
-    assert trust["minimum_sequence"] == 2
+    assert trust["minimum_sequence"] == 3
     assert verified.candidates["ai", "lite"]["source_url"] == (
         "https://github.com/greatgc-flow/ContentFlow/releases/download/ai-v0.1.0/ai-0.1.0.zip"
     )

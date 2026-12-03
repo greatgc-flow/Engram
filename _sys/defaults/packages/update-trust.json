@@ -11,17 +11,23 @@
       "publisher_key_id": "greatgc-flow-ai"
     }
   ],
-  "catalog_sha256": "4cc207706c7f0f149476c12ebbf13c378465f50b9adddc4700ca9820f0ddc4af",
+  "catalog_sha256": "b78e940314afc4500110486cd78adb9a4c2cfc46cbbde0f8987ee2588b8bfd0f",
   "installed_manifests": [
     {
       "manifest_sha256": "5df102791022cf84bcc3d6b5092c7ee59883775a8da7fd89e38f582f9bfdd5f8",
       "package_id": "contentflow",
       "profile": "lite",
       "publisher_key_id": "greatgc-flow-contentflow"
+    },
+    {
+      "manifest_sha256": "886e7c1f9d2c53273646afd587e2961ccaa403b18b106bfc8c44402c5b329b60",
+      "package_id": "contentflow",
+      "profile": "lite",
+      "publisher_key_id": "greatgc-flow-contentflow"
     }
   ],
   "key_id": "pack-primary-2026",
-  "minimum_sequence": 2,
+  "minimum_sequence": 3,
   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAcnAtl69p1LrlKiArnHtl2qwMpAesOPCuQz6WX5lCPI4=\n-----END PUBLIC KEY-----\n",
   "schema_version": "1.0",
   "valid_until": "2027-12-31T23:59:59Z",
