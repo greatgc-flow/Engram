@@ -23,7 +23,7 @@ assistant memory and are not listed.
 | OR-09 | 12-02 | ContentFlow release and a use-case install guide, standalone and inside Engram | DONE. ContentFlow `docs/INSTALL.md` and [packs guide](../packs_guide.md); use-case audit 2026-12-03 (`2272d82`, ContentFlow `ae89682`). |
 | OR-10 | 12-02 | Check that every content tool used in the private LK repository is covered by ContentFlow; guide users to report real use as issues | DONE. ContentFlow #15 (tool table, Field report form, `--version`) and #16 (tool catalog). Real-use reports pending, BL-04. |
 | OR-11 | 12-02 | Keep signing keys in a workspace folder | DONE. `engram-keys` and a verified same-disk copy (outside Git). Off-disk copy in BL-01. |
-| OR-12 | 12-02 | Add PeerHub to Engram | NOT DONE. #191 was closed under the approved v3.13.0 plan (deferred) and the train design lists it as dropped. BL-05. |
+| OR-12 | 12-02 | Add PeerHub to Engram | DROPPED (owner, 2026-12-03): pip packages that are hard to install and update, such as markitdown-gc and PeerHub, stay out of managed install and update. #191 stays closed. |
 | OR-13 | 12-02 | Add markitdown-gc and every non-overlapping tool to ContentFlow; let users install and update tools selectively | DONE. 14 catalog entries; `tools install --all/--group`, `tools update`, `remove`. pip tools are guidance only (approved plan). |
 | OR-14 | 12-02 | Minimize instructions and memory; move project context into the repositories | DONE. Two memory files; state in the handoffs. |
 | OR-15 | 12-02 | MECE design to pre-TDD (ag.neon, cx.astra), top-tier final review, then complete | DONE. [TRAIN_v3.13.0_DESIGN](optional-pack/TRAIN_v3.13.0_DESIGN.md), shipped as v3.13.0. |
@@ -33,11 +33,13 @@ assistant memory and are not listed.
 
 ## Backlog
 
+Owner decision 2026-12-03: pip packages that are hard to install and update (markitdown-gc, PeerHub, faster-whisper and similar) are excluded from managed install and update; they get install guidance only.
+
+
 | ID | Item | Owner | Next step |
 | --- | --- | --- | --- |
 | BL-01 | Off-disk signing key backup with separately recoverable passphrases (REL-3) | Owner | Copy both `.key.pem` files to external media; store each passphrase outside this Windows account. |
 | BL-02 | Remaining Windows portability evidence: ContentFlow portable install under a hosted runner and the Basic User token, on hosts without long paths or the VC++ redistributable; Windows folder-local Ollama and GPU placement | Agent | Qualify on target hosts when this becomes the release focus. |
 | BL-03 | Ownership of PostgreSQL/pgvector after the move to ContentFlow; Hindsight closure is not shipped | Owner decision | Decide whether database service provisioning stays in Engram or moves to the AI pack, then align the docs and plan the Hindsight runtime. |
 | BL-04 | Real-use validation of ContentFlow features (scanned OCR, Korean STT, Windows Ollama) through Field report issues | Owner | Use the features, then file reports using `docs/INSTALL.md` "Report what you tried". |
-| BL-05 | PeerHub as a managed Engram package (closed #191) | Owner decision | Revive in a later core release or drop. |
 | BL-06 | Local AI Rev. 0.6 work packages still PARTIAL or NOT_RUN (WP0, WP3 to WP10), including the Hermes footprint decision | Owner decision | Pick the next work package, or close the plan. |
