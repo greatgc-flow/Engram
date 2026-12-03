@@ -4,7 +4,7 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
-## [Unreleased]
+## [3.13.2] - 2026-12-03
 
 ### Changed
 
