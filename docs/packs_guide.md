@@ -48,7 +48,7 @@ engram pack list
 
 Run `engram update --check` to preview compatible patch updates. For a patch with a download URL and no verified local archive, Engram reports “archive will be downloaded on confirm.” Close the app, then run `engram update` and approve the update.
 
-For an offline pack update or a release without a download URL, verify the new ZIP and put it in the pack cache. Set `$packZip` to your ZIP and `$packCache` to the folder under your Engram installation. Engram looks up the archive by its SHA-256 filename.
+To update from a local pack ZIP, including for a release without a download URL, verify the new ZIP and put it in the pack cache. Set `$packZip` to your ZIP and `$packCache` to the folder under your Engram installation. Engram looks up the archive by its SHA-256 filename.
 
 ```powershell
 $packZip = 'C:\Downloads\contentflow-X.Y.Z.zip'
@@ -56,10 +56,10 @@ $packCache = 'C:\Engram\_sys\data\packages\artifacts'
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $packZip -ErrorAction Stop).Hash.ToLowerInvariant()
 New-Item -ItemType Directory -Force -Path $packCache | Out-Null
 Copy-Item -LiteralPath $packZip -Destination (Join-Path $packCache "$hash.zip")
-engram update
+engram update --offline
 ```
 
-Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
+`--offline` skips pack downloads. Engram can still check core and tools online. Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
 
 ### Migrate ContentFlow from 0.1.0 to 0.2.0
 
@@ -79,8 +79,10 @@ engram pack remove contentflow
 engram pack list
 ```
 
-Engram removes the launcher and keeps pack data under `<Engram root>\_sys\ContentFlow` or `<Engram root>\_sys\AI`. Workspaces and settings stored there stay in place for reinstall. Files you saved elsewhere and separately managed Ollama models stay where you put them. Removal keeps a copy of the app files for recovery, so it may leave disk space in use.
+Engram removes the launcher and keeps pack data under `<Engram root>\_sys\ContentFlow` or `<Engram root>\_sys\AI`. Workspaces and settings stored there stay in place for reinstall. Files you saved elsewhere and separately managed Ollama models stay where you put them. Removal moves program generations and venvs to `app\quarantine\<operation ID>` under the pack folder, so it may leave disk space in use.
+
+If ContentFlow 0.2.0 fails to install after `engram pack remove contentflow` succeeds, the CLI cannot restore 0.1.0. The 0.1.0 programs stay in quarantine and your data stays in the pack folder. Fix the reported error, then retry `engram pack install contentflow --from PATH` with the verified 0.2.0 ZIP.
 
 ## Recover an interrupted install
 
-Run `engram repair --resume` and check the result with `engram pack list`. An unfinished first install rolls back. If the pack is absent, retry the install. If Engram reports that recovery is still required, use `engram repair --help` for the available recovery options.
+Run `engram repair --resume` and check the result with `engram pack list`. An interrupted pack install rolls back to its state before that install. If the pack is absent or only its data remains, retry the install. If Engram reports that recovery is still required, use `engram repair --help` for the available recovery options.
