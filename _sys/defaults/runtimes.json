@@ -10,8 +10,8 @@
             "sha256": "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62"
         },
         "nodejs": {
-            "version": "26.13.1",
-            "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip",
+            "version": "26.14.0",
+            "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-win-x64.zip",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
             "strip_components": 1,
@@ -20,7 +20,7 @@
             ],
             "discovery_provider": "nodejs_lts",
             "discovery_id": "lts",
-            "sha256": "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7"
+            "sha256": "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c"
         },
         "git": {
             "version": "2.56.1.windows.2",
@@ -32,8 +32,8 @@
             "sha256": "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391"
         },
         "vscode": {
-            "version": "1.148.0",
-            "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/661626d0e72f97806550790a98fb87116c9db825/VSCode-win32-x64-1.148.0.zip",
+            "version": "1.149.0",
+            "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/fd90a6deb021003d28f232fd2199a70348aa3d28/VSCode-win32-x64-1.149.0.zip",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
             "strip_components": 0,
@@ -42,7 +42,7 @@
             ],
             "discovery_provider": "vscode_official",
             "discovery_id": "win32-x64-archive",
-            "sha256": "56ee0e1f9bd36c55c84bfc435971c9a95802a80197f7cc13c009bf686187abc7"
+            "sha256": "91bf0866248dbcfef83a948e41e5c35b9e3c22b2b94563ec5af8b8fa6fcb47db"
         },
         "pwsh": {
             "version": "7.7.0",
