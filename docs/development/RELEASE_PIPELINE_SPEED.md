@@ -152,7 +152,58 @@ Measured 2026-12-03: `pytest _sys/tests/unit -n auto --dist loadfile` on a 12-co
 | L6 | Leaked temporary folders (`engram-release-trust-*`, 42 on one day) | Short per-run `TMP`/`TEMP` under `D:\Engram2\_sys\data	emp\<run>` deleted after the run; find the caller that leaves `pack_update_catalog.py:91` folders | Windows file locks: close subprocess handles before cleanup |
 | L7 | Windows Defender scanning of temp and venv trees | Measure first; an exclusion for the scratch folder needs owner approval | Never exclude the repository or download folders |
 
-## 9. Backlog (EDGE, not in this change)
+## 9. Pre-TDD specification (ready to implement)
+
+Write each RED test first, see it fail, then the smallest GREEN change. Paths are relative to the repository root.
+
+### Slice A1: CP949 strict gate works under xdist (`_sys/tests/unit/conftest.py`)
+
+RED (`_sys/tests/unit/test_cp949_xdist_gate.py`, `pytester`, each case serial and `-n 2`):
+1. Two marked tests that pass: exit 0.
+2. A marked test skipped in its body: exit 1 with the node id in stderr.
+3. A marked test skipped by a fixture during setup: exit 1.
+4. No marked tests collected: exit 1 ("CP949 test set is empty").
+5. A marked test with a neutral name (no "cp949" in the name): counted.
+6. A worker that dies (`os._exit(3)` in a test) with `--max-worker-restart=0`: exit non-zero, never 0.
+
+GREEN: in workers, `pytest_sessionfinish` puts the marked node ids and marked skips into `config.workeroutput`. On the controller, `pytest_testnodedown(node, error)` collects them; an `error` marks the run failed. `pytest_sessionfinish` on the controller (detected by `not hasattr(config, "workerinput")` and the xdist plugin being active) applies the same rules as serial: marked-id union non-empty, every worker reported, zero marked skips. Serial runs keep today's code path.
+
+### Slice A2: no shared checkout writes and no silent hangs
+
+1. `test_winget_manifests.py` (around line 126): RED: run the test with the repository files read-only for `_sys/core/release-manifest.json` and `_sys/core/release-manifests/` (set the read-only attribute in a fixture); it must still pass. GREEN: copy the tracked inputs into `tmp_path` and call `create_portable_archive` on that copy, so the test writes nothing under the checkout.
+2. Guard test `test_suite_does_not_write_checkout.py`: after the session, `git status --porcelain` in the repository (excluding `__pycache__`) shows no change caused by the tests. Run it last via a session-finish check, or run `git status` in CI after `pytest` and fail on changes.
+3. `pytest-timeout`: the 60 s default kills a worker with `os._exit` on Windows (thread method), which xdist reports as "node down" and which hung the local run. Mark the measured slow tests (`test_pack_first_install.py::test_relocate_rebuilds_pack_venv_offline` and every test above 30 s in `--durations=30`) with `@pytest.mark.timeout(300)` and `@pytest.mark.slow`; register `slow` in the pytest config.
+4. CI and local xdist runs use `-n 4 --dist loadfile --max-worker-restart=0`, so a dead worker fails the run at once.
+5. `test_launcher_paths.py` `os.chdir`: change it to `monkeypatch.chdir`.
+6. Set `PYTHONDONTWRITEBYTECODE=1` for xdist runs: killed workers left `*.pyc.<pid>` files in `__pycache__`.
+
+Acceptance: three local runs with `-n 4` on an idle host give the same pass count as the serial run, no new skips, a clean `git status`, and no `node down`.
+
+### Slice A3: workflows
+
+1. `ci.yml`: jobs `unit` and `integration` as in S1, with `fetch-depth: 0` in both; `push` gets `paths-ignore: ["docs/development/**"]`. Update `test_doc_consistency.py:94-103` to the new layout (one `pytest` invocation, `-n 4`, always-uploaded `contract-results.xml`), RED first.
+2. Guard test: no file under `_sys/tests`, `tools`, `.github` contains `docs/development` (allowlist: this guard itself).
+3. `sandbox-gate.yml`: `build-candidate` loses `needs: ci`; `clean-room-sandbox` gets `needs: [ci, build-candidate]`; `promotion.needs` adds `ci`. RED: a workflow-structure unit test that parses the YAML and asserts these `needs` sets.
+4. Proof (lead): PR CI green with both jobs in parallel; gate `workflow_dispatch` on the branch reaches promotion's verification; a dispatch with a temporary failing test skips promotion.
+
+### Slice A4: leaked `engram-release-trust-*` folders (`_sys/core/pack_update_catalog.py:91`)
+
+RED: with `TMP` pointed at `tmp_path`, call `verify_ed25519` once on success and once with a bad signature (exception path); afterwards no `engram-release-trust-*` folder exists. If the subprocess keeps a handle, the test reproduces the leak. GREEN: wait for the verifier subprocess to exit before leaving the `with` block, and use `TemporaryDirectory(..., ignore_cleanup_errors=False)` with a bounded retry on `PermissionError`. Then delete the 42 leftover empty folders.
+
+### Slice B: `tools/release/ship.sh`
+
+RED: a bash test harness with a fake `gh` and `git` on `PATH` (recorded calls, scripted answers) covering: checks fail (stop, print job and log tail); head moved (stop); restart after merge (reads the merge SHA, does not merge again); version mismatch at the merge SHA (stop); tag exists at the same commit (continue) or another commit (stop); gate run not found within 3 minutes (stop); assets differ from the candidate (stop); local update reports another version (report, exit non-zero). GREEN: the script in S4.
+
+### Workspace items (outside this repository)
+
+| Item | Design to just before TDD | Owner |
+|---|---|---|
+| workspace-env #6: claude.ai connectors still load | `ENABLE_CLAUDEAI_MCP_SERVERS=false` is set in `settings.json` and the process, yet Claude Docs and Google Drive load. `claude-artifacts` is not a claude.ai connector (16.2k tokens if fully loaded) and needs its own switch. Steps: check the variable name and precedence for this Claude Code version; check how `claude-artifacts` is configured (plugin, `.mcp.json` or the app); disable it there; prove with `/context` in a fresh session (target: MCP rows 0, about 30k less at start). The claude.ai-synced skills (~3.3k) are an account setting | lead |
+| MarkItDown-Flow #14: release dry-run | `release.yml` gets a `workflow_dispatch` input `dry_run: true` that runs freeze, attest and verify on a candidate with every publishing step skipped. RED: a workflow test that asserts each publishing step has `if: inputs.dry_run != true`. Proof: a dispatch run with zero release writes and matching subject hashes | peer |
+| portakit #141 | Review the exact head `8d458b2` after the owner decides | astra, owner |
+| Lovely #3, portakit #25/#27/#36, MarkItDown-Flow `evidence/2.0.0` retention | Owner answers (see the session report) | owner |
+
+## 10. Backlog (EDGE, not in this change)
 
 - `engram-release-trust-*` temporary folders: 42 empty folders were left under `_sys/data/temp` on 2026-12-03 (`_sys/core/pack_update_catalog.py:91`, `TemporaryDirectory`). Find which caller leaves them and clean them up.
 - Split `integration` further only if it remains the critical path after measurement.
