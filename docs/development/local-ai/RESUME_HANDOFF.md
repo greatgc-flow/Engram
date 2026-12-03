@@ -1,11 +1,11 @@
 # Engram implementation handoff
 
-Current state: Engram v3.13.1 is released and v3.13.2 is in progress; ContentFlow 0.2.1 is the latest release. The Rev. 0.6 implementation plan is closed. See [RESUME_HISTORY.md](RESUME_HISTORY.md) for receipts and prior decisions.
+Current state: Engram v3.13.2 is released (2026-12-03); ContentFlow 0.2.1 is the latest release. The Rev. 0.6 implementation plan is closed. See [RESUME_HISTORY.md](RESUME_HISTORY.md) for receipts and prior decisions.
 
 ## Open items
 
 - BL-01 and BL-04 remain open; see [OWNER_REQUESTS.md](../OWNER_REQUESTS.md) in Engram.
-- v3.13.2 (owner approved merge and release on 2026-12-03): PR #197 bumps the version and ships #196 (default `engram update` patches registered extra Python series, BL-07). Next: when CI passes, squash-merge #197, tag `v3.13.2` on main, watch `sandbox-gate` until publish, then `engram update -y` on the local install. Script: `_sys/data/temp/wt2/ship3132.sh`.
+- Release pipeline speed (owner request 2026-12-03): design on branch `perf/release-pipeline`, `docs/development/RELEASE_PIPELINE_SPEED.md` (on that branch until merged) (cx.astra design review applied). Next: slice A (parallel CI jobs, xdist with CP949 controller aggregation, shared-write test fixes, docs-only `paths-ignore`, gate jobs without `needs: ci`), then slice B (`tools/release/ship.sh`). After a release, update the local core with `engram update -y --refresh --only engram`.
 - Token economy: see greatgc-flow/workspace-env#6 and peerhub#573. One session per deliverable; read handoffs and docs with limits.
 
 ## Standing rules
