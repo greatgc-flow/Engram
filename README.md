@@ -161,11 +161,10 @@ engram update --only nodejs,vscode
 
 ## AI-to-AI collaboration → peerhub
 
-Install PeerHub in a separate Python environment. PeerHub and similar pip tools use manual installation and updates. See the [PeerHub guide](https://github.com/greatgc-flow/peerhub).
+Install PeerHub in a separate Python environment. PeerHub and similar pip tools use manual installation and updates. [Install and update commands](docs/packs_guide.md#manage-pip-tools-yourself) · [PeerHub guide](https://github.com/greatgc-flow/peerhub)
 
-```bash
-pip install peerhub
-peerhub adapter discover   # you can run this yourself to confirm which AI CLIs Engram installed are reachable
+```powershell
+& "$HOME\pip-tools\peerhub\Scripts\peerhub.exe" adapter discover   # confirm which AI CLIs Engram installed are reachable
 ```
 
 See [peerhub's own README](https://github.com/greatgc-flow/peerhub#readme) for the full command set.

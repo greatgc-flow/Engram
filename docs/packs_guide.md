@@ -9,8 +9,8 @@ An optional app pack adds a command and has its own installation and data folder
 
 For standalone setup, media tools, models and first commands, see [Install and use ContentFlow](https://github.com/greatgc-flow/ContentFlow/blob/main/docs/INSTALL.md).
 
-Install and update MarkItDown GC, PeerHub, faster-whisper and similar pip
-packages separately. Hindsight, its Python dependencies and PostgreSQL/pgvector
+Engram does not install or update MarkItDown GC, PeerHub, faster-whisper and
+similar pip packages. Use the [manual pip tool commands](#manage-pip-tools-yourself). Hindsight, its Python dependencies and PostgreSQL/pgvector
 are also user-installed, with guidance only. The AI pack can check a separately
 prepared Hindsight environment. [AI pack setup](https://github.com/greatgc-flow/ContentFlow/blob/main/packs/ai/README.md)
 
@@ -91,3 +91,30 @@ If ContentFlow 0.2.0 fails to install after `engram pack remove contentflow` suc
 ## Recover an interrupted install
 
 Run `engram repair --resume` and check the result with `engram pack list`. An interrupted pack install rolls back to its state before that install. If the pack is absent or only its data remains, retry the install. If Engram reports that recovery is still required, use `engram repair --help` for the available recovery options.
+
+## Manage pip tools yourself
+
+Keep each pip tool in its own virtual environment in a folder you choose. Engram updates never change these environments. The commands use Engram's managed Python 3.12. If `engram python list` does not show 3.12, run `engram python install 3.12` once. Name each subfolder after its pip package, so one command can update all of them.
+
+Run these lines in an Engram PowerShell terminal to install one tool. Replace `markitdown-gc` with `peerhub`, `faster-whisper` or another package name.
+
+```powershell
+$tools = "$HOME\pip-tools"
+$name = 'markitdown-gc'
+engram python run 3.12 -- -m venv "$tools\$name"
+& "$tools\$name\Scripts\python.exe" -m pip install $name
+```
+
+Define `$tools` and `$name` again in each new terminal before running these commands.
+
+| Task | Command |
+| --- | --- |
+| Update one tool | `& "$tools\$name\Scripts\python.exe" -m pip install -U $name` |
+| Update every tool | `Get-ChildItem $tools -Directory \| ForEach-Object { & "$($_.FullName)\Scripts\python.exe" -m pip install -U $_.Name }` |
+| List available updates | `& "$tools\$name\Scripts\python.exe" -m pip list --outdated` |
+| Check dependencies | `& "$tools\$name\Scripts\python.exe" -m pip check` |
+| Pin a version | `& "$tools\$name\Scripts\python.exe" -m pip install "$name==VERSION"`, replacing `VERSION` |
+| Run its command | `& "$tools\$name\Scripts\markitdown-gc.exe" --version`, or add `$tools\$name\Scripts` to `PATH` for the session |
+| Remove | `Remove-Item -Recurse "$tools\$name"` |
+
+`pip install -U` updates the named tool and installs any dependency it newly requires. It upgrades other dependencies only when the new version needs them. If an update breaks a tool, pin the previous version. faster-whisper is a Python library with no command. Use its environment's `python.exe` for scripts that import it.
