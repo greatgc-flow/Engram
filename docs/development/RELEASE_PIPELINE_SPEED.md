@@ -205,5 +205,4 @@ RED: a bash test harness with a fake `gh` and `git` on `PATH` (recorded calls, s
 
 ## 10. Backlog (EDGE, not in this change)
 
-- `engram-release-trust-*` temporary folders: 42 empty folders were left under `_sys/data/temp` on 2026-12-03 (`_sys/core/pack_update_catalog.py:91`, `TemporaryDirectory`). Find which caller leaves them and clean them up.
 - Split `integration` further only if it remains the critical path after measurement.
