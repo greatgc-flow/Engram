@@ -30,6 +30,8 @@ assistant memory and are not listed.
 | OR-16 | 12-02 | Recursive review of the work loop; file improvements as repo issues or PRs | DONE. Filed in PeerHub (#551, #552, #557, #559, open there). |
 | OR-17 | 12-03 | Close the v3.13.0 EDGE backlog | DONE. Guides updated; CF-1 timings recorded (`path` under 2 s). |
 | OR-18 | 12-03 | Keep `engram update --offline` as a documented caveat, no code change | DONE. `143bdad`. |
+| OR-19 | 12-03 | Update every component and dependency to the latest version, apply the recommendations, update README and install guides, push | DONE. Docs `2daec87`, ContentFlow `f0f08af`; dependencies #193 and ContentFlow #17; ContentFlow 0.2.1 (whisper.cpp 1.9.6 build b5907, tessdata) released; Engram v3.13.1 with signed catalog sequence 3 released (#195). Tesseract stays 5.5.3: newer releases have no Windows installer. |
+| OR-20 | 12-03 | Give users commands to install and update unmanaged pip tools themselves | DONE. [Manage pip tools yourself](../packs_guide.md#manage-pip-tools-yourself) (`bb506f8`), linked from README and ContentFlow `docs/INSTALL.md` (`38f5cf1`). Command list, not a script, so the tools stay unmanaged. |
 
 ## Backlog
 
