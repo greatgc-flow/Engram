@@ -8,6 +8,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ### Changed
 
+- Validated runtime defaults refreshed: Node.js 26.14.0 and VS Code 1.149.0 (the refresh workflow change from #194, re-applied on a branch that runs CI).
 - Python dependencies: filelock 4.3.2 and virtualenv 21.15.14 for fresh provisioning, hypothesis 6.170.27 for development.
 
 ## [3.13.0] - 2026-12-03
