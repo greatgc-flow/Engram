@@ -1427,7 +1427,7 @@
       ],
       "license": "MPL-2.0",
       "max_bytes": 536870912,
-      "exact_bytes": null,
+      "exact_bytes": 376311808,
       "winget_blob": "2e1ff75bf84cc156ae5353ab60276b613890858e"
     },
     {

@@ -184,11 +184,33 @@ def recovery_steps(root, active):
 
 
 def apply(root, envelope, approval, *, crash_after=None):
+    if type(envelope) is not dict or set(envelope) != {"body", "digest"}:
+        raise ValueError("Invalid plan envelope")
     body = envelope["body"]
     if digest(body) != approval or envelope["digest"] != approval:
         raise Stale("Invalid approval digest")
     if body["status"] != "READY":
         raise ValueError("Resolve pending actions first")
+
+    request = body["intent"]
+    if (
+        type(request["portable_only"]) is not bool
+        or type(request["offline"]) is not bool
+        or not isinstance(request["choices"], list)
+        or not isinstance(request["requested"], list)
+        or not isinstance(request["features"], list)
+    ):
+        raise ValueError("Invalid plan input type")
+    canonical = apps_plan.intent(
+        request["requested"],
+        features=request["features"],
+        choices={item["group"]: item["selected"] for item in request["choices"]},
+        offline=request["offline"],
+        portable_only=request["portable_only"],
+        operation=request["operation"],
+    )
+    if canonical != request:
+        raise ValueError("Review a canonical plan before applying")
 
     def prepare():
         c = apps_catalog.load(root)

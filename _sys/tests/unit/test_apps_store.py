@@ -230,3 +230,22 @@ def test_real_grepwin_layout(pilot):
     c = apps_catalog.load(pilot)
     row = c["items"]["grepwin"]["variants"][0]
     assert row["bins"] == ["grepWin-x64-2.1.12_portable.exe"]
+
+
+def test_T086_host_change(pilot, monkeypatch):
+    local(pilot)
+    p = plan(pilot)
+    monkeypatch.setattr(store.platform, "node", lambda: "other-machine")
+    with pytest.raises(store.Stale):
+        store.apply(pilot, p, p["digest"])
+    assert not (pilot / "data/apps").exists()
+
+
+def test_T032_unrecognized_intent_cannot_be_approved(pilot):
+    local(pilot)
+    p = plan(pilot)
+    p["body"]["intent"]["unexpected"] = True
+    p["digest"] = apps_plan.digest(p["body"])
+    with pytest.raises(ValueError):
+        store.apply(pilot, p, p["digest"])
+    assert not (pilot / "data/apps").exists()

@@ -208,6 +208,13 @@ def resolve(c, request, facts):
                 }.get(owner, "offline owner check required")
             if c.get("overrides") and owner in ("core", "peer"):
                 detail += " / review local override"
+        elif owner == "guide":
+            if "nodejs" in needs:
+                detail = "Manual npm project with reviewed package-lock.json. Use npm ci locally and verify the CLI."
+            elif any(dep in ("py312", "py313", "py314") for dep in needs):
+                detail = "Manual pip in a separate full Python venv. Review wheel hashes, use the locked requirements and run pip check."
+            else:
+                detail = "Review the local guide and lock before installing."
         elif owner == "handoff":
             detail = (
                 "engram apps stage-system "

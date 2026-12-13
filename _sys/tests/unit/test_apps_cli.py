@@ -60,3 +60,15 @@ def test_T028_task_and_profile(capsys):
     assert selected == ["@editor", "ocr-ko", "pk.nw"]
     text = capsys.readouterr().out
     assert "pk.all-curated" in text and "pack-pair" in text and "editor" in text
+
+
+def test_T039_fresh_root_disclosure():
+    cmd = (ROOT.parent / "engram.cmd").read_text(encoding="utf-8")
+    setup = cmd.split("\n:check_setup\n")[1].split("\n:managed_python_missing\n")[0]
+    assert 'if /i "%SUBCMD%"=="apps"' in setup
+    assert "full setup" in setup and "engram apps --help" in setup
+
+
+def test_T082_manual_guides():
+    assert "pip" in cli("plan", "--add", "faster-whisper").stdout
+    assert "npm" in cli("plan", "--add", "mermaid-cli").stdout

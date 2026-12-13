@@ -232,6 +232,7 @@ if not exist "%SYS_PATH%\env\python\python.exe" (
         if errorlevel 2 exit /b 1
     )
     echo Engram is not set up.
+    if /i "%SUBCMD%"=="apps" echo Apps requires full setup including runtimes and tools. Review engram apps --help first.
     echo Run 'engram' to initialize the environment.
     exit /b 1
 )

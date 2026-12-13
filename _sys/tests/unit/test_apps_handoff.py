@@ -55,3 +55,12 @@ def test_T064_origin_restriction():
     ]:
         with pytest.raises(ValueError):
             apps_artifact.check_url(url, True)
+
+
+def test_T054_exact_size_for_each_installer():
+    c = apps_catalog.load(Path(__file__).resolve().parents[2])
+    assert {k: v["exact_bytes"] for k, v in handoff.candidates(c).items()} == {
+        "espeak-ng": 12765862,
+        "tesseract": 26573224,
+        "libreoffice": 376311808,
+    }
