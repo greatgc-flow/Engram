@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from core.apps_catalog import valid_id
+from core.apps_catalog import installer_pin, valid_id
 
 
 def digest(value):
@@ -226,6 +226,8 @@ def resolve(c, request, facts):
                 detail = "Manual pip in a separate full Python venv. Review wheel hashes, use the locked requirements and run pip check."
             else:
                 detail = "Review the local guide and lock before installing."
+        elif owner == "handoff" and not installer_pin(v):
+            detail = "Manual review only. Missing installer identity or digest."
         elif owner == "handoff":
             detail = (
                 "engram apps stage-system "
@@ -235,6 +237,8 @@ def resolve(c, request, facts):
             )
         else:
             detail = item.get("guard") or "manual review required"
+        if key == "notepad++" and op in ("rollback", "update"):
+            detail += " / close the editor first. Carry settings and retain extra plugins in the previous directory for review."
         work = op in ("install", "update", "stage")
         actions.append(
             {

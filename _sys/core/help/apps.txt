@@ -4,6 +4,7 @@ Usage: engram apps [--update]
        engram apps list [--category NAME] [--json]
        engram apps why ID
        engram apps plan --add ID [--offline] [--write-plan FILE]
+       engram apps plan --profile FILE [--offline]
        engram apps plan --feature NAME [--choose GROUP=ID]
        engram apps plan --add ID [--update | --rollback | --remove]
        engram apps apply --plan FILE --approve DIGEST
@@ -32,6 +33,8 @@ Options:
   --update           Preview a pin change (default install).
   --rollback         Preview prior generation (default off).
   --remove           Preview detach (default off).
+  --profile FILE     Replan saved IDs and options (default none).
+  --save-profile FILE  Save selection only to a new file (default none).
   --write-plan FILE  Export to a new file (default stdout only).
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).

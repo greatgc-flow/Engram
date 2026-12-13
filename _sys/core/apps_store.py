@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import tempfile
 from datetime import UTC
@@ -33,6 +34,35 @@ def _folder(root, key, ref):
     return _plain(root, "data/apps/programs/" + apps_catalog.valid_id(key) + "/" + ref)
 
 
+EDITOR = "notepad++"
+SETTINGS = {"config.xml", "session.xml", "shortcuts.xml"}
+
+
+def _directory(root, key, row):
+    return _folder(root, key, row.get("generation", row["ref"]))
+
+
+def _settings(folder):
+    result = {}
+    for name in SETTINGS:
+        path = _plain(folder, name)
+        if path.exists():
+            if not path.is_file():
+                raise ValueError("Unexpected settings directory")
+            result[name] = artifact.hashed(path)
+    return result
+
+
+def _carry(source, target, expected):
+    if _settings(source) != expected:
+        raise Stale("Settings changed during review")
+    for name, checksum in expected.items():
+        dest = _plain(target, name)
+        shutil.copyfile(_plain(source, name), dest)
+        if artifact.hashed(dest) != checksum:
+            raise Stale("Settings changed during copy")
+
+
 def _entry(folder, record):
     parts = artifact.parts(record["entry"])
     return _plain(folder, "/".join(parts))
@@ -42,6 +72,8 @@ def _verify(folder, record):
     if not folder.is_dir():
         raise ValueError("Missing generation")
     for name, expected in record["members"].items():
+        if folder.parent.name == EDITOR and name in SETTINGS:
+            continue
         target = _entry(folder, {"entry": name})
         if not target.is_file() or artifact.hashed(target) != expected:
             raise ValueError("Installed files changed. Review before switching.")
@@ -56,14 +88,14 @@ def location(root, key):
     row = _state(root).get(key)
     if not row:
         raise ValueError("No active file-owned installation")
-    return _verify(_folder(root, key, row["ref"]), row)
+    return _verify(_directory(root, key, row), row)
 
 
 def observe(root, c):
     registry = _state(root)
     installed, cached, prior = {}, [], {}
     for key, row in registry.items():
-        _verify(_folder(root, key, row["ref"]), row)
+        _verify(_directory(root, key, row), row)
         installed[key] = row["ref"]
         if row.get("previous"):
             prior[key] = row["previous"]["ref"]
@@ -86,6 +118,9 @@ def observe(root, c):
                 artifact.verify(path, v)
                 cached.append(digest(v))
     return {
+        "editor_settings": _settings(_directory(root, EDITOR, registry[EDITOR]))
+        if EDITOR in registry
+        else {},
         "root": digest(str(root.resolve())),
         "host": digest(platform.node()),
         "installed": installed,
@@ -100,12 +135,35 @@ def _untracked(folder, row):
     for path in folder.rglob("*"):
         relative = path.relative_to(folder).as_posix()
         if _plain(folder, relative).is_file() and relative not in row["members"]:
+            if folder.parent.name == EDITOR and (
+                relative in SETTINGS or relative.casefold().startswith("plugins/")
+            ):
+                continue
             raise ValueError("Review untracked user files before changing generations")
 
 
-def _stage(root, key, v, offline, after, catalog):
+def _editor_rollback(root, row, current, settings):
+    source = _directory(root, EDITOR, row)
+    _verify(source, row)
+    target = _folder(root, EDITOR, secrets.token_hex(32))
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        new = Path(tmp) / "new"
+        new.mkdir()
+        for member in row["members"]:
+            if member not in SETTINGS:
+                dest = _plain(new, member)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(_plain(source, member), dest)
+        _carry(current, new, settings)
+        new.rename(target)
+    restored = dict(row, generation=target.name)
+    _verify(target, restored)
+    return restored
+
+
+def _stage(root, key, v, offline, after, catalog, settings):
     ref = digest(v)
-    target = _folder(root, key, ref)
+    target = _folder(root, key, secrets.token_hex(32) if key == EDITOR else ref)
     payload = artifact.acquire(root, v, offline)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -136,6 +194,12 @@ def _stage(root, key, v, offline, after, catalog):
                 raise ValueError("Missing or ambiguous program file " + name)
             bins.append(hits[0])
         row = {"ref": ref, "pin": v["pin"], "entry": bins[0], "members": members}
+        if key == EDITOR:
+            if row["entry"].casefold() != "notepad++.exe":
+                raise ValueError("Review changed editor layout")
+            row["generation"] = target.name
+            if key in after:
+                _carry(_directory(root, key, after[key]), folder, settings)
         if not target.exists():
             folder.rename(target)
         _verify(target, row)
@@ -160,8 +224,21 @@ def _publish(root, old, new):
         os.replace(stage, path)
 
 
-def _steps(root):
+def _steps(root, preflight=True):
+    def check(ctx):
+        if ctx.intent["binding"] != digest([str(root.resolve()), platform.node()]):
+            raise Stale("Review the original host and root before recovery")
+        probe(ctx)
+
     def switch(ctx):
+        if preflight:
+            check(ctx)
+            if _state(root) == ctx.intent["before"] and "settings" in ctx.intent:
+                row = ctx.intent["before"][EDITOR]
+                if _settings(_directory(root, EDITOR, row)) != ctx.intent["settings"]:
+                    raise Stale(
+                        "Editor settings changed. Close the editor and review again."
+                    )
         _publish(root, ctx.intent["before"], ctx.intent["after"])
 
     def undo(ctx):
@@ -169,9 +246,10 @@ def _steps(root):
 
     def probe(ctx):
         for key, row in ctx.intent["after"].items():
-            _verify(_folder(root, key, row["ref"]), row)
+            _verify(_directory(root, key, row), row)
 
-    return [
+    checks = [env_ops.Step("apps-preflight", check)] if preflight else []
+    return checks + [
         env_ops.Step("apps-switch", switch, undo=undo),
         env_ops.Step("apps-verify", probe),
     ]
@@ -180,7 +258,12 @@ def _steps(root):
 def recovery_steps(root, active):
     if active["kind"] != KIND:
         raise env_ops.JournalError("Not an app transaction")
-    return _steps(root)
+    intent = active["intent"]
+    if "binding" in intent and intent["binding"] != digest(
+        [str(root.resolve()), platform.node()]
+    ):
+        raise env_ops.JournalError("Restore the original host and root before recovery")
+    return _steps(root, "binding" in intent)
 
 
 def apply(root, envelope, approval, *, crash_after=None):
@@ -214,7 +297,10 @@ def apply(root, envelope, approval, *, crash_after=None):
 
     def prepare():
         c = apps_catalog.load(root)
-        facts = observe(root, c)
+        try:
+            facts = observe(root, c)
+        except (OSError, ValueError) as exc:
+            raise Stale("Local files changed. Review again.") from exc
         fresh = apps_plan.resolve(c, body["intent"], facts)
         if digest(fresh) != approval:
             raise Stale("Stale plan. Review again.")
@@ -235,16 +321,33 @@ def apply(root, envelope, approval, *, crash_after=None):
             if action["owner"] != "file":
                 raise ValueError("Action owned by another adapter")
             if key in before:
-                _untracked(_folder(root, key, before[key]["ref"]), before[key])
+                _untracked(_directory(root, key, before[key]), before[key])
             if op == "remove":
                 after.pop(key)
                 continue
             if op == "rollback":
                 row = dict(before[key]["previous"])
-                _verify(_folder(root, key, row["ref"]), row)
+                if key == EDITOR:
+                    row = _editor_rollback(
+                        root,
+                        row,
+                        _directory(root, key, before[key]),
+                        facts["editor_settings"],
+                    )
+                else:
+                    _verify(_directory(root, key, row), row)
+                    _untracked(_directory(root, key, row), row)
             elif op in ("install", "update"):
                 v = c["items"][key]["variants"][0]
-                row = _stage(root, key, v, body["intent"]["offline"], after, c)
+                row = _stage(
+                    root,
+                    key,
+                    v,
+                    body["intent"]["offline"],
+                    after,
+                    c,
+                    facts["editor_settings"],
+                )
             else:
                 raise ValueError("Unsupported file action")
             if key in before:
@@ -252,8 +355,17 @@ def apply(root, envelope, approval, *, crash_after=None):
                     k: v for k, v in before[key].items() if k != "previous"
                 }
             after[key] = row
-        return {"before": before, "after": after}
+        intent = {
+            "before": before,
+            "after": after,
+            "binding": digest([str(root.resolve()), platform.node()]),
+        }
+        if EDITOR in before and before[EDITOR] != after.get(EDITOR):
+            intent["settings"] = facts["editor_settings"]
+        return intent
 
+    if env_ops.active_journal(root):
+        raise Stale("Pending operation. Run engram repair before applying.")
     if not any(x["operation"] != "retain" for x in body["actions"]):
         if env_ops.active_journal(root) or prepare()["before"] != _state(root):
             raise Stale("State changed")

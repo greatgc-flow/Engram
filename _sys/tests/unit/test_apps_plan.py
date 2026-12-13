@@ -186,3 +186,18 @@ def test_T072_language_with_existing_english(c):
         next(row for row in p["actions"] if row["id"] == "tessdata-kor")["operation"]
         == "install"
     )
+
+
+def test_T024_pack_pair_existing_runtimes(c):
+    facts = {
+        "runtimes": {
+            k: {"version": ver, "ref": plan.digest(ver)}
+            for k, ver in [("py314", "3.14.10"), ("py312", "3.12.16")]
+        }
+    }
+    p = plan.resolve(c, plan.intent(features=["pack-pair"]), facts)
+    assert [
+        (row["id"], row["operation"])
+        for row in p["actions"]
+        if row["owner"] == "python"
+    ] == [("py312", "retain")]

@@ -15,7 +15,7 @@ def candidates(c):
     return {
         x["id"]: x["variants"][0]
         for x in c["items"].values()
-        if x["owner"] == "handoff" and x["variants"][0].get("winget_blob")
+        if x["owner"] == "handoff" and apps_catalog.installer_pin(x["variants"][0])
     }
 
 

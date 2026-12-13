@@ -5,6 +5,18 @@ import re
 from pathlib import Path
 
 
+def installer_pin(v):
+    return bool(
+        re.fullmatch(r"[0-9a-f]{40}", v.get("winget_blob") or "")
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", v.get("integrity") or "")
+        and re.fullmatch(
+            r"https://[^?#]+/[^/?#]+[.](exe|msi)", v.get("origin") or "", re.IGNORECASE
+        )
+        and type(v.get("exact_bytes")) is int
+        and 0 < v["exact_bytes"] <= v["max_bytes"]
+    )
+
+
 def valid_id(value):
     if not isinstance(value, str) or not re.fullmatch(
         r"[a-z0-9][a-z0-9+._-]{0,79}", value

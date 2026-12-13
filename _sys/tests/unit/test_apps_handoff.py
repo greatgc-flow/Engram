@@ -64,3 +64,53 @@ def test_T054_exact_size_for_each_installer():
         "tesseract": 26573224,
         "libreoffice": 376311808,
     }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"integrity": "TBD"},
+        {"origin": "https://github.com/example/"},
+        {"exact_bytes": None},
+        {"winget_blob": "TBD"},
+    ],
+)
+def test_T053_bad_handoff_is_guide_only(fields):
+    from core import apps_plan
+
+    c = apps_catalog.load(Path(__file__).resolve().parents[2])
+    c["items"]["tesseract"]["variants"][0].update(fields)
+    assert "tesseract" not in handoff.candidates(c)
+    row = apps_plan.resolve(c, apps_plan.intent(["tesseract"]), {})["actions"][0]
+    assert row["operation"] == "guide" and "stage-system" not in row["reason"]
+
+
+def test_T054_staged_receipt_only(tmp_path, monkeypatch, capsys):
+    import json
+    import shutil
+    import subprocess
+
+    from core import apps_cli
+
+    root = tmp_path / "_sys"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    p = root / "defaults/apps.json"
+    raw = apps_catalog.read(p)
+    v = next(v for v in raw["records"] if v["id"] == "espeak-ng")
+    src = tmp_path / "fixture.msi"
+    src.write_bytes(b"fixture")
+    v.update(
+        integrity="sha256:" + hashlib.sha256(src.read_bytes()).hexdigest(),
+        exact_bytes=7,
+    )
+    p.write_text(json.dumps(raw))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("process"))
+    assert (
+        apps_cli._main(
+            root, ["stage-system", "espeak-ng", "--offline", "--from", str(src)]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "STAGED"
+    assert Path(result["path"]).read_bytes() == src.read_bytes()

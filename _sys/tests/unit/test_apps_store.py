@@ -255,3 +255,202 @@ def test_T032_unrecognized_intent_cannot_be_approved(pilot):
     with pytest.raises(ValueError):
         store.apply(pilot, p, p["digest"])
     assert not (pilot / "data/apps").exists()
+
+
+def editor(root, pin=None, operation="install", preview=False):
+    import json
+
+    if pin:
+        path = root / "defaults/apps.json"
+        c = apps_catalog.read(path)
+        v = next(x for x in c["records"] if x["id"] == "notepad++")
+        files = [("notepad++.exe", pin.encode()), ("config.xml", b"factory")]
+        if pin == "2":
+            files.append(("plugins/new/new.dll", b"vendor"))
+        data = packed(files)
+        h = hashlib.sha256(data).hexdigest()
+        v.update(pin=pin, integrity="sha256:" + h, max_bytes=8192)
+        path.write_text(json.dumps(c))
+        cache = root / "data/setup-files/apps" / h
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(data)
+    c = apps_catalog.load(root)
+    body = apps_plan.resolve(
+        c,
+        apps_plan.intent(["notepad++"], offline=True, operation=operation),
+        store.observe(root, c),
+    )
+    p = {"body": body, "digest": apps_plan.digest(body)}
+    if preview:
+        return p
+    store.apply(root, p, p["digest"])
+    return store.location(root, "notepad++").parent
+
+
+def test_T044_vendor_wins_and_extras_stay_in_old_tree(pilot):
+    old = editor(pilot, "1")
+    for name in (
+        "config.xml",
+        "session.xml",
+        "shortcuts.xml",
+        "plugins/new/new.dll",
+        "plugins/extra/x.dll",
+    ):
+        f = old / name
+        f.parent.mkdir(exist_ok=True, parents=True)
+        f.write_bytes(b"personal")
+    new = editor(pilot, "2", "update")
+    for name in ("config.xml", "session.xml", "shortcuts.xml"):
+        assert (new / name).read_bytes() == b"personal"
+    assert (new / "plugins/new/new.dll").read_bytes() == b"vendor"
+    assert not (new / "plugins/extra/x.dll").exists()
+    assert (old / "plugins/extra/x.dll").read_bytes() == b"personal"
+
+
+def test_T052_rollback_preserves_current_settings(pilot):
+    old = editor(pilot, "1")
+    new = editor(pilot, "2", "update")
+    (new / "config.xml").write_bytes(b"recent")
+    restored = editor(pilot, operation="rollback")
+    assert (restored / "notepad++.exe").read_bytes() == b"1"
+    assert (restored / "config.xml").read_bytes() == b"recent"
+    assert (old / "config.xml").read_bytes() == b"factory"
+    assert not (restored / "plugins/new/new.dll").exists()
+
+
+def test_T032_changed_settings_invalidate_review(pilot):
+    first = editor(pilot, "1")
+    p = editor(pilot, "2", "update", True)
+    (first / "session.xml").write_bytes(b"changed")
+    with pytest.raises(store.Stale):
+        store.apply(pilot, p, p["digest"])
+    assert store.location(pilot, "notepad++").parent == first
+
+
+def test_T063_hash_drift_never_goes_online(pilot, monkeypatch):
+    import urllib.request
+
+    payload = local(pilot)
+    p = plan(pilot)
+    payload.write_bytes(b"modified")
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *a: pytest.fail("network")
+    )
+    with pytest.raises(store.Stale):
+        store.apply(pilot, p, p["digest"])
+    assert not (pilot / "data/apps").exists()
+
+
+def test_T043_changed_extractor_is_never_run(tmp_path, monkeypatch):
+    from core import apps_artifact as artifact
+
+    exe = tmp_path / "7zr.exe"
+    archive = tmp_path / "sfx"
+    archive.write_bytes(b"ok")
+    exe.write_bytes(b"drift")
+    v = {
+        "id": "7zip",
+        "pin": "1",
+        "integrity": "sha256:" + hashlib.sha256(b"ok").hexdigest(),
+    }
+    monkeypatch.setattr(
+        artifact, "run_extractor", lambda *a, **kw: pytest.fail("execution")
+    )
+    with pytest.raises(ValueError, match="digest"):
+        artifact.unpack_7zip(archive, tmp_path, v, exe, dict(v, id="7zr"))
+
+
+@pytest.mark.parametrize("point", ["apps-preflight", "apps-switch"])
+def test_T048_resume_at_switch(pilot, point):
+    local(pilot)
+    with pytest.raises(env_ops.SimulatedCrash):
+        install(pilot, crash_after=point)
+    assert (pilot / store.STATE).exists() == (point == "apps-switch")
+    result = env_ops.resume(pilot, lambda active: store.recovery_steps(pilot, active))
+    assert result["phase"] == "COMMITTED"
+    assert store.location(pilot, "pandoc").read_bytes() == b"first"
+    assert install(pilot)["status"] == "unchanged"
+
+
+def test_T040_pending_legacy_journal(pilot, monkeypatch):
+    local(pilot)
+    p = plan(pilot)
+    monkeypatch.setattr(env_ops, "active_journal", lambda root: {"op_id": "ongoing"})
+    monkeypatch.setattr(env_ops, "execute", lambda *a, **k: pytest.fail("nested lock"))
+    with pytest.raises(ValueError, match="repair"):
+        store.apply(pilot, p, p["digest"])
+
+
+def test_T089_offline_subset(pilot, monkeypatch):
+    import urllib.request
+
+    local(pilot)
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *a: pytest.fail("network")
+    )
+    c = apps_catalog.load(pilot)
+    facts = store.observe(pilot, c)
+    body = apps_plan.resolve(
+        c, apps_plan.intent(["pandoc", "tesseract"], offline=True), facts
+    )
+    sub = apps_plan.file_subset(c, body, facts)
+    assert sub["intent"]["offline"]
+    h = apps_plan.digest(sub)
+    with pytest.raises(store.Stale):
+        store.apply(pilot, {"body": sub, "digest": h}, apps_plan.digest(body))
+    store.apply(pilot, {"body": sub, "digest": h}, h)
+    assert set(apps_catalog.read(pilot / store.STATE)) == {"pandoc"}
+    assert not (pilot / "data/setup-files/system").exists()
+
+
+def test_T042_link_rejected(pilot):
+    import stat
+
+    link = zipfile.ZipInfo("link")
+    link.create_system = 3
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    local(pilot, files=[("pandoc.exe", b"ok"), (link, b"target")])
+    with pytest.raises(ValueError, match="archive member"):
+        install(pilot)
+    assert not list((pilot / "data/apps/programs/pandoc").iterdir())
+
+
+def test_T032_catalog_change(pilot):
+    import json
+
+    local(pilot)
+    approved = plan(pilot)
+    path = pilot / "defaults/apps.json"
+    c = apps_catalog.read(path)
+    next(v for v in c["records"] if v["id"] == "pandoc")["pin"] = "other"
+    path.write_text(json.dumps(c))
+    with pytest.raises(store.Stale):
+        store.apply(pilot, approved, approved["digest"])
+    assert not (pilot / "data/apps").exists()
+
+
+def test_T048_reject_swapped_host_after_switch(pilot, monkeypatch):
+    local(pilot)
+    with pytest.raises(env_ops.SimulatedCrash):
+        install(pilot, crash_after="apps-switch")
+    monkeypatch.setattr(store.platform, "node", lambda: "replacement")
+    with pytest.raises(env_ops.JournalError, match="host"):
+        env_ops.resume(pilot, lambda active: store.recovery_steps(pilot, active))
+
+
+def test_T034_readonly_preview(pilot, monkeypatch, capsys):
+    import sys
+    import urllib.request
+
+    from core import apps_cli
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected write or network")
+
+    monkeypatch.setattr(urllib.request, "build_opener", forbidden)
+    monkeypatch.setattr(Path, "mkdir", forbidden)
+    monkeypatch.setattr(env_ops, "execute", forbidden)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    assert apps_cli._main(pilot, ["plan", "--add", "pandoc"]) == 0
+    assert "READY" in capsys.readouterr().out
+    assert not (pilot / "data").exists()

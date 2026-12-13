@@ -72,3 +72,28 @@ def test_T039_fresh_root_disclosure():
 def test_T082_manual_guides():
     assert "pip" in cli("plan", "--add", "faster-whisper").stdout
     assert "npm" in cli("plan", "--add", "mermaid-cli").stdout
+
+
+def test_T088_portable_profile(tmp_path):
+    file = tmp_path / "demo.json"
+    out = cli(
+        "plan",
+        "--add",
+        "@editor",
+        "--choose",
+        "editor=notepad++",
+        "--offline",
+        "--save-profile",
+        str(file),
+        "--json",
+    )
+    assert out.returncode == 6, out
+    data = json.loads(file.read_bytes())
+    assert set(data) == {"requested", "features", "choices", "portable_only", "offline"}
+    assert data["choices"] == [{"group": "editor", "selected": "notepad++"}]
+    reloaded = cli("plan", "--profile", str(file), "--json")
+    assert json.loads(out.stdout) == json.loads(reloaded.stdout)
+    data.update(token="redacted", path="C:/outside")
+    file.write_text(json.dumps(data))
+    assert cli("plan", "--profile", str(file)).returncode != 0
+    assert cli("apply", "--profile", str(file)).returncode != 0

@@ -25,7 +25,15 @@ def _parser():
         mode.add_argument("--" + opt, action="store_true")
     for opt in ("json", "offline", "portable-only"):
         p.add_argument("--" + opt, action="store_true")
-    for opt in ("category", "overlay", "write-plan", "plan", "approve"):
+    for opt in (
+        "category",
+        "overlay",
+        "save-profile",
+        "profile",
+        "write-plan",
+        "plan",
+        "approve",
+    ):
         p.add_argument("--" + opt)
     return p
 
@@ -102,9 +110,42 @@ def _print_plan(body):
     print("Approval digest:", apps_plan.digest(body))
 
 
+PROFILE_FIELDS = ("requested", "features", "choices", "portable_only", "offline")
+
+
+def _load_selection(a):
+    doc = apps_catalog.read(_path(a.profile))
+    if not isinstance(doc, dict) or set(doc) != set(PROFILE_FIELDS):
+        raise ValueError("Invalid selection profile")
+    for name in ("requested", "features", "choices"):
+        if not isinstance(doc[name], list):
+            raise TypeError("Invalid profile list")
+    for name in ("portable_only", "offline"):
+        if type(doc[name]) is not bool:
+            raise ValueError("Invalid profile switch")
+        setattr(a, name, getattr(a, name) or doc[name])
+    a.add = [apps_catalog.valid_id(key) for key in doc["requested"]]
+    a.feature = [apps_catalog.valid_id(key) for key in doc["features"]]
+    for item in doc["choices"]:
+        if not isinstance(item, dict) or item.keys() != {"group", "selected"}:
+            raise ValueError("Invalid profile choice")
+        a.choose.append(
+            apps_catalog.valid_id(item["group"])
+            + "="
+            + apps_catalog.valid_id(item["selected"])
+        )
+
+
 def _main(root, args):
     parser = _parser()
     a = parser.parse_args(args)
+    if a.profile or a.save_profile:
+        if a.action != "plan" or a.remove or a.rollback or a.overlay:
+            parser.error("Profiles require a public selection plan")
+        if a.profile:
+            if a.add or a.choose or a.feature:
+                parser.error("Use one selection source")
+            _load_selection(a)
     if (a.action != "plan" and (a.remove or a.rollback)) or (
         a.update and a.action not in (None, "plan")
     ):
@@ -284,6 +325,9 @@ def _main(root, args):
                 return 0
             body = subset
     envelope = {"body": body, "digest": apps_plan.digest(body)}
+    if a.save_profile:
+        with _path(a.save_profile).open("x", encoding="utf-8") as stream:
+            json.dump({k: request[k] for k in PROFILE_FIELDS}, stream, indent=2)
     if a.write_plan:
         with _path(a.write_plan).open("x", encoding="utf-8") as f:
             json.dump(envelope, f, indent=2)

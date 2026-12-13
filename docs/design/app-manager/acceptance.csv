@@ -22,7 +22,7 @@ T020,R05,W1,faster-whisper chosen for native stt,resolve,reject substitution and
 T021,R05,W1,both editors present,switch interactive default,retain both and alter only selected profile,NOT_RUN,
 T022,R05,W1,pinned CLI jq and user picks dasel,resolve,preserve jq command requirement,PASS,_sys/tests/unit/test_apps_plan.py
 T023,R06,W1,only embedded 3.15 available,plan contentflow,add managed py312 and keep bootstrap unchanged,PASS,_sys/tests/unit/test_apps_plan.py
-T024,R06,W1,py314 and py312 already installed,plan pack pair,reuse managed compatible series without duplicate provisioning,NOT_RUN,
+T024,R06,W1,py314 and py312 already installed,plan pack pair,reuse managed compatible series without duplicate provisioning,PASS,_sys/tests/unit/test_apps_plan.py
 T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus reviewed lock,NOT_RUN,
 T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,NOT_RUN,
 T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,NOT_RUN,
@@ -30,7 +30,7 @@ T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and ro
 T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,NOT_RUN,
 T030,R07,W2,piped stdin or no color,open selector,line/JSON guidance and zero implicit approval,PASS,_sys/tests/unit/test_apps_cli.py
 T031,R07,W2,mixed set with repeated Escape,go back then cancel,"retain edits until cancel, no side effects",NOT_RUN,
-T032,R08,W2,catalog or selected binary changes after plan,apply,STALE_PLAN before mutation,NOT_RUN,
+T032,R08,W2,catalog or selected binary changes after plan,apply,STALE_PLAN before mutation,PASS,_sys/tests/unit/test_apps_store.py
 T033,R08,W2,different host or root,apply old token,reject and re-plan,PASS,_sys/tests/unit/test_apps_store.py
 T034,R08,W2,read-only filesystem,preview to stdout,no locks downloads or state writes,NOT_RUN,
 T035,R08,W2,no space for staged tree plus rollback,apply,block before download with byte shortfall,PASS,_sys/tests/unit/test_apps_store.py
@@ -38,21 +38,21 @@ T036,R09,W3,existing legacy tool and imported copy,update,one active owner with 
 T037,R09,W3,SQLite SHA3 and agy SHA512,validate,use declared algorithm without downgrade,NOT_RUN,
 T038,R09,W3,npm peer integrity unavailable or changed,apply,"no blind install, direct user to reviewed legacy operation",NOT_RUN,
 T039,R09,W3,bootstrap incomplete,open apps,report bootstrap scope before any setup,NOT_RUN,
-T040,R09,W3,active legacy journal,apply,BUSY or recovery guidance without nested lock,NOT_RUN,
+T040,R09,W3,active legacy journal,apply,BUSY or recovery guidance without nested lock,PASS,_sys/tests/unit/test_apps_store.py
 T041,R10,W3,"portable ZIP contains absolute, parent, ADS, device or case collision",extract,reject whole archive with active tree intact,PASS,_sys/tests/unit/test_apps_store.py
-T042,R10,W3,"excess expansion, reparse point or unexpected member",stage,abort and quarantine owned staging only,NOT_RUN,
-T043,R10,W3,7zr hash drift,stage SFX,refuse before extraction and never execute SFX,NOT_RUN,
-T044,R10,W3,Notepad++ user settings and vendor plugin collision,upgrade,"preserve settings, vendor binary wins, extra plugin quarantined for compatibility review",NOT_RUN,
+T042,R10,W3,"excess expansion, reparse point or unexpected member",stage,abort and quarantine owned staging only,PASS,_sys/tests/unit/test_apps_store.py
+T043,R10,W3,7zr hash drift,stage SFX,refuse before extraction and never execute SFX,PASS,_sys/tests/unit/test_apps_store.py
+T044,R10,W3,Notepad++ user settings and vendor plugin collision,upgrade,"preserve settings, vendor binary wins, extra plugin quarantined for compatibility review",PASS,_sys/tests/unit/test_apps_store.py
 T045,R10,W3,"WinMerge settings, Everything bookmarks and VS Code data",upgrade,preserve all declared mutable files and verify hashes,NOT_RUN,
 T046,R10,W3,missing plugin ABI or main DLL,install add-on,keep previous host working,NOT_RUN,
 T047,R11,W3,same content verified twice,reapply,second run zero downloads and activations,PASS,_sys/tests/unit/test_apps_store.py
-T048,R11,W3,interruption before and after pointer swap,resume,deterministic old or verified new generation once,NOT_RUN,
+T048,R11,W3,interruption before and after pointer swap,resume,deterministic old or verified new generation once,PASS,_sys/tests/unit/test_apps_store.py
 T049,R11,W3,failed smoke or locked exe,update,"old active retained, report retry and no force kill",NOT_RUN,
 T050,R11,W3,volume removed during commit,restart,wait for matching root identity then recover,NOT_RUN,
 T051,R11,W3,shared Python in use,remove,block with dependent list,NOT_RUN,
-T052,R11,W3,changed user data after activation,rollback,preserve newer user files and revert only program,NOT_RUN,
-T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",NOT_RUN,
-T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,NOT_RUN,
+T052,R11,W3,changed user data after activation,rollback,preserve newer user files and revert only program,PASS,_sys/tests/unit/test_apps_store.py
+T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",PASS,_sys/tests/unit/test_apps_handoff.py
+T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,PASS,_sys/tests/unit/test_apps_handoff.py
 T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,NOT_RUN,
 T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,NOT_RUN,
 T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,NOT_RUN,
@@ -61,7 +61,7 @@ T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and depe
 T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",NOT_RUN,
 T061,R12,W4,external product selected for removal,apply,detach binding only,NOT_RUN,
 T062,R13,W4,offline missing artifacts across owners,plan,list all misses without any network attempt,NOT_RUN,
-T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,NOT_RUN,
+T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,PASS,_sys/tests/unit/test_apps_store.py
 T064,R13,W4,redirect outside admitted path or HTTPS,fetch,reject before body is used,NOT_RUN,
 T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed without changing installed state,NOT_RUN,
 T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,NOT_RUN,
@@ -86,8 +86,8 @@ T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness cl
 T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,NOT_RUN,
 T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and all tickets,NOT_RUN,
 T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,NOT_RUN,
-T088,R17,W6,profile with user paths or tokens,export,serialize IDs and options only,NOT_RUN,
-T089,R17,W6,system install queued while offline,apply portable subset,only explicitly independent subset proceeds,NOT_RUN,
+T088,R17,W6,profile with user paths or tokens,export,serialize IDs and options only,PASS,_sys/tests/unit/test_apps_cli.py
+T089,R17,W6,system install queued while offline,apply portable subset,only explicitly independent subset proceeds,PASS,_sys/tests/unit/test_apps_store.py
 T090,R18,W6,old URL policy with Engram release URL,check fixtures,reject until bridge validator ships,NOT_RUN,
 T091,R18,W6,new URL outside exact allowed repository,validate,reject even after bridge release,PASS,_sys/tests/unit/test_apps_bridge.py
 T092,R18,W6,Aegis raw URL unavailable,test migration,verify replacement ZIP and matching digest,PASS,_sys/tests/unit/test_apps_sources.py
