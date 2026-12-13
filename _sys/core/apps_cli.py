@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 from core import apps_catalog, apps_plan, apps_store, cli_help
@@ -35,6 +36,7 @@ def _alternatives(c, key):
 
 def select(c, ask=input):
     keys, chosen, query, page = sorted(c["items"]), set(), "", 0
+    tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
     while True:
         visible = [
             k for k in keys if query in (k + " " + c["items"][k]["category"]).lower()
@@ -53,11 +55,17 @@ def select(c, ask=input):
                 f"{n:2} [{'x' if key in chosen else ' '}] {row['route']} {key:22} {row['category']}"
             )
         cmd = ask(
-            "Number toggle | ?N compare | /filter | n/p | enter plan | q cancel > "
+            "N toggle | ?N compare | ? tasks | /filter | n/p | enter plan | q quit > "
         ).strip()
         if cmd in ("q", "\x1b"):
             return None
-        if cmd.startswith("/"):
+        if cmd == "?":
+            print("Toggle with :NAME")
+            for key in sorted(tasks):
+                print(":" + key)
+        elif cmd.startswith(":") and cmd[1:] in tasks:
+            chosen.symmetric_difference_update([cmd[1:]])
+        elif cmd.startswith("/"):
             page, query = 0, cmd[1:].lower()
         elif cmd == "n" and page + 10 < len(visible):
             page += 10
@@ -97,7 +105,9 @@ def _print_plan(body):
 def _main(root, args):
     parser = _parser()
     a = parser.parse_args(args)
-    if a.action != "plan" and any((a.update, a.remove, a.rollback)):
+    if (a.action != "plan" and (a.remove or a.rollback)) or (
+        a.update and a.action not in (None, "plan")
+    ):
         parser.error("Lifecycle changes require plan")
     if a.action is None and (not sys.stdin.isatty() or a.json):
         parser.error("Select list or plan for non-interactive use")
@@ -252,6 +262,27 @@ def _main(root, args):
                 if not value:
                     return 0
                 choices[group] = value
+    if (a.action == "check" or a.update) and any(
+        x["owner"] == "pack" for x in body["actions"]
+    ):
+        from core.apps_store import pack_findings
+
+        findings = pack_findings(root, a.offline)
+        if findings:
+            body = apps_plan.resolve(c, request, dict(facts, packs=findings))
+    if a.action is None and not a.overlay and not a.write_plan:
+        subset = apps_plan.file_subset(c, body, facts)
+        if subset:
+            _print_plan(body)
+            print("Independent selection:", ", ".join(subset["intent"]["requested"]))
+            if (
+                input(
+                    "Type FILES to review just these items or press Enter to cancel: "
+                )
+                != "FILES"
+            ):
+                return 0
+            body = subset
     envelope = {"body": body, "digest": apps_plan.digest(body)}
     if a.write_plan:
         with _path(a.write_plan).open("x", encoding="utf-8") as f:
@@ -281,7 +312,14 @@ def run(ctx):
         rc = _main(Path(ctx["sys_dir"]), ctx["args"])
     except (EOFError, KeyboardInterrupt):
         rc = 2
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        RuntimeError,
+        zipfile.BadZipFile,
+    ) as exc:
         print("Apps:", str(exc), file=sys.stderr)
         rc = getattr(exc, "exit_code", 4)
     return {"status": "failed" if rc else "success", "quiet": True, "exit_code": rc}

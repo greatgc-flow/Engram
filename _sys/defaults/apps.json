@@ -1196,7 +1196,7 @@
       "integrity": "sha256:55f0352144d67ae03c6f24db642d080c895833593b25b900339bc92a5b4d7234",
       "format": "zip",
       "bins": [
-        "grepWin-x64.exe"
+        "grepWin-x64-2.1.12_portable.exe"
       ]
     },
     {

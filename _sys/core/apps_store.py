@@ -6,6 +6,7 @@ import platform
 import re
 import shutil
 import tempfile
+from datetime import UTC
 from pathlib import Path
 
 from core import apps_artifact as artifact
@@ -247,3 +248,20 @@ def apply(root, envelope, approval, *, crash_after=None):
     if report["status"] != "success":
         raise ValueError(report["detail"])
     return report
+
+
+def pack_findings(root, offline):
+    """Ask the signed owner only on explicit checks and update reviews."""
+    from datetime import datetime
+
+    from core import pack_installed, pack_update_catalog
+
+    if not _plain(root, "data/state/package-registry.json").is_file():
+        return {}
+    catalog = pack_update_catalog.verify_shipped_catalog(root, now=datetime.now(UTC))
+    rows, _, _ = pack_installed.inspect_installed(
+        root, catalog, allow_download=not offline
+    )
+    return {
+        row.package: {"state": row.state, "installed": row.installed} for row in rows
+    }

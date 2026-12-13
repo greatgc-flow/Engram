@@ -224,3 +224,9 @@ def test_T035_shortfall(pilot, monkeypatch):
     with pytest.raises(ValueError, match="73718 bytes"):
         install(pilot)
     assert not (pilot / "data/apps").exists()
+
+
+def test_real_grepwin_layout(pilot):
+    c = apps_catalog.load(pilot)
+    row = c["items"]["grepwin"]["variants"][0]
+    assert row["bins"] == ["grepWin-x64-2.1.12_portable.exe"]

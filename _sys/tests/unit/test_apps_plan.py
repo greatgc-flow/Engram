@@ -89,3 +89,42 @@ def test_contract(c):
     schema = catalog.read(ROOT.parent / "docs/design/app-manager/plan.schema.json")
     for f in c["features"]:
         jsonschema.validate(resolve(c, features=[f]), schema)
+
+
+def test_T014_no_runtime_extractor(c):
+    facts = {"installed": {"7zip": plan.digest(c["items"]["7zip"]["variants"][0])}}
+    assert ids(plan.resolve(c, plan.intent(["7zip"]), facts)) == ["7zip"]
+
+
+def test_T067_T068_owner_diagnostics(c):
+    for state in (
+        "PATCH_CANDIDATE",
+        "MIGRATION_REQUIRED",
+        "RECOVERY_REQUIRED",
+        "CURRENT",
+    ):
+        facts = {"packs": {"contentflow": {"state": state, "installed": "0.1.0"}}}
+        p = plan.resolve(c, plan.intent(["contentflow"], operation="update"), facts)
+        row = p["actions"][-1]
+        assert state in row["reason"]
+        if state == "CURRENT":
+            assert row["operation"] == "retain"
+        elif state == "PATCH_CANDIDATE":
+            assert "engram update --check" in row["reason"]
+        elif state == "MIGRATION_REQUIRED":
+            assert row["operation"] == "block" and "--verify-only" in row["reason"]
+        else:
+            assert row["operation"] == "block"
+
+
+def test_T089_independent_subset(c):
+    p = resolve(c, "7zip", "pandoc", "tesseract", "contentflow")
+    chosen = plan.file_subset(c, p, {})
+    assert ids(chosen) == ["7zr", "7zip", "pandoc"]
+    assert chosen["intent"]["requested"] == ["7zip", "pandoc"]
+    assert chosen["status"] == "READY" and chosen["intent"]["portable_only"]
+    assert plan.digest(p) != plan.digest(chosen)
+    assert plan.file_subset(c, resolve(c, "compareplus", "tesseract"), {}) is None
+    assert (
+        plan.file_subset(c, resolve(c, "pandoc", "tesseract", offline=True), {}) is None
+    )

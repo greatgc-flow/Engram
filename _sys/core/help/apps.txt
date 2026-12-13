@@ -1,6 +1,6 @@
 engram apps - select applications and review a portable change plan
 
-Usage: engram apps
+Usage: engram apps [--update]
        engram apps list [--category NAME] [--json]
        engram apps why ID
        engram apps plan --add ID [--offline] [--write-plan FILE]
@@ -13,7 +13,9 @@ Usage: engram apps
 
 Description:
   Pilot for a configured Engram folder. Use the numbered keyboard menu or
-  preview a selection. A plan never installs anything. Only supported
+  preview a selection. Use ? for tasks, :NAME to toggle and ?N to compare.
+  FILES previews independent file selections. APPLY confirms the reviewed
+  plan in the menu. A plan command never installs anything. Only supported
   file-owned items can be applied. Use existing owners for packs and core.
   Stage-system only saves hash-checked bytes. Verify publisher manually.
   Remove detaches the active pointer and keeps files. Use path for the

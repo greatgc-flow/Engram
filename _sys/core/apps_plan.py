@@ -165,6 +165,33 @@ def resolve(c, request, facts):
                 op, detail = "block", "request update explicitly"
             else:
                 op = "update" if key in installed else "install"
+        elif owner == "pack" and key in facts.get("packs", {}):
+            finding = facts["packs"][key]
+            state = finding["state"]
+            detail = state + " " + finding["installed"]
+            if state == "CURRENT":
+                op = "retain"
+            elif state in ("PATCH_CANDIDATE", "PROGRAM_CHANGED"):
+                detail += " / engram update --check" + (
+                    " --offline" if request["offline"] else ""
+                )
+            elif state == "MIGRATION_REQUIRED":
+                op = "block"
+                detail += (
+                    " / retain data, engram pack install "
+                    + key
+                    + " --verify-only --from PATH then follow the signed migration instructions"
+                )
+            elif state in ("ABSENT", "DATA_RETAINED"):
+                detail += (
+                    " / engram pack install "
+                    + key
+                    + " --dry-run"
+                    + (" --from PATH" if request["offline"] else "")
+                )
+            else:
+                op = "block"
+                detail += " / review with pack owner before changes"
         elif owner in ("core", "peer", "pack", "python"):
             if owner == "pack":
                 detail = "engram pack install " + key + " --dry-run"
@@ -246,3 +273,34 @@ def resolve(c, request, facts):
         "actions": actions,
         "status": status,
     }
+
+
+def file_subset(c, body, facts):
+    """Offer only explicitly selected, independently installable file roots."""
+    request = body["intent"]
+    if request["operation"] not in ("install", "update") or body["status"] == "READY":
+        return None
+    selected = []
+    for key in request["requested"]:
+        if c["items"].get(key, {}).get("owner") != "file":
+            continue
+        single = intent(
+            [key],
+            operation=request["operation"],
+            offline=request["offline"],
+            portable_only=True,
+        )
+        if resolve(c, single, facts)["status"] == "READY":
+            selected.append(key)
+    if selected:
+        return resolve(
+            c,
+            intent(
+                selected,
+                operation=request["operation"],
+                offline=request["offline"],
+                portable_only=True,
+            ),
+            facts,
+        )
+    return None

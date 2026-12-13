@@ -50,3 +50,13 @@ def test_T018_alternatives():
     )
     assert "tesseract" in cli("plan", "--feature", "ocr-ko").stdout
     assert "fd" in cli("why", "everything").stdout
+
+
+def test_T028_task_and_profile(capsys):
+    from core import apps_catalog, apps_cli
+
+    answers = iter(["?", ":pk.nw", ":ocr-ko", ":@editor", ""])
+    selected = apps_cli.select(apps_catalog.load(ROOT), lambda prompt: next(answers))
+    assert selected == ["@editor", "ocr-ko", "pk.nw"]
+    text = capsys.readouterr().out
+    assert "pk.all-curated" in text and "pack-pair" in text and "editor" in text
