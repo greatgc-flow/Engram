@@ -1,0 +1,287 @@
+"""Keyboard picker and command interface. Preview never implies approval."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+from core import apps_catalog, apps_plan, apps_store, cli_help
+
+
+def _parser():
+    p = cli_help.CliParser("apps")
+    p.add_argument(
+        "action",
+        nargs="?",
+        choices=["list", "why", "plan", "check", "apply", "path", "stage-system"],
+    )
+    p.add_argument("name", nargs="?")
+    for opt in ("add", "feature", "choose"):
+        p.add_argument("--" + opt, action="append", default=[])
+    p.add_argument("--from", dest="source")
+    mode = p.add_mutually_exclusive_group()
+    for opt in ("update", "rollback", "remove"):
+        mode.add_argument("--" + opt, action="store_true")
+    for opt in ("json", "offline", "portable-only"):
+        p.add_argument("--" + opt, action="store_true")
+    for opt in ("category", "overlay", "write-plan", "plan", "approve"):
+        p.add_argument("--" + opt)
+    return p
+
+
+def _alternatives(c, key):
+    return {k: v["options"] for k, v in c["choices"].items() if key in v["options"]}
+
+
+def select(c, ask=input):
+    keys, chosen, query, page = sorted(c["items"]), set(), "", 0
+    while True:
+        visible = [
+            k for k in keys if query in (k + " " + c["items"][k]["category"]).lower()
+        ]
+        print("Engram apps | P portable, C conditional, S system, D data, M manual")
+        print(
+            "Filter:",
+            query or "all",
+            "| Selected:",
+            ", ".join(sorted(chosen)) or "none",
+        )
+        rows = visible[page : page + 10]
+        for n, key in enumerate(rows, 1):
+            row = c["items"][key]
+            print(
+                f"{n:2} [{'x' if key in chosen else ' '}] {row['route']} {key:22} {row['category']}"
+            )
+        cmd = ask(
+            "Number toggle | ?N compare | /filter | n/p | enter plan | q cancel > "
+        ).strip()
+        if cmd in ("q", "\x1b"):
+            return None
+        if cmd.startswith("/"):
+            page, query = 0, cmd[1:].lower()
+        elif cmd == "n" and page + 10 < len(visible):
+            page += 10
+        elif cmd == "p":
+            page = max(0, page - 10)
+        elif not cmd and chosen:
+            return sorted(chosen)
+        elif cmd.lstrip("?").isdecimal() and 1 <= int(cmd.lstrip("?")) <= len(rows):
+            key = rows[int(cmd.lstrip("?")) - 1]
+            if cmd.startswith("?"):
+                print(
+                    "Requires:",
+                    c["items"][key]["requires"],
+                    "Compare:",
+                    _alternatives(c, key),
+                )
+            else:
+                chosen.symmetric_difference_update([key])
+
+
+def _path(v):
+    return Path(os.environ.get("ENGRAM_CALLER_CWD") or ".") / v
+
+
+def _print_plan(body):
+    for row in body["actions"]:
+        print(row["route"], row["operation"].upper(), row["id"], row["variant"])
+        print("  ", row["reason"])
+    print(
+        body["status"],
+        "| max transfer bytes",
+        sum(x["download_bytes"] for x in body["actions"]),
+    )
+    print("Approval digest:", apps_plan.digest(body))
+
+
+def _main(root, args):
+    parser = _parser()
+    a = parser.parse_args(args)
+    if a.action != "plan" and any((a.update, a.remove, a.rollback)):
+        parser.error("Lifecycle changes require plan")
+    if a.action is None and (not sys.stdin.isatty() or a.json):
+        parser.error("Select list or plan for non-interactive use")
+    if bool(a.name) != (a.action in ("why", "path", "stage-system")):
+        parser.error(
+            "why, path and stage-system require one ID. Other commands use --add"
+        )
+    if a.source and a.action != "stage-system":
+        parser.error("--from requires stage-system")
+    if a.action == "stage-system":
+        from core import apps_handoff
+
+        if any(
+            (
+                a.overlay,
+                a.plan,
+                a.approve,
+                a.portable_only,
+                a.write_plan,
+                a.category,
+                a.feature,
+                a.add,
+                a.choose,
+                a.remove,
+                a.rollback,
+                a.update,
+            )
+        ):
+            parser.error("Use stage-system ID [--offline] [--from PATH] only")
+        variant = apps_handoff.candidates(apps_catalog.load(root)).get(a.name)
+        if not variant:
+            raise ValueError("No verified installer pin available")
+        path = apps_handoff.stage(
+            root,
+            a.name,
+            variant,
+            offline=a.offline,
+            source=_path(a.source) if a.source else None,
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "STAGED",
+                    "exit_guide": {
+                        str(rc): apps_handoff.outcome(path.suffix.lower()[1:], rc)
+                        for rc in (0, 1602, 3010, 1641)
+                    },
+                    "path": str(path),
+                    "source": variant["origin"],
+                    "integrity": variant["integrity"],
+                    "next": "Check publisher and version before running manually.",
+                }
+            )
+        )
+        return 0
+    if a.action == "apply":
+        if (
+            not a.plan
+            or not a.approve
+            or any(
+                (
+                    a.add,
+                    a.feature,
+                    a.choose,
+                    a.update,
+                    a.remove,
+                    a.rollback,
+                    a.offline,
+                    a.portable_only,
+                    a.overlay,
+                    a.write_plan,
+                    a.category,
+                )
+            )
+        ):
+            parser.error("apply requires only --plan PATH and --approve DIGEST")
+        report = apps_store.apply(root, apps_catalog.read(_path(a.plan)), a.approve)
+        print(json.dumps(report))
+        return 0
+    if a.plan or a.approve:
+        parser.error("Approval is only valid with apply")
+    c = apps_catalog.load(root, _path(a.overlay) if a.overlay else None)
+    if a.action == "path":
+        print(apps_store.location(root, a.name))
+        return 0
+    if a.action == "list":
+        rows = [v for v in c["items"].values() if a.category in (None, v["category"])]
+        if a.json:
+            print(json.dumps(rows))
+        else:
+            for x in rows:
+                print(
+                    x["route"],
+                    x["id"],
+                    x["variants"][0]["pin"],
+                    x["category"],
+                    x["owner"],
+                )
+        return 0
+    if a.action == "why":
+        key = c["aliases"].get(a.name, a.name)
+        if key not in c["items"]:
+            parser.error("Unknown application")
+        print(
+            json.dumps(
+                dict(
+                    c["items"][key],
+                    compare=_alternatives(c, key),
+                    features=[k for k, v in c["features"].items() if key in v["needs"]],
+                ),
+                indent=2,
+            )
+        )
+        return 0
+    choices = {}
+    for pair in a.choose:
+        group, _, val = pair.partition("=")
+        if group in choices or not val:
+            parser.error("Choose each group once with GROUP=ID")
+        choices[group] = val
+    if a.action is None:
+        a.add = select(c)
+        if not a.add:
+            return 0
+    if not a.add and not a.feature:
+        parser.error("Choose --add or --feature")
+    facts = apps_store.observe(root, c)
+    while True:
+        request = apps_plan.intent(
+            a.add,
+            features=a.feature,
+            choices=choices,
+            offline=a.offline,
+            portable_only=a.portable_only,
+            operation="update"
+            if a.update
+            else "rollback"
+            if a.rollback
+            else "remove"
+            if a.remove
+            else "install",
+        )
+        body = apps_plan.resolve(c, request, facts)
+        if a.action or body["status"] != "NEEDS_CHOICE":
+            break
+        for item in body["actions"]:
+            if item["id"].startswith("choose."):
+                group = item["id"][7:]
+                value = input(
+                    group + " " + item["reason"] + " (empty cancels): "
+                ).strip()
+                if not value:
+                    return 0
+                choices[group] = value
+    envelope = {"body": body, "digest": apps_plan.digest(body)}
+    if a.write_plan:
+        with _path(a.write_plan).open("x", encoding="utf-8") as f:
+            json.dump(envelope, f, indent=2)
+    if a.json:
+        print(json.dumps(envelope))
+    else:
+        _print_plan(body)
+    if (
+        a.action is None
+        and body["status"] == "READY"
+        and body["actions"]
+        and not a.overlay
+        and (
+            input("Type APPLY to install this exact selection, otherwise cancel: ")
+            == "APPLY"
+        )
+    ):
+        print(json.dumps(apps_store.apply(root, envelope, envelope["digest"])))
+    if a.action == "check" and any(x["operation"] != "retain" for x in body["actions"]):
+        return 3
+    return {"READY": 0, "BLOCKED": 4, "OFFLINE_MISS": 6}.get(body["status"], 3)
+
+
+def run(ctx):
+    try:
+        rc = _main(Path(ctx["sys_dir"]), ctx["args"])
+    except (EOFError, KeyboardInterrupt):
+        rc = 2
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+        print("Apps:", str(exc), file=sys.stderr)
+        rc = getattr(exc, "exit_code", 4)
+    return {"status": "failed" if rc else "success", "quiet": True, "exit_code": rc}

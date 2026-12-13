@@ -68,7 +68,7 @@ set "SUBCMD=%~1"
 
 :: Help for any verb is a static file: print it before any setup/Python check (works on a fresh folder)
 set "_HELPVERB="
-for %%V in (open update python pack doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
+for %%V in (open update python pack apps doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
 if not defined _HELPVERB goto :verb_help_done
 if /i "%~2"=="-h" goto :verb_help_out
 if /i "%~2"=="--help" goto :verb_help_out
@@ -128,6 +128,7 @@ if /i "%SUBCMD%"=="-v" goto :show_version
 if /i "%SUBCMD%"=="open" goto :cmd_open
 if /i "%SUBCMD%"=="update" goto :cmd_update
 if /i "%SUBCMD%"=="python" goto :cmd_python
+if /i "%SUBCMD%"=="apps" goto :cmd_apps
 if /i "%SUBCMD%"=="pack" goto :cmd_pack
 if /i "%SUBCMD%"=="doctor" goto :cmd_doctor
 if /i "%SUBCMD%"=="isolation" goto :cmd_isolation
@@ -246,6 +247,7 @@ exit /b 0
 
 :cmd_media
 :cmd_python
+:cmd_apps
 :cmd_pack
 :cmd_isolation
 :cmd_doctor

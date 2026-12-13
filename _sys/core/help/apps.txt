@@ -1,0 +1,54 @@
+engram apps - select applications and review a portable change plan
+
+Usage: engram apps
+       engram apps list [--category NAME] [--json]
+       engram apps why ID
+       engram apps plan --add ID [--offline] [--write-plan FILE]
+       engram apps plan --feature NAME [--choose GROUP=ID]
+       engram apps plan --add ID [--update | --rollback | --remove]
+       engram apps apply --plan FILE --approve DIGEST
+       engram apps check --add ID
+       engram apps path ID
+       engram apps stage-system ID [--from FILE] [--offline]
+
+Description:
+  Pilot for a configured Engram folder. Use the numbered keyboard menu or
+  preview a selection. A plan never installs anything. Only supported
+  file-owned items can be applied. Use existing owners for packs and core.
+  Stage-system only saves hash-checked bytes. Verify publisher manually.
+  Remove detaches the active pointer and keeps files. Use path for the
+  verified entry point. Read docs/design/app-manager before piloting.
+
+Options:
+  --add ID           App, pk.profile or @group (repeat, default none).
+  --feature NAME     Feature requirements (repeat, default none).
+  --choose GROUP=ID  Bind a provider (default prompt or pending).
+  --category NAME    Filter list (default all).
+  --offline          Refuse online payloads (default online allowed).
+  --portable-only    Block system/conditional routes (default off).
+  --overlay FILE     Local guide projection for preview (default none).
+  --update           Preview a pin change (default install).
+  --rollback         Preview prior generation (default off).
+  --remove           Preview detach (default off).
+  --write-plan FILE  Export to a new file (default stdout only).
+  --plan FILE        Input for apply (default none).
+  --approve DIGEST   Exact plan approval for apply (default none).
+  --from FILE        Supply an installer file (default cache or HTTPS).
+  --json             Machine-readable output (default text).
+
+Examples:
+  engram apps list --category documents
+  engram apps plan --feature ocr-ko --portable-only
+  engram apps plan --add pandoc --write-plan preview.json
+  engram apps stage-system espeak-ng --offline --from espeak-ng.msi
+
+Exit codes:
+  0  Complete or preview ready.
+  2  Invalid usage or cancelled input.
+  3  Choice, manual action or incomplete check.
+  4  Blocked, invalid data or failed action.
+  5  Stale approval.
+  6  Offline cache miss in preview.
+
+See also:
+  engram pack, engram python, engram repair

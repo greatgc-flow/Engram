@@ -1,0 +1,216 @@
+"""One atomic active-set pointer for new file-owned apps, using Engram's journal."""
+
+import json
+import os
+import platform
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from core import apps_artifact as artifact
+from core import apps_catalog, apps_plan, env_ops
+from core.apps_plan import digest
+from core.python_registry import _plain
+
+KIND = "apps-files"
+STATE = "data/state/apps/active.json"
+
+
+class Stale(ValueError):
+    exit_code = 5
+
+
+def _state(root):
+    path = _plain(root, STATE)
+    return apps_catalog.read(path) if path.exists() else {}
+
+
+def _folder(root, key, ref):
+    if not re.fullmatch("[0-9a-f]{64}", ref):
+        raise ValueError("Malformed generation")
+    return _plain(root, "data/apps/programs/" + apps_catalog.valid_id(key) + "/" + ref)
+
+
+def _entry(folder, record):
+    parts = artifact.parts(record["entry"])
+    return _plain(folder, "/".join(parts))
+
+
+def _verify(folder, record):
+    if not folder.is_dir():
+        raise ValueError("Missing generation")
+    for name, expected in record["members"].items():
+        target = _entry(folder, {"entry": name})
+        if not target.is_file() or artifact.hashed(target) != expected:
+            raise ValueError("Installed files changed. Review before switching.")
+    if record["entry"] not in record["members"]:
+        raise ValueError("Invalid entry point")
+    return _entry(folder, record)
+
+
+def location(root, key):
+    if env_ops.active_journal(root):
+        raise ValueError("Repair pending")
+    row = _state(root).get(key)
+    if not row:
+        raise ValueError("No active file-owned installation")
+    return _verify(_folder(root, key, row["ref"]), row)
+
+
+def observe(root, c):
+    registry = _state(root)
+    installed, cached, prior = {}, [], {}
+    for key, row in registry.items():
+        _verify(_folder(root, key, row["ref"]), row)
+        installed[key] = row["ref"]
+        if row.get("previous"):
+            prior[key] = row["previous"]["ref"]
+    for item in c["items"].values():
+        v = item["variants"][0]
+        if item["owner"] == "file" and v["integrity"].startswith("sha256:"):
+            path = artifact.cached_path(root, v)
+            if path.exists():
+                artifact.verify(path, v)
+                cached.append(digest(v))
+    return {
+        "root": digest(str(root.resolve())),
+        "host": digest(platform.node()),
+        "installed": installed,
+        "prior": prior,
+        "cached": sorted(cached),
+        "registry": digest(registry),
+    }
+
+
+def _stage(root, key, v, offline):
+    ref = digest(v)
+    target = _folder(root, key, ref)
+    payload = artifact.acquire(root, v, offline)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        folder = Path(tmp) / "new"
+        folder.mkdir()
+        artifact.extract(payload, folder, v)
+        members = {
+            p.relative_to(folder).as_posix(): artifact.hashed(p)
+            for p in folder.rglob("*")
+            if p.is_file()
+        }
+        bins = []
+        for name in v["bins"]:
+            hits = [
+                k
+                for k in members
+                if k.casefold() == name.casefold()
+                or k.casefold().endswith("/" + name.casefold())
+            ]
+            if len(hits) != 1:
+                raise ValueError("Missing or ambiguous program file " + name)
+            bins.append(hits[0])
+        row = {"ref": ref, "pin": v["pin"], "entry": bins[0], "members": members}
+        if not target.exists():
+            folder.rename(target)
+        _verify(target, row)
+    return row
+
+
+def _publish(root, old, new):
+    path = _plain(root, STATE)
+    current = _state(root)
+    if current == new:
+        return
+    if current != old:
+        raise Stale("Concurrent app registry change")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        stage = Path(tmp) / "active"
+        with stage.open("x", encoding="utf-8") as f:
+            json.dump(new, f, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(stage, path)
+
+
+def _steps(root):
+    def switch(ctx):
+        _publish(root, ctx.intent["before"], ctx.intent["after"])
+
+    def undo(ctx):
+        _publish(root, ctx.intent["after"], ctx.intent["before"])
+
+    def probe(ctx):
+        for key, row in ctx.intent["after"].items():
+            _verify(_folder(root, key, row["ref"]), row)
+
+    return [
+        env_ops.Step("apps-switch", switch, undo=undo),
+        env_ops.Step("apps-verify", probe),
+    ]
+
+
+def recovery_steps(root, active):
+    if active["kind"] != KIND:
+        raise env_ops.JournalError("Not an app transaction")
+    return _steps(root)
+
+
+def apply(root, envelope, approval, *, crash_after=None):
+    body = envelope["body"]
+    if digest(body) != approval or envelope["digest"] != approval:
+        raise Stale("Invalid approval digest")
+    if body["status"] != "READY":
+        raise ValueError("Resolve pending actions first")
+
+    def prepare():
+        c = apps_catalog.load(root)
+        facts = observe(root, c)
+        fresh = apps_plan.resolve(c, body["intent"], facts)
+        if digest(fresh) != approval:
+            raise Stale("Stale plan. Review again.")
+        if shutil.disk_usage(root).free < sum(
+            a["space_floor"] for a in fresh["actions"]
+        ):
+            raise ValueError("Insufficient space for staged files")
+        before = _state(root)
+        after = dict(before)
+        for action in fresh["actions"]:
+            key, op = action["id"], action["operation"]
+            if op == "retain":
+                continue
+            if action["owner"] != "file":
+                raise ValueError("Action owned by another adapter")
+            if op == "remove":
+                after.pop(key)
+                continue
+            if op == "rollback":
+                row = dict(before[key]["previous"])
+                _verify(_folder(root, key, row["ref"]), row)
+            elif op in ("install", "update"):
+                v = c["items"][key]["variants"][0]
+                row = _stage(root, key, v, body["intent"]["offline"])
+            else:
+                raise ValueError("Unsupported file action")
+            if key in before:
+                row["previous"] = {
+                    k: v for k, v in before[key].items() if k != "previous"
+                }
+            after[key] = row
+        return {"before": before, "after": after}
+
+    if not any(x["operation"] != "retain" for x in body["actions"]):
+        if env_ops.active_journal(root) or prepare()["before"] != _state(root):
+            raise Stale("State changed")
+        return {"status": "unchanged"}
+    _plain(root, "data/state/env-op.journal.jsonl")
+    report = env_ops.execute(
+        root,
+        KIND,
+        _steps(root),
+        prepare_once=prepare,
+        crash_after=crash_after,
+        journal_limit=8 << 20,
+    )
+    if report["status"] != "success":
+        raise ValueError(report["detail"])
+    return report

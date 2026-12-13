@@ -1,0 +1,149 @@
+"""Bounded, digest-pinned file delivery. No catalog commands or installer execution."""
+
+import hashlib
+import os
+import re
+import shutil
+import stat
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from core.apps_plan import limit
+from core.python_registry import _plain
+
+ORIGINS = frozenset(
+    {
+        "github.com",
+        "raw.githubusercontent.com",
+        "gitlab.com",
+        "huggingface.co",
+        "download.documentfoundation.org",
+        "www.voidtools.com",
+    }
+)
+MIRRORS = frozenset(
+    {
+        "release-assets.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "cdn-lfs.huggingface.co",
+        "cas-bridge.xethub.hf.co",
+        "storage.googleapis.com",
+    }
+)
+
+
+def check_url(url, redirect=False):
+    p = urlsplit(url)
+    if (
+        p.scheme != "https"
+        or p.netloc not in (ORIGINS | MIRRORS if redirect else ORIGINS)
+        or p.fragment
+        or "\\" in url
+    ):
+        raise ValueError("Unapproved app download origin")
+
+
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl, True)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def hashed(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sha(v):
+    if not re.fullmatch("sha256:[a-f0-9]{64}", v["integrity"]):
+        raise ValueError("A pinned SHA-256 is required")
+    return v["integrity"][7:]
+
+
+def cached_path(root, v):
+    return _plain(root, "data/setup-files/apps/" + sha(v))
+
+
+def verify(path, v):
+    if not path.is_file() or path.stat().st_size > limit(v) or hashed(path) != sha(v):
+        raise ValueError("Payload does not match its pinned digest or bounds")
+    if v.get("exact_bytes") and path.stat().st_size != v["exact_bytes"]:
+        raise ValueError("Payload byte count changed")
+
+
+def acquire(root, v, offline=False, source=None):
+    path = cached_path(root, v)
+    if path.exists():
+        verify(path, v)
+        return path
+    if offline and source is None:
+        raise ValueError("Missing offline payload")
+    check_url(v["origin"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "payload"
+
+        def incoming():
+            if source is not None:
+                return Path(source).open("rb")
+            return urllib.request.build_opener(_Redirect()).open(
+                v["origin"], timeout=30
+            )
+
+        with incoming() as stream, staged.open("xb") as out:
+            while chunk := stream.read(1 << 20):
+                if out.tell() + len(chunk) > limit(v):
+                    raise ValueError("Transfer limit exceeded")
+                out.write(chunk)
+        verify(staged, v)
+        os.replace(staged, path)
+    return path
+
+
+def parts(name):
+    tokens = name.split("/")
+    if len(tokens) > 40 or any(
+        not t
+        or t.endswith((" ", "."))
+        or re.search(r'[\\:*?"<>|\x00-\x1f]', t)
+        or re.match(r"(?i)^(con|aux|prn|nul|com[0-9]|lpt[0-9])($|\.)", t)
+        for t in tokens
+    ):
+        raise ValueError("Invalid archive path")
+    return tokens
+
+
+def extract(path, folder, v):
+    verify(path, v)
+    if v["format"] in ("file", "exe"):
+        target = folder.joinpath(*parts(v["bins"][0]))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        return
+    if v["format"] != "zip":
+        raise ValueError("Manual handling required")
+    with zipfile.ZipFile(path) as z:
+        if len(z.infolist()) > 20000:
+            raise ValueError("Too many archive entries")
+        total, seen = 0, set()
+        for m in z.infolist():
+            name = m.filename.removesuffix("/")
+            dest = folder.joinpath(*parts(name))
+            total += m.file_size
+            if (
+                m.orig_filename != m.filename
+                or total > limit(v) * 8
+                or name.casefold() in seen
+                or stat.S_IFMT(m.external_attr >> 16)
+                not in (0, stat.S_IFREG, stat.S_IFDIR)
+                or m.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                raise ValueError("Invalid or oversized archive member")
+            seen.add(name.casefold())
+            if not m.is_dir():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(m) as src, dest.open("xb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)

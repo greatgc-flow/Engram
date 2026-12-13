@@ -1297,12 +1297,15 @@
       "source": "ContentFlow",
       "pin": "5.5.3",
       "origin": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe",
-      "integrity": "",
-      "format": "link",
+      "integrity": "sha256:bee9e3434bd94fd65387d9be28cd467a41f61b1275383b55b0f59a1331270ae4",
+      "format": "installer",
       "bins": [
         "tesseract.exe"
       ],
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "max_bytes": 26573224,
+      "exact_bytes": 26573224,
+      "winget_blob": "48fe6f23e1eaec89c9ae25b374f841919698fde1"
     },
     {
       "id": "tessdata-eng",
@@ -1361,12 +1364,15 @@
       "source": "ContentFlow",
       "pin": "1.52.0",
       "origin": "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi",
-      "integrity": "",
-      "format": "link",
+      "integrity": "sha256:7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9",
+      "format": "installer",
       "bins": [
         "espeak-ng.exe"
       ],
-      "license": "GPL-3.0-or-later"
+      "license": "GPL-3.0-or-later",
+      "max_bytes": 12765862,
+      "exact_bytes": 12765862,
+      "winget_blob": "047e5e98de806c1dd3b70b62a41c150465a5adbd"
     },
     {
       "id": "ffmpeg",
@@ -1412,14 +1418,17 @@
       "id": "libreoffice",
       "source": "ContentFlow",
       "pin": "26.8.3",
-      "origin": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/",
-      "integrity": "",
-      "format": "link",
+      "origin": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
+      "integrity": "sha256:0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+      "format": "installer",
       "bins": [
         "soffice.com",
         "soffice.exe"
       ],
-      "license": "MPL-2.0"
+      "license": "MPL-2.0",
+      "max_bytes": 536870912,
+      "exact_bytes": null,
+      "winget_blob": "2e1ff75bf84cc156ae5353ab60276b613890858e"
     },
     {
       "id": "faster-whisper",

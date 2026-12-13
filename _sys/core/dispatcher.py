@@ -66,7 +66,7 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
 def _build_ctx(cmd: str, extra_args: list) -> dict:
     # Pack commands and Python execution/install use the physical root.
     python_action = cmd == "python" and extra_args[:1] in (["run"], ["use"], ["install"], ["update"])
-    paths = {} if cmd == "pack" or python_action else _resolve_paths(base_dir, sys_dir)
+    paths = {} if cmd in ("apps","pack") or python_action else _resolve_paths(base_dir, sys_dir)
     ctx = {
         "base_dir": base_dir,
         "sys_dir":  sys_dir,

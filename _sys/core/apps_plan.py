@@ -1,0 +1,219 @@
+"""Pure app selection and effect planning. Never performs I/O."""
+
+import hashlib
+import json
+import re
+
+from core.apps_catalog import valid_id
+
+
+def digest(value):
+    return hashlib.sha256(
+        json.dumps(
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode()
+    ).hexdigest()
+
+
+def intent(
+    keys=(),
+    *,
+    features=(),
+    choices=None,
+    portable_only=False,
+    offline=False,
+    operation="install",
+):
+    return {
+        "operation": operation,
+        "scope": "selection",
+        "target_refs": [],
+        "requested": sorted(
+            {"choose." + k[1:] if k.startswith("@") else k for k in keys}
+        ),
+        "features": sorted(set(features)),
+        "offline": offline,
+        "portable_only": portable_only,
+        "choices": [
+            {"group": k, "selected": v} for k, v in sorted((choices or {}).items())
+        ],
+    }
+
+
+def _graph(c, request, installed):
+    selected = {r["group"]: r["selected"] for r in request["choices"]}
+    for k, v in selected.items():
+        if k not in c["choices"] or v not in c["choices"][k]["options"]:
+            raise ValueError("invalid selection for " + k)
+    edges, reasons, pending, trail = {}, {}, set(), []
+
+    def visit(key):
+        if key in trail:
+            raise ValueError("cycle: " + " -> ".join(trail + [key]))
+        if key in edges:
+            return [key]
+        trail.append(key)
+        if key.startswith("@"):
+            group = key[1:]
+            options = c["choices"][group]["options"]
+            chosen = selected.get(group)
+            if not chosen and c["choices"][group].get("kind") == "runtime":
+                chosen = next((v for v in options if v in installed), options[0])
+            if chosen:
+                result = visit(chosen)
+            else:
+                pending.add(group)
+                result = []
+        elif key in c["features"] or key in c["profiles"]:
+            members = (
+                c["profiles"][key]
+                if key in c["profiles"]
+                else c["features"][key]["needs"]
+            )
+            result = [target for item in members for target in visit(item)]
+        elif key in c["items"] or key in c["supplement"]:
+            deps = c["items"].get(key, {}).get("requires", [])
+            if key == "7zip" and installed.get(key) == digest(
+                c["items"][key]["variants"][0]
+            ):
+                deps = []
+            edges[key] = sorted({target for item in deps for target in visit(item)})
+            reasons[key] = " -> ".join(trail)
+            result = [key]
+        else:
+            raise ValueError("unknown selection " + key)
+        trail.pop()
+        return result
+
+    for key in request["features"]:
+        if key not in c["features"]:
+            raise ValueError("unknown feature " + key)
+        visit(key)
+    for key in request["requested"]:
+        valid_id(key)
+        visit(
+            "@" + key[7:] if key.startswith("choose.") else c["aliases"].get(key, key)
+        )
+    return edges, reasons, sorted(pending)
+
+
+def limit(v):
+    return v.get("max_bytes", 128 * 1024 * 1024)
+
+
+def resolve(c, request, facts):
+    installed = facts.get("installed", {})
+    mode = request["operation"]
+    if mode not in ("remove", "rollback", "update", "install"):
+        raise ValueError("Unsupported plan operation")
+    if mode in ("remove", "rollback"):
+        if request["features"] or request["choices"] or len(request["requested"]) != 1:
+            raise ValueError("Choose one installed ID")
+        key = request["requested"][0]
+        if key not in installed or c["items"][key]["owner"] != "file":
+            raise ValueError("Not an active file-owned program")
+        if mode == "rollback" and key not in facts.get("prior", {}):
+            raise ValueError("No previous generation")
+        graph, reasons, pending = {key: []}, {key: mode}, []
+    else:
+        graph, reasons, pending = _graph(c, request, installed)
+    actions = []
+    misses = False
+    for key, needs in graph.items():
+        item = c["items"].get(key) or c["supplement"][key]
+        v = item.get("variants", [{}])[0]
+        ref, route = digest(v), item["route"]
+        owner = item.get(
+            "owner", "python" if key in ("py312", "py313", "py314") else "external"
+        )
+        op, detail = "guide", ""
+        cached = ref in facts.get("cached", [])
+        if mode in ("remove", "rollback"):
+            op = mode
+            ref = installed[key] if mode == "remove" else facts["prior"][key]
+            detail = "keep all generations and user files"
+        elif request["portable_only"] and route in ("S", "C", "H"):
+            op, detail = "block", "host binding excluded"
+        elif installed.get(key) == ref:
+            op = "retain"
+        elif (
+            owner == "file"
+            and v["format"] in ("zip", "exe", "file")
+            and route in ("P", "D")
+        ):
+            if not re.fullmatch("sha256:[0-9a-f]{64}", v["integrity"]) or not v.get(
+                "bins"
+            ):
+                op, detail = "block", "requires approved payload"
+            elif request["offline"] and not cached:
+                op, detail, misses = "block", "offline cache miss", True
+            elif key in installed and request["operation"] != "update":
+                op, detail = "block", "request update explicitly"
+            else:
+                op = "update" if key in installed else "install"
+        elif owner in ("core", "peer", "pack", "python"):
+            detail = "use existing " + owner + " owner"
+            if c.get("overrides") and owner in ("core", "peer"):
+                detail += " / review local override"
+        else:
+            detail = item.get("guard") or "manual review required"
+        work = op in ("install", "update", "stage")
+        actions.append(
+            {
+                "id": key,
+                "needs": needs,
+                "route": route,
+                "owner": owner,
+                "operation": op,
+                "reason": reasons[key] + (" / " + detail if detail else ""),
+                "variant": v.get("pin", "external") + "-" + v.get("format", "review"),
+                "release_ref": ref,
+                "rollback": "previous" if op == "update" else "none",
+                "download_bytes": limit(v) if work and not cached else 0,
+                "space_floor": limit(v) * 9 if work else 0,
+            }
+        )
+    for group in pending:
+        actions.append(
+            {
+                "id": "choose." + group,
+                "needs": [],
+                "route": "M",
+                "owner": "guide",
+                "operation": "guide",
+                "reason": "Choose one of " + ", ".join(c["choices"][group]["options"]),
+                "variant": "unresolved",
+                "release_ref": digest(c["choices"][group]),
+                "rollback": "none",
+                "download_bytes": 0,
+                "space_floor": 0,
+            }
+        )
+    ops = {a["operation"] for a in actions}
+    status = (
+        "NEEDS_CHOICE"
+        if pending
+        else "OFFLINE_MISS"
+        if misses
+        else "BLOCKED"
+        if "block" in ops
+        else "MANUAL_REQUIRED"
+        if "guide" in ops
+        else "READY"
+    )
+    return {
+        "schema": 1,
+        "platform": c["platform"],
+        "intent": request,
+        "root_id": facts.get("root", "preview"),
+        "host_binding": digest(facts.get("host", "preview")),
+        "catalog_sha256": digest(c),
+        "facts_sha256": digest(facts),
+        "policy_sha256": digest("apps-pilot-1"),
+        "actions": actions,
+        "status": status,
+    }
