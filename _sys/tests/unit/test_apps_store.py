@@ -15,8 +15,14 @@ def packed(files):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as z:
         for name, value in files:
-            z.writestr(name, value)
-    return stream.getvalue()
+            # The Windows ZIP writer normalizes backslashes. Preserve the actual
+            # invalid wire name in both headers instead of testing a valid path.
+            z.writestr("a|b" if name == "a\\b" else name, value)
+    raw = stream.getvalue()
+    if any(name == "a\\b" for name, _ in files):
+        assert raw.count(b"a|b") == 2
+        raw = raw.replace(b"a|b", b"a\\b")
+    return raw
 
 
 @pytest.fixture

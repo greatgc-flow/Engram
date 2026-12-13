@@ -35,6 +35,7 @@ Options:
   --write-plan FILE  Export to a new file (default stdout only).
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).
+  -h, --help, /?     Show this help (default: off).
   --from FILE        Supply an installer file (default cache or HTTPS).
   --json             Machine-readable output (default text).
 
