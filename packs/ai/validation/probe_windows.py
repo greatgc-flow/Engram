@@ -1,0 +1,78 @@
+"""Reconstruct and exercise the installed AI wheel under a standard Windows token."""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+
+REQUIREMENTS = Path(__file__).resolve().with_name("windows-hindsight-cp314.lock.txt")
+
+
+def probe(args, root):
+    sys.path.insert(0, str(args.host_tools.resolve()))
+    from windows_python import Artifact, LOCK, footprint, open_verified
+
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        raise RuntimeError("A Windows Basic User token is required.")
+    archive = json.loads(LOCK.read_bytes())["archive"]
+    artifact = Artifact("20261124", "3.14.10", archive["asset_id"], archive["sha256"], archive["size"])
+    wheel_files = list(args.wheelhouse.glob("*.whl"))
+    if len(wheel_files) != 186:
+        raise RuntimeError("Expected the reviewed set of 186 Windows wheels.")
+    if hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest() != (
+            "dc3946211494370c7a456fc8d892bca571ef99d0061a5bb72eee894b56dc4a10"):
+        raise RuntimeError("Unexpected Hindsight lock bytes.")
+
+    baseline = footprint()
+    with open_verified(args.archive, artifact, artifact.identity()) as (payload, _):
+        with tarfile.open(fileobj=payload, mode="r:gz") as contents:
+            contents.extractall(root, filter="data")
+
+    system = Path(os.environ["SystemRoot"])
+    home = root / "empty-home"
+    home.mkdir()
+    env = {"SystemRoot": str(system), "WINDIR": str(system),
+           "COMSPEC": str(system / "System32/cmd.exe"), "PATH": str(system / "System32"),
+           "APPDATA": str(home), "LOCALAPPDATA": str(home), "USERPROFILE": str(home),
+           "HOME": str(home), "TMP": str(root), "TEMP": str(root), "PIP_CONFIG_FILE": os.devnull}
+    base, venv = root / "python", root / "app venv"
+    executable = venv / "Scripts/python.exe"
+
+    def command(python, *argv):
+        result = subprocess.run([str(python), "-I", "-B", "-X", "utf8", *map(str, argv)],
+                                cwd=root, env=env, capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=300, check=False)
+        if result.returncode:
+            raise RuntimeError(f"Child exited {result.returncode}: {result.stderr[-3000:]}")
+        return result.stdout
+
+    command(base / "python.exe", "-m", "venv", "--copies", venv)
+    pip = ("-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir")
+    command(executable, *pip, "install", "--no-index", "--find-links", args.wheelhouse,
+            "--only-binary", ":all:", "--no-deps", "--require-hashes", "--no-compile", "-r", REQUIREMENTS)
+    command(executable, *pip, "install", "--no-index", "--no-deps", args.ai_wheel)
+    command(executable, *pip, "check")
+    status = json.loads(command(executable, "-m", "engram_ai", "hindsight", "check-dependencies",
+                                "--base", base, "--venv", venv))
+    if status["status"] != "PASS" or footprint() != baseline:
+        raise RuntimeError("The dependency check or sampled host footprint failed.")
+    return status | {"effective_admin": False, "wheel_count": len(wheel_files), "pip_check": "PASS",
+                     "sampled_host_footprint_equal": True}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("archive", "wheelhouse", "ai-wheel", "host-tools"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="ai-pack-proof-") as directory:
+        print(json.dumps(probe(args, Path(directory).resolve()), sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

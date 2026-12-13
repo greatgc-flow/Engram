@@ -1,0 +1,34 @@
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+AI = ROOT.parent / "ai"
+
+
+class PackageBoundaries(unittest.TestCase):
+    def test_independent_package_build_roots_and_historical_hindsight_lock(self):
+        content = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        ai = tomllib.loads((AI / "pyproject.toml").read_text())
+        self.assertEqual(content["tool"]["setuptools"]["packages"], ["contentflow"])
+        self.assertEqual(ai["tool"]["setuptools"]["packages"], ["engram_ai"])
+        self.assertEqual(content["project"]["dependencies"], [])
+        self.assertEqual(ai["project"]["dependencies"], [])
+        lock = AI / "validation" / "windows-hindsight-cp314.lock.txt"
+        self.assertEqual(hashlib.sha256(lock.read_bytes()).hexdigest(),
+                         "dc3946211494370c7a456fc8d892bca571ef99d0061a5bb72eee894b56dc4a10")
+
+    def test_ai_entrypoint_refuses_unqualified_runtime_before_vendor_import(self):
+        for args in (["hindsight", "check-dependencies"], ["hindsight-dependencies"]):
+            with self.subTest(args=args):
+                command = [sys.executable, "-B", "-m", "engram_ai", *args]
+                child = subprocess.run([*command, "--base", "unused-base", "--venv", "unused-venv"],
+                                       cwd=AI, env=os.environ | {"PYTHONPATH": ""}, capture_output=True,
+                                       text=True, timeout=10)
+                self.assertEqual(child.returncode, 2)
+                self.assertIn("Expected the pinned Windows", child.stderr)
+                self.assertEqual(child.stdout, "")

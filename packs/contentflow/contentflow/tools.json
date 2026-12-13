@@ -1,0 +1,366 @@
+[
+  {
+    "id": "markitdown-gc",
+    "group": "docs",
+    "title": "MarkItDown GC",
+    "version": "0.3.12",
+    "homepage": "https://github.com/greatgc-flow/markitdown-gc",
+    "license": "MIT",
+    "kind": "link",
+    "url": "https://pypi.org/project/markitdown-gc/0.3.12/",
+    "sha256": "TBD",
+    "max_bytes": 0,
+    "bins": [
+      "markitdown-gc.exe"
+    ],
+    "canary": {
+      "argv": [
+        "markitdown-gc",
+        "--version"
+      ],
+      "expect_regex": "(?i)^markitdown(?:-gc)?(?:\\.exe)?\\s+v?\\d",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media ocr-plan --inspection",
+      "media ocr-page --inspection"
+    ],
+    "notes": "Run python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12 in its own venv. Dependencies resolve from PyPI without pins. Activate the venv for tools check. Use the standalone conversion command to prepare PDF inspection."
+  },
+  {
+    "id": "poppler",
+    "group": "ocr",
+    "title": "Poppler for Windows",
+    "version": "26.09.0-0",
+    "homepage": "https://github.com/oschwartz10612/poppler-windows",
+    "license": "GPL-2.0-or-later",
+    "kind": "zip",
+    "url": "https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip",
+    "sha256": "7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0",
+    "max_bytes": 67108864,
+    "bins": [
+      "poppler-26.09.0/Library/bin/pdftoppm.exe",
+      "poppler-26.09.0/Library/bin/pdftotext.exe",
+      "poppler-26.09.0/Library/bin/pdfinfo.exe"
+    ],
+    "canary": {
+      "argv": [
+        "pdftoppm",
+        "-v"
+      ],
+      "expect_regex": "^pdftoppm version 26\\.09\\.0\\b",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media ocr-page --renderer"
+    ],
+    "notes": "Keep the Poppler DLLs beside the executables. pdftotext and pdfinfo are useful for PDF inspection.",
+    "size": 43709956
+  },
+  {
+    "id": "tesseract",
+    "group": "ocr",
+    "title": "Tesseract OCR",
+    "version": "5.5.3",
+    "homepage": "https://github.com/tesseract-ocr/tesseract/releases",
+    "license": "Apache-2.0",
+    "kind": "link",
+    "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe",
+    "sha256": "TBD",
+    "max_bytes": 0,
+    "bins": [
+      "tesseract.exe"
+    ],
+    "canary": {
+      "argv": [
+        "tesseract.exe",
+        "--version"
+      ],
+      "expect_regex": "(?i)^tesseract\\s+v?\\d",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media ocr-page --engine"
+    ],
+    "notes": "Install with this official installer (https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe). Put tesseract.exe on PATH for tools check."
+  },
+  {
+    "id": "tessdata-eng",
+    "group": "ocr",
+    "title": "Tesseract fast English data",
+    "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
+    "homepage": "https://github.com/tesseract-ocr/tessdata_fast",
+    "license": "Apache-2.0",
+    "kind": "file",
+    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
+    "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    "max_bytes": 8388608,
+    "bins": [
+      "eng.traineddata"
+    ],
+    "canary": {
+      "argv": [],
+      "expect_regex": "",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media ocr-page --language-data"
+    ],
+    "notes": "English OCR language data. The canary verifies its SHA-256.",
+    "size": 4113088
+  },
+  {
+    "id": "tessdata-kor",
+    "group": "ocr",
+    "title": "Tesseract fast Korean data",
+    "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
+    "homepage": "https://github.com/tesseract-ocr/tessdata_fast",
+    "license": "Apache-2.0",
+    "kind": "file",
+    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/kor.traineddata",
+    "sha256": "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2",
+    "max_bytes": 8388608,
+    "bins": [
+      "kor.traineddata"
+    ],
+    "canary": {
+      "argv": [],
+      "expect_regex": "",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media ocr-page --language-data"
+    ],
+    "notes": "Korean OCR language data. The canary verifies its SHA-256.",
+    "size": 1677415
+  },
+  {
+    "id": "whisper-cpp",
+    "group": "speech",
+    "title": "whisper.cpp CPU",
+    "version": "b5907",
+    "homepage": "https://github.com/ggml-org/whisper.cpp",
+    "license": "MIT",
+    "kind": "zip",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+    "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+    "max_bytes": 67108864,
+    "bins": [
+      "Release/whisper-cli.exe"
+    ],
+    "canary": {
+      "argv": [
+        "whisper-cli",
+        "--help"
+      ],
+      "expect_regex": "(?i)usage: .*whisper-cli",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media transcribe --engine"
+    ],
+    "notes": "Windows x64 CPU build b5907, the build of the whisper.cpp 1.9.6 release. The canary checks the CLI help. Install a compatible Whisper model separately.",
+    "size": 9168428
+  },
+  {
+    "id": "whisper-model-base",
+    "group": "speech",
+    "title": "Whisper base multilingual model",
+    "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "homepage": "https://huggingface.co/ggerganov/whisper.cpp",
+    "license": "MIT",
+    "kind": "file",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+    "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    "max_bytes": 167772160,
+    "bins": [
+      "ggml-base.bin"
+    ],
+    "canary": {
+      "argv": [],
+      "expect_regex": "",
+      "timeout_sec": 30
+    },
+    "used_by": [
+      "media transcribe --model"
+    ],
+    "notes": "Optional download of about 148 MB (141 MiB). Supports English and Korean. The canary verifies its SHA-256.",
+    "size": 147951465
+  },
+  {
+    "id": "espeak-ng",
+    "group": "speech",
+    "title": "eSpeak NG",
+    "version": "1.52.0",
+    "homepage": "https://github.com/espeak-ng/espeak-ng/releases/tag/1.52.0",
+    "license": "GPL-3.0-or-later",
+    "kind": "link",
+    "url": "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi",
+    "sha256": "TBD",
+    "max_bytes": 0,
+    "bins": [
+      "espeak-ng.exe"
+    ],
+    "canary": {
+      "argv": [
+        "espeak-ng.exe",
+        "--version"
+      ],
+      "expect_regex": "(?i)espeak ng.*\\d",
+      "timeout_sec": 10
+    },
+    "used_by": [
+      "media synthesize --engine",
+      "media synthesize --voice-data"
+    ],
+    "notes": "Install the Windows MSI manually. Keep its espeak-ng-data folder and put espeak-ng.exe on PATH for tools check."
+  },
+  {
+    "id": "ffmpeg",
+    "group": "media",
+    "title": "FFmpeg Essentials and FFprobe",
+    "version": "9.1",
+    "homepage": "https://www.gyan.dev/ffmpeg/builds/",
+    "license": "GPL-3.0-or-later",
+    "kind": "zip",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+    "max_bytes": 134217728,
+    "bins": [
+      "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe",
+      "ffmpeg-9.1-essentials_build/bin/ffprobe.exe"
+    ],
+    "canary": {
+      "argv": [
+        "ffmpeg",
+        "-version"
+      ],
+      "expect_regex": "^ffmpeg version 9\\.1\\b",
+      "timeout_sec": 10
+    },
+    "used_by": [],
+    "notes": "Gyan Windows x64 Essentials build for manual rendering and media inspection. The Windows workflow CLI previews the render plan.",
+    "size": 119467219
+  },
+  {
+    "id": "pandoc",
+    "group": "docs",
+    "title": "Pandoc",
+    "version": "3.14",
+    "homepage": "https://pandoc.org/installing.html",
+    "license": "GPL-2.0-or-later",
+    "kind": "zip",
+    "url": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip",
+    "sha256": "0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b",
+    "max_bytes": 67108864,
+    "bins": [
+      "pandoc-3.14/pandoc.exe"
+    ],
+    "canary": {
+      "argv": [
+        "pandoc",
+        "--version"
+      ],
+      "expect_regex": "^pandoc 3\\.14\\b",
+      "timeout_sec": 10
+    },
+    "used_by": [],
+    "notes": "Optional standalone conversion between document formats.",
+    "size": 43614099
+  },
+  {
+    "id": "graphviz",
+    "group": "media",
+    "title": "Graphviz",
+    "version": "16.1.2",
+    "homepage": "https://graphviz.org/download/",
+    "license": "EPL-1.0",
+    "kind": "zip",
+    "url": "https://gitlab.com/api/v4/projects/4207231/packages/generic/graphviz-releases/16.1.2/windows_10_cmake_Release_Graphviz-16.1.2-win64.zip",
+    "sha256": "0924501672e796e05d3b6dd402d518e352ed28e9329dc668f40ce52357aa9f4b",
+    "max_bytes": 67108864,
+    "bins": [
+      "Graphviz-16.1.2-win64/bin/dot.exe"
+    ],
+    "canary": {
+      "argv": [
+        "dot",
+        "-V"
+      ],
+      "expect_regex": "^dot - graphviz version 16\\.1\\.2\\b",
+      "timeout_sec": 10
+    },
+    "used_by": [],
+    "notes": "Optional standalone diagram rendering. Keep the accompanying plugins and DLLs.",
+    "size": 9766600
+  },
+  {
+    "id": "libreoffice",
+    "group": "docs",
+    "title": "LibreOffice",
+    "version": "26.8.3",
+    "homepage": "https://www.libreoffice.org/download/download-libreoffice/",
+    "license": "MPL-2.0",
+    "kind": "link",
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/",
+    "sha256": "TBD",
+    "max_bytes": 0,
+    "bins": [
+      "soffice.com",
+      "soffice.exe"
+    ],
+    "canary": {
+      "argv": [
+        "soffice.com",
+        "--version"
+      ],
+      "expect_regex": "^LibreOffice \\d",
+      "timeout_sec": 15
+    },
+    "used_by": [],
+    "notes": "The Document Foundation hosts the Windows x64 installers at download.documentfoundation.org. Install LibreOffice manually. Put its program directory on PATH for tools check."
+  },
+  {
+    "id": "faster-whisper",
+    "group": "speech",
+    "title": "faster-whisper",
+    "version": "1.2.1",
+    "homepage": "https://github.com/SYSTRAN/faster-whisper",
+    "license": "MIT",
+    "kind": "link",
+    "url": "https://pypi.org/project/faster-whisper/1.2.1/",
+    "sha256": "TBD",
+    "max_bytes": 0,
+    "bins": [],
+    "canary": null,
+    "used_by": [],
+    "notes": "Run python -m pip install --index-url https://pypi.org/simple faster-whisper==1.2.1 in its own venv. Dependencies resolve from PyPI without pins. Use it as a Python library inside that venv. Dependencies and separate speech models can be large."
+  },
+  {
+    "id": "mermaid-cli",
+    "group": "media",
+    "title": "Mermaid CLI",
+    "version": "12.2.0",
+    "homepage": "https://github.com/mermaid-js/mermaid-cli",
+    "license": "MIT",
+    "kind": "link",
+    "url": "https://www.npmjs.com/package/@mermaid-js/mermaid-cli/v/12.2.0",
+    "sha256": "TBD",
+    "max_bytes": 0,
+    "bins": [
+      "mmdc.cmd",
+      "node.exe"
+    ],
+    "canary": {
+      "argv": [
+        "node.exe",
+        "{bin_dir}/node_modules/@mermaid-js/mermaid-cli/src/cli.js",
+        "--version"
+      ],
+      "expect_regex": "^\\d+\\.\\d+\\.\\d+",
+      "timeout_sec": 15
+    },
+    "used_by": [],
+    "notes": "The GitHub project distributes the CLI through www.npmjs.com. Install @mermaid-js/mermaid-cli manually with npm. Engram already supplies Node. The check uses Node and the global npm installation next to mmdc.cmd."
+  }
+]
