@@ -1,6 +1,6 @@
 # Engram App Manager • design contract 1
 
-**Status** Proposed, pre-TDD. The product boundary is Windows x64 portable application delivery and maintenance. Public projection. Local-only inputs stay outside the repository. No file here is an admitted production feed.
+**Status** Target contract. See the [implementation matrix](README.md#traceability) before use. The product boundary is Windows x64 portable application delivery and maintenance. Public projection. Local-only inputs stay outside the repository. No file here is an admitted production feed.
 
 ## 1. Decisions and boundaries
 
@@ -12,7 +12,7 @@ Use the Engram 3.13.2 host. One keyboard TUI and a scriptable CLI consume the sa
 
 ## 2. Sources and ownership
 
-All paths below are repository-relative at the commits in the shipped app catalog. Engram's defaults/runtimes.json under _sys, _sys/defaults/tool-catalog.v1.json and _sys/defaults/packages/update-catalog.json supply 20 + 3 + 2 rows. The two packs also appear as projects under ContentFlow. Count each signed identity once. Managed CPython builds in _sys/defaults/python-offline-artifacts.json are variants of Python, separate from the bootstrap. The five top-level baseline distributions in _sys/defaults/requirements-runtime.txt, the pip bootstrap helper and transitive libraries are engine maintenance. They never become TUI choices.
+All paths below are repository-relative at the commits in the [evidence record](README.md#local-evidence-from-2026-12-13). Engram's defaults/runtimes.json under _sys, _sys/defaults/tool-catalog.v1.json and _sys/defaults/packages/update-catalog.json supply 20 + 3 + 2 rows. The two packs also appear as projects under ContentFlow. Count each signed identity once. Managed CPython builds in _sys/defaults/python-offline-artifacts.json are variants of Python, separate from the bootstrap. The five top-level baseline distributions in _sys/defaults/requirements-runtime.txt, the pip bootstrap helper and transitive libraries are engine maintenance. They never become TUI choices.
 
 PortaKit catalog.json supplies 20 tools and two individually selectable Notepad++ plugins. Four WinMerge scripts are bundled files. toolsets.json contributes ten categories, twelve profiles and six aliases. Freeze expansion at import, including empty selections. ContentFlow contentflow/tools.json supplies eight pinned file/ZIP entries and six links. Its pyproject.toml and packs/ai/pyproject.toml constrain Python. Operator overlays stay local and are never bundled. Exclude research candidates, historical snapshots, test wheels and repeated README mentions. Count the additional H/I/M and Python entries in catalog.supplement separately.
 
@@ -80,4 +80,3 @@ Use the resolved system directory S, usually _sys. Keep env, tools, AI, ContentF
 **Preservation.** VS Code data, Node npm-global, Notepad++ config.xml, shortcuts.xml and session.xml, WinMerge.ini and Everything.ini, Bookmarks.csv and Filters.csv survive. New vendor files win collisions in plugins and MergePlugins. Preserve extra user files in a recovery copy and re-enable only after compatibility review. WinMerge bundled scripts are never fetched twice. Keep one known-good previous program generation until smoke, dependent checks and retention review complete. Never prune active, referenced, pinned or pending-repair items. Relocation rebuilds disposable venv bindings, rechecks hard paths and invalidates external claims. Detach external items without uninstalling them.
 
 **Offline.** The existing engram update --offline can still check core/tools online. apps --offline cannot call that broad path. Resolve from local metadata and cache, prohibit DNS, remote lookup, npm view, certificate fetch fallback, telemetry, browser launch and self-update. Block any adapter that cannot honor this. Report every miss together with expected pin, origin reference, digest and target cache. Reuse signed pack and managed Python caches in their native paths. Graceful failure on expired data, never weaken the verifier.
-

@@ -60,7 +60,15 @@ def _host(root, overrides):
             return original
         live = read(root / name)
         if live != original:
-            overrides.append(name)
+            if name == "runtimes.json":
+                previous = {**original["runtimes"], **original["tools"]}
+                deployed = {**live["runtimes"], **live["tools"]}
+            else:
+                previous = {v["tool_id"]: v for v in original["tools"]}
+                deployed = {v["tool_id"]: v for v in live["tools"]}
+            for key, row in previous.items():
+                if deployed.get(key) != row:
+                    overrides[key] = {"source": name, "shipped_pin": row["version"]}
         return live
 
     registry = effective("runtimes.json")
@@ -155,7 +163,7 @@ def load(root, overlay=None):
     data = read(root / "defaults/apps.json")
     if data["schema"] != 1 or data["platform"] != "windows-x64":
         raise ValueError("unsupported app catalog")
-    data["overrides"] = []
+    data["overrides"] = {}
     records = normalize([*_host(root, data["overrides"]), *data.pop("records")])
     rows = data["items"]
     items = {v["id"]: v for v in rows}

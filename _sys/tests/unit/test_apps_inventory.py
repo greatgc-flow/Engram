@@ -65,3 +65,47 @@ def test_T012_changed_digest():
     }
     with pytest.raises(ValueError, match="conflicting"):
         catalog.normalize([row, dict(row, source="b", integrity="b")])
+
+
+def test_T003_reconcile_override(tmp_path):
+    import json
+    import shutil
+
+    from core import apps_plan
+
+    shutil.copytree(ROOT / "defaults", tmp_path / "defaults")
+    raw = catalog.read(tmp_path / "defaults/runtimes.json")
+    original = raw["tools"]["jq"]["version"]
+    raw["tools"]["jq"]["version"] = "fixture-pin"
+    (tmp_path / "runtimes.json").write_text(json.dumps(raw))
+    c = catalog.load(tmp_path)
+    row = apps_plan.resolve(c, apps_plan.intent(["jq"], operation="update"), {})[
+        "actions"
+    ][0]
+    assert row["operation"] == "guide"
+    assert "fixture-pin" in row["variant"]
+    assert original in row["reason"] and "override" in row["reason"]
+
+
+def test_T007_alias_case_collision(tmp_path):
+    import json
+    import shutil
+
+    shutil.copytree(ROOT / "defaults", tmp_path / "defaults")
+    data = catalog.read(tmp_path / "defaults/tool-catalog.v1.json")
+    data["tools"][1]["aliases"].append("CC")
+    (tmp_path / "tool-catalog.v1.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="ambiguous alias"):
+        catalog.load(tmp_path)
+
+
+def test_T008_six_shared_variants():
+    c = catalog.load(ROOT)
+    twins = {k for k, v in c["items"].items() if len(v["variants"][0]["sources"]) == 2}
+    assert twins == {"ripgrep", "bat", "delta", "fzf", "sd", "hyperfine"}
+    for key in twins:
+        variants = c["items"][key]["variants"]
+        assert len(variants) == 1 and set(variants[0]["sources"]) == {
+            "Engram",
+            "portakit",
+        }

@@ -1,97 +1,97 @@
-test,requirement,work,given,when,then,result
-T001,R01,W0,61 public rows,normalize,52 IDs with 9 overlaps and 61 origins,NOT_RUN
-T002,R01,W0,unknown source row or orphan,validate,reject and print source selector,NOT_RUN
-T003,R01,W0,catalog version differs from local override,review,show both and block silent overwrite,NOT_RUN
-T004,R02,W0,pk.all-curated,expand,20 original tools and zero add-ons,NOT_RUN
-T005,R02,W0,pk.nw or an empty category,preview,empty and no fallback to all,NOT_RUN
-T006,R02,W0,pk.portable-productivity,order,7zr before 7zip and no other category,NOT_RUN
-T007,R02,W0,same alias bound to two tools,load,reject case-insensitive collision,NOT_RUN
-T008,R03,W1,six duplicate digests,combine,one download per digest and both origin labels,NOT_RUN
-T009,R03,W1,fd MSVC present but GNU desired,plan,show variant change with no auto conversion,NOT_RUN
-T010,R03,W1,yq ZIP and EXE,inspect,distinct artifacts and old filename mapping,NOT_RUN
-T011,R03,W1,jq 1.7.1 imported,plan update,compare with jq-1.8.2 using approved mapping and explicit switch,NOT_RUN
-T012,R03,W1,same ID version variant but unequal hash,ingest,quarantine both pending review,NOT_RUN
-T013,R04,W1,7zip selected alone,plan,exact 7zr precedes SFX and reason shown,NOT_RUN
-T014,R04,W1,installed 7zip with no 7zr,launch readiness,no runtime edge for extractor,NOT_RUN
-T015,R04,W1,A requires B requires A,plan,return cycle witness with no writes,NOT_RUN
-T016,R04,W1,optional dependency absent,plan,no addition unless requested,NOT_RUN
-T017,R04,W1,shared dependency selected twice,plan twice,identical digest and unique actions,NOT_RUN
-T018,R05,W1,text editor undecided,noninteractive plan,NEEDS_CHOICE and both eligible IDs,NOT_RUN
-T019,R05,W1,compareplus plus vscode,resolve,keep vscode and require notepad++ with reason,NOT_RUN
-T020,R05,W1,faster-whisper chosen for native stt,resolve,reject substitution and offer stt-manual,NOT_RUN
-T021,R05,W1,both editors present,switch interactive default,retain both and alter only selected profile,NOT_RUN
-T022,R05,W1,pinned CLI jq and user picks dasel,resolve,preserve jq command requirement,NOT_RUN
-T023,R06,W1,only embedded 3.15 available,plan contentflow,add managed py312 and keep bootstrap unchanged,NOT_RUN
-T024,R06,W1,py314 and py312 already installed,plan pack pair,reuse managed compatible series without duplicate provisioning,NOT_RUN
-T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus reviewed lock,NOT_RUN
-T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,NOT_RUN
-T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,NOT_RUN
-T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and route and reason with no split glyph,NOT_RUN
-T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,NOT_RUN
-T030,R07,W2,piped stdin or no color,open selector,line/JSON guidance and zero implicit approval,NOT_RUN
-T031,R07,W2,mixed set with repeated Escape,go back then cancel,"retain edits until cancel, no side effects",NOT_RUN
-T032,R08,W2,catalog or selected binary changes after plan,apply,STALE_PLAN before mutation,NOT_RUN
-T033,R08,W2,different host or root,apply old token,reject and re-plan,NOT_RUN
-T034,R08,W2,read-only filesystem,preview to stdout,no locks downloads or state writes,NOT_RUN
-T035,R08,W2,no space for staged tree plus rollback,apply,block before download with byte shortfall,NOT_RUN
-T036,R09,W3,existing legacy tool and imported copy,update,one active owner with other copy read-only,NOT_RUN
-T037,R09,W3,SQLite SHA3 and agy SHA512,validate,use declared algorithm without downgrade,NOT_RUN
-T038,R09,W3,npm peer integrity unavailable or changed,apply,"no blind install, direct user to reviewed legacy operation",NOT_RUN
-T039,R09,W3,bootstrap incomplete,open apps,report bootstrap scope before any setup,NOT_RUN
-T040,R09,W3,active legacy journal,apply,BUSY or recovery guidance without nested lock,NOT_RUN
-T041,R10,W3,"portable ZIP contains absolute, parent, ADS, device or case collision",extract,reject whole archive with active tree intact,NOT_RUN
-T042,R10,W3,"excess expansion, reparse point or unexpected member",stage,abort and quarantine owned staging only,NOT_RUN
-T043,R10,W3,7zr hash drift,stage SFX,refuse before extraction and never execute SFX,NOT_RUN
-T044,R10,W3,Notepad++ user settings and vendor plugin collision,upgrade,"preserve settings, vendor binary wins, extra plugin quarantined for compatibility review",NOT_RUN
-T045,R10,W3,"WinMerge settings, Everything bookmarks and VS Code data",upgrade,preserve all declared mutable files and verify hashes,NOT_RUN
-T046,R10,W3,missing plugin ABI or main DLL,install add-on,keep previous host working,NOT_RUN
-T047,R11,W3,same content verified twice,reapply,second run zero downloads and activations,NOT_RUN
-T048,R11,W3,interruption before and after pointer swap,resume,deterministic old or verified new generation once,NOT_RUN
-T049,R11,W3,failed smoke or locked exe,update,"old active retained, report retry and no force kill",NOT_RUN
-T050,R11,W3,volume removed during commit,restart,wait for matching root identity then recover,NOT_RUN
-T051,R11,W3,shared Python in use,remove,block with dependent list,NOT_RUN
-T052,R11,W3,changed user data after activation,rollback,preserve newer user files and revert only program,NOT_RUN
-T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",NOT_RUN
-T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,NOT_RUN
-T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,NOT_RUN
-T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,NOT_RUN
-T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,NOT_RUN
-T058,R12,W4,MSI returns 3010 or 1641,observe,"record restart state, no automated reboot or success before reprobe",NOT_RUN
-T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and dependents blocked,NOT_RUN
-T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",NOT_RUN
-T061,R12,W4,external product selected for removal,apply,detach binding only,NOT_RUN
-T062,R13,W4,offline missing artifacts across owners,plan,list all misses without any network attempt,NOT_RUN
-T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,NOT_RUN
-T064,R13,W4,redirect outside admitted path or HTTPS,fetch,reject before body is used,NOT_RUN
-T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed without changing installed state,NOT_RUN
-T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,NOT_RUN
-T067,R14,W5,contentflow 0.2.0 to 0.2.1,review,delegate compatible patch to signed owner,NOT_RUN
-T068,R14,W5,contentflow 0.1.0,update,MIGRATION_REQUIRED with verify-only and data recovery steps,NOT_RUN
-T069,R14,W5,old contentflow tools root and new managed root,import,bind read-only until single-writer cutover,NOT_RUN
-T070,R14,W5,AI pack only,install,"no workflow pack, model or server fetched",NOT_RUN
-T071,R14,W5,pack source absent after cutover,offline install,use current signed manifest and verified cache or fail safely,NOT_RUN
-T072,R15,W5,OCR Korean with English only,resolve,add tessdata-kor without silently changing language,NOT_RUN
-T073,R15,W5,inspection for different PDF or missing page,run preflight,block OCR only,NOT_RUN
-T074,R15,W5,MarkItDown GC lacks inspection option,check,offer valid existing same-file inspection,NOT_RUN
-T075,R15,W5,eSpeak binary without voice directory,verify TTS,block until tree digest validated,NOT_RUN
-T076,R15,W5,wrong WAV sample rate or model family,check transcription,reject unsupported inputs,NOT_RUN
-T077,R15,W5,ffmpeg present,preview,no claim of Windows production rendering,NOT_RUN
-T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own proof, Visio blocked, text remains available",NOT_RUN
-T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,NOT_RUN
-T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",NOT_RUN
-T081,R16,W5,GPU selected without driver evidence,plan,offer explicit CPU alternative without modifying host,NOT_RUN
-T082,R16,W5,missing agent lock,show guide,block reproducibility claim and no global npm or pip,NOT_RUN
-T083,R16,W5,model library copied to new PC,verify,check all referenced blobs and re-evaluate hardware,NOT_RUN
-T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness claim,NOT_RUN
-T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,NOT_RUN
-T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and all tickets,NOT_RUN
-T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,NOT_RUN
-T088,R17,W6,profile with user paths or tokens,export,serialize IDs and options only,NOT_RUN
-T089,R17,W6,system install queued while offline,apply portable subset,only explicitly independent subset proceeds,NOT_RUN
-T090,R18,W6,old URL policy with Engram release URL,check fixtures,reject until bridge validator ships,NOT_RUN
-T091,R18,W6,new URL outside exact allowed repository,validate,reject even after bridge release,NOT_RUN
-T092,R18,W6,Aegis raw URL unavailable,test migration,verify replacement ZIP and matching digest,NOT_RUN
-T093,R18,W6,legacy-only client with missing source,rehearse,block deletion pending upgrade or offline rescue,NOT_RUN
-T094,R18,W6,private PR or unapproved model file in public export,release review,block publication and retain private archive,NOT_RUN
-T095,R18,W6,"missing issue, tag, release sidecar or restore evidence",retire,HOLD and keep repository,NOT_RUN
-T096,R18,W6,all gates satisfied without owner permission,retire,remain archived candidate only,NOT_RUN
+test,requirement,work,given,when,then,result,evidence
+T001,R01,W0,61 public rows,normalize,52 IDs with 9 overlaps and 61 origins,PASS,_sys/tests/unit/test_apps_inventory.py
+T002,R01,W0,unknown source row or orphan,validate,reject and print source selector,NOT_RUN,
+T003,R01,W0,catalog version differs from local override,review,show both and block silent overwrite,PASS,_sys/tests/unit/test_apps_inventory.py
+T004,R02,W0,pk.all-curated,expand,20 original tools and zero add-ons,PASS,_sys/tests/unit/test_apps_plan.py
+T005,R02,W0,pk.nw or an empty category,preview,empty and no fallback to all,PASS,_sys/tests/unit/test_apps_plan.py
+T006,R02,W0,pk.portable-productivity,order,7zr before 7zip and no other category,PASS,_sys/tests/unit/test_apps_plan.py
+T007,R02,W0,same alias bound to two tools,load,reject case-insensitive collision,PASS,_sys/tests/unit/test_apps_inventory.py
+T008,R03,W1,six duplicate digests,combine,one download per digest and both origin labels,PASS,_sys/tests/unit/test_apps_inventory.py
+T009,R03,W1,fd MSVC present but GNU desired,plan,show variant change with no auto conversion,NOT_RUN,
+T010,R03,W1,yq ZIP and EXE,inspect,distinct artifacts and old filename mapping,NOT_RUN,
+T011,R03,W1,jq 1.7.1 imported,plan update,compare with jq-1.8.2 using approved mapping and explicit switch,NOT_RUN,
+T012,R03,W1,same ID version variant but unequal hash,ingest,quarantine both pending review,NOT_RUN,
+T013,R04,W1,7zip selected alone,plan,exact 7zr precedes SFX and reason shown,PASS,_sys/tests/unit/test_apps_plan.py
+T014,R04,W1,installed 7zip with no 7zr,launch readiness,no runtime edge for extractor,PASS,_sys/tests/unit/test_apps_plan.py
+T015,R04,W1,A requires B requires A,plan,return cycle witness with no writes,PASS,_sys/tests/unit/test_apps_plan.py
+T016,R04,W1,optional dependency absent,plan,no addition unless requested,PASS,_sys/tests/unit/test_apps_plan.py
+T017,R04,W1,shared dependency selected twice,plan twice,identical digest and unique actions,PASS,_sys/tests/unit/test_apps_plan.py
+T018,R05,W1,text editor undecided,noninteractive plan,NEEDS_CHOICE and both eligible IDs,PASS,_sys/tests/unit/test_apps_plan.py
+T019,R05,W1,compareplus plus vscode,resolve,keep vscode and require notepad++ with reason,PASS,_sys/tests/unit/test_apps_plan.py
+T020,R05,W1,faster-whisper chosen for native stt,resolve,reject substitution and offer stt-manual,PASS,_sys/tests/unit/test_apps_plan.py
+T021,R05,W1,both editors present,switch interactive default,retain both and alter only selected profile,NOT_RUN,
+T022,R05,W1,pinned CLI jq and user picks dasel,resolve,preserve jq command requirement,PASS,_sys/tests/unit/test_apps_plan.py
+T023,R06,W1,only embedded 3.15 available,plan contentflow,add managed py312 and keep bootstrap unchanged,PASS,_sys/tests/unit/test_apps_plan.py
+T024,R06,W1,py314 and py312 already installed,plan pack pair,reuse managed compatible series without duplicate provisioning,NOT_RUN,
+T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus reviewed lock,NOT_RUN,
+T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,NOT_RUN,
+T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,NOT_RUN,
+T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and route and reason with no split glyph,NOT_RUN,
+T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,NOT_RUN,
+T030,R07,W2,piped stdin or no color,open selector,line/JSON guidance and zero implicit approval,PASS,_sys/tests/unit/test_apps_cli.py
+T031,R07,W2,mixed set with repeated Escape,go back then cancel,"retain edits until cancel, no side effects",NOT_RUN,
+T032,R08,W2,catalog or selected binary changes after plan,apply,STALE_PLAN before mutation,NOT_RUN,
+T033,R08,W2,different host or root,apply old token,reject and re-plan,PASS,_sys/tests/unit/test_apps_store.py
+T034,R08,W2,read-only filesystem,preview to stdout,no locks downloads or state writes,NOT_RUN,
+T035,R08,W2,no space for staged tree plus rollback,apply,block before download with byte shortfall,PASS,_sys/tests/unit/test_apps_store.py
+T036,R09,W3,existing legacy tool and imported copy,update,one active owner with other copy read-only,NOT_RUN,
+T037,R09,W3,SQLite SHA3 and agy SHA512,validate,use declared algorithm without downgrade,NOT_RUN,
+T038,R09,W3,npm peer integrity unavailable or changed,apply,"no blind install, direct user to reviewed legacy operation",NOT_RUN,
+T039,R09,W3,bootstrap incomplete,open apps,report bootstrap scope before any setup,NOT_RUN,
+T040,R09,W3,active legacy journal,apply,BUSY or recovery guidance without nested lock,NOT_RUN,
+T041,R10,W3,"portable ZIP contains absolute, parent, ADS, device or case collision",extract,reject whole archive with active tree intact,PASS,_sys/tests/unit/test_apps_store.py
+T042,R10,W3,"excess expansion, reparse point or unexpected member",stage,abort and quarantine owned staging only,NOT_RUN,
+T043,R10,W3,7zr hash drift,stage SFX,refuse before extraction and never execute SFX,NOT_RUN,
+T044,R10,W3,Notepad++ user settings and vendor plugin collision,upgrade,"preserve settings, vendor binary wins, extra plugin quarantined for compatibility review",NOT_RUN,
+T045,R10,W3,"WinMerge settings, Everything bookmarks and VS Code data",upgrade,preserve all declared mutable files and verify hashes,NOT_RUN,
+T046,R10,W3,missing plugin ABI or main DLL,install add-on,keep previous host working,NOT_RUN,
+T047,R11,W3,same content verified twice,reapply,second run zero downloads and activations,PASS,_sys/tests/unit/test_apps_store.py
+T048,R11,W3,interruption before and after pointer swap,resume,deterministic old or verified new generation once,NOT_RUN,
+T049,R11,W3,failed smoke or locked exe,update,"old active retained, report retry and no force kill",NOT_RUN,
+T050,R11,W3,volume removed during commit,restart,wait for matching root identity then recover,NOT_RUN,
+T051,R11,W3,shared Python in use,remove,block with dependent list,NOT_RUN,
+T052,R11,W3,changed user data after activation,rollback,preserve newer user files and revert only program,NOT_RUN,
+T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",NOT_RUN,
+T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,NOT_RUN,
+T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,NOT_RUN,
+T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,NOT_RUN,
+T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,NOT_RUN,
+T058,R12,W4,MSI returns 3010 or 1641,observe,"record restart state, no automated reboot or success before reprobe",NOT_RUN,
+T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and dependents blocked,NOT_RUN,
+T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",NOT_RUN,
+T061,R12,W4,external product selected for removal,apply,detach binding only,NOT_RUN,
+T062,R13,W4,offline missing artifacts across owners,plan,list all misses without any network attempt,NOT_RUN,
+T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,NOT_RUN,
+T064,R13,W4,redirect outside admitted path or HTTPS,fetch,reject before body is used,NOT_RUN,
+T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed without changing installed state,NOT_RUN,
+T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,NOT_RUN,
+T067,R14,W5,contentflow 0.2.0 to 0.2.1,review,delegate compatible patch to signed owner,NOT_RUN,
+T068,R14,W5,contentflow 0.1.0,update,MIGRATION_REQUIRED with verify-only and data recovery steps,NOT_RUN,
+T069,R14,W5,old contentflow tools root and new managed root,import,bind read-only until single-writer cutover,NOT_RUN,
+T070,R14,W5,AI pack only,install,"no workflow pack, model or server fetched",NOT_RUN,
+T071,R14,W5,pack source absent after cutover,offline install,use current signed manifest and verified cache or fail safely,NOT_RUN,
+T072,R15,W5,OCR Korean with English only,resolve,add tessdata-kor without silently changing language,PASS,_sys/tests/unit/test_apps_plan.py
+T073,R15,W5,inspection for different PDF or missing page,run preflight,block OCR only,NOT_RUN,
+T074,R15,W5,MarkItDown GC lacks inspection option,check,offer valid existing same-file inspection,NOT_RUN,
+T075,R15,W5,eSpeak binary without voice directory,verify TTS,block until tree digest validated,NOT_RUN,
+T076,R15,W5,wrong WAV sample rate or model family,check transcription,reject unsupported inputs,NOT_RUN,
+T077,R15,W5,ffmpeg present,preview,no claim of Windows production rendering,NOT_RUN,
+T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own proof, Visio blocked, text remains available",NOT_RUN,
+T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,NOT_RUN,
+T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",NOT_RUN,
+T081,R16,W5,GPU selected without driver evidence,plan,offer explicit CPU alternative without modifying host,NOT_RUN,
+T082,R16,W5,missing agent lock,show guide,block reproducibility claim and no global npm or pip,NOT_RUN,
+T083,R16,W5,model library copied to new PC,verify,check all referenced blobs and re-evaluate hardware,NOT_RUN,
+T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness claim,NOT_RUN,
+T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,NOT_RUN,
+T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and all tickets,NOT_RUN,
+T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,NOT_RUN,
+T088,R17,W6,profile with user paths or tokens,export,serialize IDs and options only,NOT_RUN,
+T089,R17,W6,system install queued while offline,apply portable subset,only explicitly independent subset proceeds,NOT_RUN,
+T090,R18,W6,old URL policy with Engram release URL,check fixtures,reject until bridge validator ships,NOT_RUN,
+T091,R18,W6,new URL outside exact allowed repository,validate,reject even after bridge release,PASS,_sys/tests/unit/test_apps_bridge.py
+T092,R18,W6,Aegis raw URL unavailable,test migration,verify replacement ZIP and matching digest,PASS,_sys/tests/unit/test_apps_sources.py
+T093,R18,W6,legacy-only client with missing source,rehearse,block deletion pending upgrade or offline rescue,NOT_RUN,
+T094,R18,W6,private PR or unapproved model file in public export,release review,block publication and retain private archive,NOT_RUN,
+T095,R18,W6,"missing issue, tag, release sidecar or restore evidence",retire,HOLD and keep repository,NOT_RUN,
+T096,R18,W6,all gates satisfied without owner permission,retire,remain archived candidate only,NOT_RUN,

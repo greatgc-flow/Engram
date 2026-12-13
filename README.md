@@ -1,6 +1,6 @@
 <div align="center">
   <h1>📦 Engram</h1>
-  <p><b>A clean, portable Windows dev environment. Nothing more.</b></p>
+  <p><b>Portable Windows tools and application management.</b></p>
   <p>Virtualized Python/Node/Git/VS Code under one drive-letter-free tree — install it, register it, work, uninstall it without a trace.</p>
 
   [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://www.microsoft.com/windows)
@@ -14,6 +14,8 @@
 Engram installs its runtimes and CLI tools inside the portable folder. Use `menu enable` or `menu disable` to manage the optional Explorer context menu. `engram uninstall` removes Engram program files and keeps user data by default. It stops if installed or retained pack state requires recovery.
 
 Engram manages vendor AI CLIs such as Claude Code and Codex. PeerHub runs separately. See [manual PeerHub setup](#ai-to-ai-collaboration--peerhub).
+
+See the [App Manager pilot](docs/design/app-manager/README.md) for the keyboard picker, signed pack handoff, file updates and separate Windows installer staging. Start with `engram apps --help`.
 
 ## What it does
 

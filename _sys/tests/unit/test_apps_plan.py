@@ -128,3 +128,59 @@ def test_T089_independent_subset(c):
     assert (
         plan.file_subset(c, resolve(c, "pandoc", "tesseract", offline=True), {}) is None
     )
+
+
+def test_T005_T006_exact_kit(c):
+    assert ids(resolve(c, "pk.nw")) == []
+    assert ids(resolve(c, "pk.portable-productivity")) == [
+        "7zr",
+        "7zip",
+        "dasel",
+        "everything",
+        "grepwin",
+        "miller",
+    ]
+
+
+def test_T016_no_optional_addons(c):
+    assert ids(resolve(c, "notepad++")) == ["notepad++"]
+
+
+def test_T020_exact_native_speech(c):
+    with pytest.raises(ValueError, match="stt-manual"):
+        resolve(c, features=["stt"], choices={"speech": "faster-whisper"})
+    assert "faster-whisper" in ids(resolve(c, features=["stt-manual"]))
+
+
+def test_T022_keep_exact_filter(c):
+    assert set(ids(resolve(c, "jq", "@json", choices={"json": "dasel"}))) == {
+        "jq",
+        "dasel",
+    }
+
+
+def test_T004_profile_expansion(c):
+    selected = ids(resolve(c, "pk.all-curated"))
+    assert len(selected) == 20
+    assert set(selected) == set(c["profiles"]["pk.all-curated"])
+    assert {"compareplus", "jsontools"}.isdisjoint(selected)
+
+
+def test_T019_exact_host_reason(c):
+    p = resolve(c, "compareplus", "vscode")
+    host = next(row for row in p["actions"] if row["id"] == "notepad++")
+    assert "compareplus -> notepad++" in host["reason"]
+
+
+def test_T072_language_with_existing_english(c):
+    existing = {
+        "installed": {
+            "tessdata-eng": plan.digest(c["items"]["tessdata-eng"]["variants"][0])
+        }
+    }
+    p = plan.resolve(c, plan.intent(features=["ocr-ko"]), existing)
+    assert "tessdata-eng" not in ids(p)
+    assert (
+        next(row for row in p["actions"] if row["id"] == "tessdata-kor")["operation"]
+        == "install"
+    )

@@ -1,6 +1,6 @@
 # Operator flows and TUI specification
 
-All apps commands are proposed. Manual examples below are guidance only. Do not paste them into an unreviewed environment. No automation in this package launches them.
+The screens below describe the target. See [the current pilot](README.md#try-the-pilot) for implemented commands. Manual examples below are guidance only. Do not paste them into an unreviewed environment. No automation in this package launches them.
 
 ## Screens and interaction
 
@@ -21,14 +21,14 @@ Keep / for search, arrows and PageUp/PageDown for navigation, Space for toggle, 
 
 ## Windows installer delivery
 
-| Product | Default source status | Required promotion evidence | Existing-folder alternative |
+| Product | Legacy source status | Required promotion evidence | Existing-folder alternative |
 |---|---|---|---|
 | Tesseract 5.5.3 | ContentFlow links to an EXE with no trusted digest | Pin exact Windows build, publisher, size, SHA-256, redistribution decision and exit mapping | Imported exe, DLLs, required traineddata and synthetic page |
 | eSpeak NG 1.52.0 | MSI link, digest missing | Pin package architecture, identity, signer, size and digest | Explicit extracted image containing voice tree with voice-digest |
 | LibreOffice 26.8.3 | Directory link only | Resolve exact x64 installer independently, admit publisher, byte count, digest and version | Portable distribution as separate candidate after license, profile and relocation checks |
 | Driver, VC runtime, Office, Windows feature or database | Host-dependent | Detect condition and show vendor or organization handoff. No universal download | Never bind a guessed file from PATH |
 
-The three S defaults start in GUIDE_ONLY. Show the catalog origin from the shipped app catalog and open the vendor page only on explicit request. Allow a user-supplied path for detection. User-supplied bytes do not become trusted because a local digest was computed. For future admission maintain a reviewed release entry with exact product, variant, filename, immutable bytes/digest, public download terms, expected signer or reviewed exception, probe, exit rules and allowed OS builds. Without that evidence prohibit engine download and assisted execution. Never bundle paid or restricted installers.
+The legacy link records were GUIDE_ONLY. The pilot separately pins three exact files for manual staging with SHA-256 and byte count. Assisted execution remains unavailable. The following requirements apply before promoting any candidate to that route. Show the catalog origin from the shipped app catalog and open the vendor page only on explicit request. Allow a user-supplied path for detection. User-supplied bytes do not become trusted because a local digest was computed. For future admission maintain a reviewed release entry with exact product, variant, filename, immutable bytes/digest, public download terms, expected signer or reviewed exception, probe, exit rules and allowed OS builds. Without that evidence prohibit assisted execution. Never bundle paid or restricted installers.
 
 1. **Stage only** checks availability, target and cap, downloads into temporary storage or imports a matching local file, verifies bytes and required signature, then atomically saves under the separate system cache. Show path, source, version, publisher, digest, size and restart risk. No process starts. Default action is reveal folder.
 2. **Direct** lets the user run the file separately. **Assisted** requires a fresh interactive ticket for one exact artifact after seeing its implications. Bind it to root, host, user session, plan digest and installer digest. Proposed expiry is ten minutes or first use. Re-verify the regular file and signer just before opening. Reject replacement, stale state or unsafe directory ownership. Open the Windows installer UI through the supported OS file handler or fixed MSI UI route. No catalog-supplied command line, hidden flags, automatic UAC answer, silent install, service activation or forced reboot. Hand off elevation to Windows. When exit observation is unreliable preserve pending state.
@@ -69,5 +69,4 @@ This first pass excludes lifecycle scripts and may leave browser or native asset
 - [VS Code portable data](https://code.visualstudio.com/docs/setup/portable), [Everything installation](https://www.voidtools.com/support/everything/installing_everything/), [LibreOffice Portable](https://www.libreoffice.org/download/portable-versions/)
 - [Ollama Windows standalone](https://docs.ollama.com/windows), [Python venv](https://docs.python.org/3/library/venv.html), [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci/)
 
-These sources explain product behavior. They do not verify the pinned files. Exact source metadata and repository-specific checks live in the shipped app catalog and catalog.json.
-
+These sources explain product behavior. They do not verify the pinned files. Exact source metadata and repository-specific checks live in [the shipped app catalog](../../../_sys/defaults/apps.json) and [the evidence record](README.md#local-evidence-from-2026-12-13).

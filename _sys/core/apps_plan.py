@@ -49,6 +49,14 @@ def _graph(c, request, installed):
     for k, v in selected.items():
         if k not in c["choices"] or v not in c["choices"][k]["options"]:
             raise ValueError("invalid selection for " + k)
+    if (
+        ("stt" in request["features"] or "stt" in request["requested"])
+        and selected.get("speech") == "faster-whisper"
+        and "choose.speech" not in request["requested"]
+    ):
+        raise ValueError(
+            "Native stt requires whisper-cpp. Select stt-manual for faster-whisper."
+        )
     edges, reasons, pending, trail = {}, {}, set(), []
 
     def visit(key):
@@ -206,8 +214,11 @@ def resolve(c, request, facts):
                     "pack": "verify a cached signed ZIP with the pack owner",
                     "python": "supply the matching managed Python archive",
                 }.get(owner, "offline owner check required")
-            if c.get("overrides") and owner in ("core", "peer"):
-                detail += " / review local override"
+            if key in c.get("overrides", {}) and owner in ("core", "peer"):
+                detail += (
+                    " / review local override against shipped pin "
+                    + c["overrides"][key]["shipped_pin"]
+                )
         elif owner == "guide":
             if "nodejs" in needs:
                 detail = "Manual npm project with reviewed package-lock.json. Use npm ci locally and verify the CLI."
