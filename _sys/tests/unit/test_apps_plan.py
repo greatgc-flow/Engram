@@ -160,7 +160,9 @@ def test_T022_keep_exact_filter(c):
 
 
 def test_T004_profile_expansion(c):
-    selected = ids(resolve(c, "pk.all-curated"))
+    rows = resolve(c, "pk.all-curated")["actions"]
+    assert [r["id"] for r in rows if r["owner"] == "external"] == ["winps"]
+    selected = [r["id"] for r in rows if r["owner"] != "external"]
     assert len(selected) == 20
     assert set(selected) == set(c["profiles"]["pk.all-curated"])
     assert {"compareplus", "jsontools"}.isdisjoint(selected)
