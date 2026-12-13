@@ -120,7 +120,9 @@ def resolve(c, request, facts):
             raise ValueError("No previous generation")
         graph, reasons, pending = {key: []}, {key: mode}, []
     else:
-        graph, reasons, pending = _graph(c, request, installed)
+        graph, reasons, pending = _graph(
+            c, request, {**installed, **facts.get("runtimes", {})}
+        )
     actions = []
     misses = False
     for key, needs in graph.items():
@@ -138,6 +140,14 @@ def resolve(c, request, facts):
             detail = "keep all generations and user files"
         elif request["portable_only"] and route in ("S", "C", "H"):
             op, detail = "block", "host binding excluded"
+        elif owner == "python" and key in facts.get("runtimes", {}):
+            runtime = facts["runtimes"][key]
+            op, ref = "retain", runtime["ref"]
+            detail = (
+                "managed CPython "
+                + runtime["version"]
+                + " registered, verify package compatibility"
+            )
         elif installed.get(key) == ref:
             op = "retain"
         elif (

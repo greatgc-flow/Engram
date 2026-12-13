@@ -1258,7 +1258,7 @@
       "id": "aegis",
       "source": "portakit",
       "pin": "4.1.0-ps2",
-      "origin": "https://raw.githubusercontent.com/greatgc-flow/portakit/81397b551e3135afb747ef8bca741e30300b6c9a/assets/aegis/Aegis-4.1.0-ps2.zip",
+      "origin": "https://raw.githubusercontent.com/greatgc-flow/Engram/2df999bd95ceb51be400212e7624a6b80fa861e1/packs/aegis/Aegis-4.1.0-ps2.zip",
       "integrity": "sha256:26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc",
       "format": "zip",
       "bins": [

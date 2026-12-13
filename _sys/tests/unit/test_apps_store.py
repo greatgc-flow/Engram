@@ -174,3 +174,53 @@ def test_T046_mutable_state_survives(pilot):
     with pytest.raises(ValueError, match="untracked"):
         install(pilot, "update")
     assert (prev.parent / "profile.txt").read_text() == "personal"
+
+
+def test_T024_active_full_python(pilot, monkeypatch):
+    from core import python_registry
+
+    build = {
+        "series": "3.14",
+        "version": "3.14.10",
+        "executable_rel": "env/py/python.exe",
+        "state": "ACTIVE",
+    }
+    reg = {
+        "series": {"3.14": {"active_build": "build-a"}},
+        "builds": {"build-a": build},
+    }
+    monkeypatch.setattr(python_registry, "inventory", lambda root: {"registry": reg})
+    c = apps_catalog.load(pilot)
+
+    def actions():
+        return apps_plan.resolve(c, apps_plan.intent(["ai"]), store.observe(pilot, c))[
+            "actions"
+        ]
+
+    assert actions()[0]["id"] == "py312"
+    target = pilot / build["executable_rel"]
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"interpreter")
+    assert actions()[0]["id"] == "py314"
+    assert actions()[0]["operation"] == "retain"
+    assert actions()[1]["operation"] == "guide"
+
+
+def test_T033_T085_moved_root(pilot):
+    local(pilot)
+    install(pilot)
+    p = plan(pilot, "remove")
+    moved = pilot.rename(pilot.parent / "\ud55c\uae00 drive")
+    with pytest.raises(store.Stale):
+        store.apply(moved, p, p["digest"])
+    assert store.location(moved, "pandoc").read_bytes() == b"first"
+
+
+def test_T035_shortfall(pilot, monkeypatch):
+    from types import SimpleNamespace
+
+    local(pilot)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=10))
+    with pytest.raises(ValueError, match="73718 bytes"):
+        install(pilot)
+    assert not (pilot / "data/apps").exists()

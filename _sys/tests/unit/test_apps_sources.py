@@ -1,8 +1,8 @@
 """Ensure absorbed build roots remain aligned with the signed host and public catalog."""
 
-from pathlib import Path
 import json
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -51,6 +51,7 @@ def test_T071_pair_probe(tmp_path):
     result = subprocess.run(
         [sys.executable, "-I", "-B", str(ROOT / "packs/probe_pair.py")],
         cwd=tmp_path,
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,
@@ -93,6 +94,7 @@ def test_T095_incomplete_archive(tmp_path):
             str(ROOT / "packs/verify_archive.py"),
             str(tmp_path),
         ],
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,
@@ -100,3 +102,11 @@ def test_T095_incomplete_archive(tmp_path):
     assert result.returncode == 1
     assert result.stdout.count("MISSING") == 20
     assert "HOLD" in result.stdout
+
+
+def test_T092_independent_origin():
+    rows = json.loads((ROOT / "_sys/defaults/apps.json").read_bytes())["records"]
+    v = next(x for x in rows if x["id"] == "aegis")
+    assert v["origin"].startswith(
+        "https://raw.githubusercontent.com/greatgc-flow/Engram/"
+    )

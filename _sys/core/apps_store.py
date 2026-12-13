@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from core import apps_artifact as artifact
-from core import apps_catalog, apps_plan, env_ops
+from core import apps_catalog, apps_plan, env_ops, python_registry
 from core.apps_plan import digest
 from core.python_registry import _plain
 
@@ -66,6 +66,17 @@ def observe(root, c):
         installed[key] = row["ref"]
         if row.get("previous"):
             prior[key] = row["previous"]["ref"]
+    runtimes = {}
+    doc = python_registry.inventory(root)["registry"]
+    if doc:
+        for series, binding in doc["series"].items():
+            key = "py" + series.replace(".", "")
+            build = doc["builds"][binding["active_build"]]
+            if (
+                key in c["supplement"]
+                and _plain(root, build["executable_rel"]).is_file()
+            ):
+                runtimes[key] = {"version": build["version"], "ref": digest(build)}
     for item in c["items"].values():
         v = item["variants"][0]
         if item["owner"] == "file" and v["integrity"].startswith("sha256:"):
@@ -80,6 +91,7 @@ def observe(root, c):
         "prior": prior,
         "cached": sorted(cached),
         "registry": digest(registry),
+        "runtimes": runtimes,
     }
 
 
@@ -183,10 +195,14 @@ def apply(root, envelope, approval, *, crash_after=None):
         fresh = apps_plan.resolve(c, body["intent"], facts)
         if digest(fresh) != approval:
             raise Stale("Stale plan. Review again.")
-        if shutil.disk_usage(root).free < sum(
-            a["space_floor"] for a in fresh["actions"]
-        ):
-            raise ValueError("Insufficient space for staged files")
+        shortfall = (
+            sum(a["space_floor"] for a in fresh["actions"])
+            - shutil.disk_usage(root).free
+        )
+        if shortfall > 0:
+            raise ValueError(
+                f"Insufficient space for staged files. Need {shortfall} bytes more."
+            )
         before = _state(root)
         after = dict(before)
         for action in fresh["actions"]:
