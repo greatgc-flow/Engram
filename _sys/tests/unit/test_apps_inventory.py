@@ -1,0 +1,47 @@
+from pathlib import Path
+import pytest
+from core import apps_catalog as catalog
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_T001_shared_payload():
+    row = dict(id='demo', pin='1', origin='file.zip', integrity='sha256:'+'a'*64)
+    items = catalog.normalize([dict(row, source='a'), dict(row, source='b')])
+    assert list(items) == ['demo']
+    assert items['demo'][0]['sources'] == ['a', 'b']
+
+
+def test_T001_public_projection():
+    c = catalog.load(ROOT)
+    assert len(c['items']) == 52
+    assert sum(len(v['sources']) for a in c['items'].values() for v in a['variants']) == 61
+    assert c['items']['sqlite']['variants'][0]['integrity'].startswith('sha3_256:')
+    assert c['items']['agy']['variants'][0]['integrity'].startswith('sha512:')
+
+
+@pytest.mark.parametrize('bad', ['../name', 'CON', 'a/b', 'Demo', '', 'NUL.txt'])
+def test_T002_invalid_identity(bad):
+    with pytest.raises(ValueError):
+        catalog.normalize([dict(id=bad, source='a', pin='1', origin='f', integrity='')])
+
+
+def test_T004_legacy_profiles():
+    c = catalog.load(ROOT)
+    assert len(c['profiles']) == 18
+    assert len(c['profiles']['pk.all-curated']) == 20
+    assert c['profiles']['pk.nw'] == []
+    assert 'compareplus' not in c['profiles']['pk.all-curated']
+
+
+def test_T008_variants():
+    c = catalog.load(ROOT)
+    assert {k for k,v in c['items'].items() if len(v['variants'])>1} == {'jq','fd','yq'}
+    assert 'gnu' in c['items']['fd']['variants'][0]['origin']
+    assert 'msvc' in c['items']['fd']['variants'][1]['origin']
+
+
+def test_T012_changed_digest():
+    row = dict(id='demo', pin='1', origin='file.zip', source='a', integrity='a')
+    with pytest.raises(ValueError, match='conflicting'):
+        catalog.normalize([row,dict(row, source='b', integrity='b')])
