@@ -58,3 +58,45 @@ def test_T071_pair_probe(tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "PASS offline pair contracts"
     assert not list(tmp_path.iterdir())
+
+
+def test_T092_aegis_local_mirror():
+    from hashlib import sha256
+    from zipfile import ZipFile
+
+    rows = json.loads((ROOT / "_sys/defaults/apps.json").read_bytes())["records"]
+    v = next(x for x in rows if x["id"] == "aegis")
+    f = ROOT / "packs/aegis" / v["origin"].split("/")[-1]
+    assert "sha256:" + sha256(f.read_bytes()).hexdigest() == v["integrity"]
+    with ZipFile(f) as z:
+        prefix = f.stem + "/"
+        digest_file = prefix + "SHA256SUMS.txt"
+        entries = {
+            prefix + line[66:]: line[:64]
+            for line in z.read(digest_file).decode().splitlines()
+        }
+        assert len(z.infolist()) == 7
+        assert set(z.namelist()) == set(entries) | {digest_file}
+        for n, d in entries.items():
+            assert sha256(z.read(n)).hexdigest() == d
+
+
+def test_T095_incomplete_archive(tmp_path):
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(ROOT / "packs/verify_archive.py"),
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert result.stdout.count("MISSING") == 20
+    assert "HOLD" in result.stdout

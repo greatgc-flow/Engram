@@ -1,0 +1,122 @@
+[
+  {
+    "tag": "contentflow-v0.2.1",
+    "assets": [
+      {
+        "name": "contentflow-0.2.1.licenses.txt",
+        "digest": "sha256:cf819afe9adcb9e426f7fd10c8d037881e6da009ebf0f57af7df419a21f46f17",
+        "size": 1123
+      },
+      {
+        "name": "contentflow-0.2.1.manifest.json",
+        "digest": "sha256:6b7caecfc08e65c95fb13f0f6a9b5d44e66688dbe14dae7910194a7a5d43211d",
+        "size": 772
+      },
+      {
+        "name": "contentflow-0.2.1.sbom.json",
+        "digest": "sha256:84318de7aa193f62ef6d94114f2845a8c425ccbca09e39aac527bd19598b45da",
+        "size": 324
+      },
+      {
+        "name": "contentflow-0.2.1.zip",
+        "digest": "sha256:2ec056bc1de57d9967e08fc0f80bf5943edb3cc675a3992230cc0de38a50085c",
+        "size": 47224
+      },
+      {
+        "name": "SHA256SUMS",
+        "digest": "sha256:ba69ba122b0578e0edace033d3b5078b25cacc597e684a56971a8b895f7b21ea",
+        "size": 377
+      }
+    ]
+  },
+  {
+    "tag": "contentflow-v0.2.0",
+    "assets": [
+      {
+        "name": "contentflow-0.2.0.licenses.txt",
+        "digest": "sha256:e96c272ca3c948a4679393e3cff1550deb412dcd92536c7b48ebeb4477c43f58",
+        "size": 1123
+      },
+      {
+        "name": "contentflow-0.2.0.manifest.json",
+        "digest": "sha256:886e7c1f9d2c53273646afd587e2961ccaa403b18b106bfc8c44402c5b329b60",
+        "size": 772
+      },
+      {
+        "name": "contentflow-0.2.0.sbom.json",
+        "digest": "sha256:39b76bc137012cbc384e431aa35d8323e0a15ace9c23459c0a12dddd974a7583",
+        "size": 324
+      },
+      {
+        "name": "contentflow-0.2.0.zip",
+        "digest": "sha256:08657af387353fa1f3d1106b8239345ccba6d859878835b34b67787f93d9579b",
+        "size": 47201
+      },
+      {
+        "name": "SHA256SUMS",
+        "digest": "sha256:53be7417873802c640398c3a50b0cefa24666aa1e3a290c070fc13ddf8eb934b",
+        "size": 377
+      }
+    ]
+  },
+  {
+    "tag": "contentflow-v0.1.0",
+    "assets": [
+      {
+        "name": "contentflow-0.1.0.licenses.txt",
+        "digest": "sha256:77e81e3b3f5ee05face73300946a18abf448c59e90ac007f1dd2f84ef85e1107",
+        "size": 1123
+      },
+      {
+        "name": "contentflow-0.1.0.manifest.json",
+        "digest": "sha256:5df102791022cf84bcc3d6b5092c7ee59883775a8da7fd89e38f582f9bfdd5f8",
+        "size": 772
+      },
+      {
+        "name": "contentflow-0.1.0.sbom.json",
+        "digest": "sha256:9b7b4279eae395468459b97ae775f7b6ce577c5bca60bc388d7574215ae2c577",
+        "size": 324
+      },
+      {
+        "name": "contentflow-0.1.0.zip",
+        "digest": "sha256:6d6cf854a03d29727d34acd4b6e757a6c82865ee34bc278ba68dea28f135300e",
+        "size": 35146
+      },
+      {
+        "name": "SHA256SUMS",
+        "digest": "sha256:f565750220a24dc6213902422ae601f7b03bf2354b79c074c783eead0b4ede0f",
+        "size": 377
+      }
+    ]
+  },
+  {
+    "tag": "ai-v0.1.0",
+    "assets": [
+      {
+        "name": "ai-0.1.0.licenses.txt",
+        "digest": "sha256:27c7fad3d49b81d2b341fea69c68f782b5ebe2a1d5ed9a252f1a16a882163ad6",
+        "size": 1112
+      },
+      {
+        "name": "ai-0.1.0.manifest.json",
+        "digest": "sha256:2c267c7cf1509df3dd415bc983f1a1b4eea376a9e587d5288fbea9a2e0f33fa5",
+        "size": 746
+      },
+      {
+        "name": "ai-0.1.0.sbom.json",
+        "digest": "sha256:fc468d46001482abb7f890181fdac773d03cddba077de44e11ee7ee03c10db3d",
+        "size": 320
+      },
+      {
+        "name": "ai-0.1.0.zip",
+        "digest": "sha256:9d8b6d5c60d60ab79feac7bed641b1bce186f5b966192c0271b1bb07df59770c",
+        "size": 6737
+      },
+      {
+        "name": "SHA256SUMS",
+        "digest": "sha256:fcc07d56d64f0bbe9ba18035967f52007f67fb3c8efe9c853ae201762dd02d66",
+        "size": 341
+      }
+    ]
+  }
+]
