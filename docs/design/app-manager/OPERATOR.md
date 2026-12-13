@@ -1,0 +1,73 @@
+# Operator flows and TUI specification
+
+All apps commands are proposed. Manual examples below are guidance only. Do not paste them into an unreviewed environment. No automation in this package launches them.
+
+## Screens and interaction
+
+| View | Shown | Action and next view |
+|---|---|---|
+| A • Discover | Root, host, offline status, detected apps and imported sets, bootstrap scope | Search or pick task, legacy kit, individual item or Updates |
+| B • Compare | Task, current and candidate pins, P/C/S/M/D, disk cost, blockers, data location, ABI and task differences | Space toggles an app. Enter opens its details. A changes the default for this task. Keep installed alternatives. |
+| C • Dependencies | Explicit vs inferred selections, reason paths, affected installed apps, optional feature toggles | D opens reverse dependencies. Removing a required item offers remove dependents or cancel. |
+| D • Review | Portable, data, system download, manual and blocked lists. Show total known bytes and unknown count. Show origin, digest, host effects, prior generation and rollback limits. | Enter previews the next group. Confirm a named scope separately. No default approval. |
+| E • Apply | Current ID, progress and verification stage, cancellation boundary and receipt | Cancel between steps. Inside a switch finish commit or recovery. System and manual rows remain pending. |
+| F • Verify | Installed, configured, feature readiness, pending reboot, repair options | Recheck after user action. Export redacted receipts. Never report partial success as complete. |
+
+Keep / for search, arrows and PageUp/PageDown for navigation, Space for toggle, Tab for panel, ? for help, Esc for back, Q for exit. Default destructive choice is cancel. Offer numbered line mode for narrow terminals and assistive devices, page details on demand below 100 columns. Preserve Korean glyph widths, decode paths with Windows native APIs, encode exports as UTF-8. Use labels as well as color. Avoid terminal escape injection in untrusted titles. A noninteractive invocation prints help or JSON and cannot prompt silently.
+
+**Worked example.** Select Korean page OCR on a PC with only embedded Python, no Tesseract and no inspection. Review shows py312 → contentflow, poppler, tessdata-kor, the Tesseract handoff and a required inspection for the selected PDF. The embedded 3.15 does not satisfy py312. Offer an existing matching inspection or a compatible manual MarkItDown GC guide. Ask whether to stage the eligible subset separately. Choosing portable-only removes the EXE action and offers a verified existing local tree if available. Count OCR as blocked until all checks pass. Selecting English later retains Korean data.
+
+**Worked update.** A migrated fd MSVC and yq ZIP already satisfy an old kit. Show variant differences before selecting GNU and standalone EXE. Keep old paths bound until approved alias and argument checks. A changed jq filter result blocks activation for that consumer. If a plan for another PC contains agy, state clearly that its user profile does not travel.
+
+## Windows installer delivery
+
+| Product | Default source status | Required promotion evidence | Existing-folder alternative |
+|---|---|---|---|
+| Tesseract 5.5.3 | ContentFlow links to an EXE with no trusted digest | Pin exact Windows build, publisher, size, SHA-256, redistribution decision and exit mapping | Imported exe, DLLs, required traineddata and synthetic page |
+| eSpeak NG 1.52.0 | MSI link, digest missing | Pin package architecture, identity, signer, size and digest | Explicit extracted image containing voice tree with voice-digest |
+| LibreOffice 26.8.3 | Directory link only | Resolve exact x64 installer independently, admit publisher, byte count, digest and version | Portable distribution as separate candidate after license, profile and relocation checks |
+| Driver, VC runtime, Office, Windows feature or database | Host-dependent | Detect condition and show vendor or organization handoff. No universal download | Never bind a guessed file from PATH |
+
+The three S defaults start in GUIDE_ONLY. Show the catalog origin from the shipped app catalog and open the vendor page only on explicit request. Allow a user-supplied path for detection. User-supplied bytes do not become trusted because a local digest was computed. For future admission maintain a reviewed release entry with exact product, variant, filename, immutable bytes/digest, public download terms, expected signer or reviewed exception, probe, exit rules and allowed OS builds. Without that evidence prohibit engine download and assisted execution. Never bundle paid or restricted installers.
+
+1. **Stage only** checks availability, target and cap, downloads into temporary storage or imports a matching local file, verifies bytes and required signature, then atomically saves under the separate system cache. Show path, source, version, publisher, digest, size and restart risk. No process starts. Default action is reveal folder.
+2. **Direct** lets the user run the file separately. **Assisted** requires a fresh interactive ticket for one exact artifact after seeing its implications. Bind it to root, host, user session, plan digest and installer digest. Proposed expiry is ten minutes or first use. Re-verify the regular file and signer just before opening. Reject replacement, stale state or unsafe directory ownership. Open the Windows installer UI through the supported OS file handler or fixed MSI UI route. No catalog-supplied command line, hidden flags, automatic UAC answer, silent install, service activation or forced reboot. Hand off elevation to Windows. When exit observation is unreliable preserve pending state.
+3. MSI 0 goes to reprobe, 1602 to cancelled, 3010 to reboot required, 1641 to restart initiated. Other codes fail pending diagnosis. EXE mappings are vendor-specific. Never apply MSI meanings to unknown EXEs. On uncertain interruption first re-detect. Do not relaunch automatically. Verify package identity, version, architecture, selected path and dependent canary after completion or restart. Distinguish STAGED, AWAITING_USER, REBOOT_PENDING, EXTERNAL_VERIFIED, FEATURE_READY and UNCONFIRMED. Update uses the same flow with existing-version checks. The previous installer is evidence, never a promise of downgrade. Removal detaches the binding and offers Windows settings separately.
+
+## Human-managed package guide
+
+Use dedicated paths under a user-chosen portable work root outside signed PROGRAM trees. Keep the old environment until the new one passes the application's own smoke. Select full managed CPython, never assume bootstrap Python has venv. Use PowerShell session variables for process-local caches. Do not carry over old venv files after moving drives.
+
+```powershell
+# Set $Python to an approved full python.exe and $Work to a fresh project directory.
+$env:PIP_CACHE_DIR = Join-Path $Work 'cache-pip'
+$env:npm_config_cache = Join-Path $Work 'cache-npm'
+& $Python -m venv (Join-Path $Work 'venv')
+$Py = Join-Path $Work 'venv/Scripts/python.exe'
+# Use only a reviewed, fully hashed lock and matching local wheelhouse.
+& $Py -m pip install --no-index --find-links $Wheelhouse --require-hashes -r $Lock
+& $Py -m pip check
+& $Py -m pip list
+```
+
+If a lock is absent, show the upstream instructions and label the environment manually resolved. Do not fabricate a lock or treat pip freeze as a hash lock. For an exploratory manual install the user can choose one reviewed package in a fresh venv, e.g. `& $Py -m pip install 'markitdown-gc==0.3.12'`. Dependencies may resolve online. Check `markitdown-gc --help` for the PDF inspection flag. In a **different** venv check `& $Py -c "import faster_whisper"` after installing the selected compatible build. For PeerHub follow its own guide in its own environment. Hindsight uses a separately recovered and reviewed CPython 3.14.10 wheelhouse and lock under ContentFlow packs/ai/validation. The AI dependency probe does not certify database operation. PostgreSQL and pgvector stay with the operator.
+
+For Node use the selected Engram node.exe and its matching npm.cmd, each project in its own fresh directory. With reviewed package.json and package-lock.json for the chosen version, run from that directory:
+
+```powershell
+& $Node --version
+& $Npm --version
+& $Npm ci --ignore-scripts --no-audit --no-fund
+& $Npm ls --depth=0
+```
+
+This first pass excludes lifecycle scripts and may leave browser or native assets missing. Review such requirements before any user-enabled rebuild. No global npm install. For Mermaid CLI select @mermaid-js/mermaid-cli 12.2.0 in the reviewed project and verify local node_modules/.bin/mmdc.cmd, browser availability and cache location. Use a matching runtime and reviewed lock for each optional agent. Keep agent configuration, caches and models separate. For each update review the new lock, rebuild next to the old environment, run the version and functional probes, switch only that binding, and keep the old environment for rollback. Manual completion is confirmed by recheck, never by an unchecked checkbox.
+
+## External reference points
+
+- [Windows Installer outcomes](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) and [VC redistributable platforms](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+- [VS Code portable data](https://code.visualstudio.com/docs/setup/portable), [Everything installation](https://www.voidtools.com/support/everything/installing_everything/), [LibreOffice Portable](https://www.libreoffice.org/download/portable-versions/)
+- [Ollama Windows standalone](https://docs.ollama.com/windows), [Python venv](https://docs.python.org/3/library/venv.html), [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci/)
+
+These sources explain product behavior. They do not verify the pinned files. Exact source metadata and repository-specific checks live in the shipped app catalog and catalog.json.
+

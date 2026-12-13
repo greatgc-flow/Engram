@@ -1,0 +1,19 @@
+req,work,acceptance,tests
+R01,W0,Reconcile source inventory without guessing from readmes,T001 T002 T003
+R02,W0,Retain legacy selection meanings and provenance,T004 T005 T006 T007
+R03,W1,One record per identity with distinct artifact variants,T008 T009 T010 T011 T012
+R04,W1,"Resolve only explicit hard, feature and install-time dependencies",T013 T014 T015 T016 T017
+R05,W1,Choose alternatives by capability and preserve scripted contracts,T018 T019 T020 T021 T022
+R06,W1,Preserve runtime and framework boundaries,T023 T024 T025 T026 T027
+R07,W2,Provide a keyboard-only selection and explanation path,T028 T029 T030 T031
+R08,W2,Use one immutable plan for preview and application,T032 T033 T034 T035
+R09,W3,Preserve established Engram owners and prevent double writes,T036 T037 T038 T039 T040
+R10,W3,Stage bounded payloads and preserve protected files,T041 T042 T043 T044 T045 T046
+R11,W3,"Keep ownership during update, interruption, rollback and removal",T047 T048 T049 T050 T051 T052
+R12,W4,Separate installer delivery from user-authorized execution,T053 T054 T055 T056 T057 T058 T059 T060 T061
+R13,W4,Honor true offline scope and origin policy,T062 T063 T064 T065 T066
+R14,W5,Preserve pack boundaries and compatible upgrades,T067 T068 T069 T070 T071
+R15,W5,Keep feature-level tool and data requirements distinct,T072 T073 T074 T075 T076 T077 T078
+R16,W5,Keep AI profile local and separately managed,T079 T080 T081 T082 T083 T084
+R17,W6,"Preserve portability, privacy and operator ownership",T085 T086 T087 T088 T089
+R18,W6,Retire sources only after functional and recovery parity,T090 T091 T092 T093 T094 T095 T096

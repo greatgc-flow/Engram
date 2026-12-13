@@ -1,0 +1,67 @@
+# Execution sequence and migration decision
+
+**Decision today • GO for the first failing inventory test. HOLD for production activation, publication, archive or deletion.** The target quality score covers design readiness only.
+
+## 1. Work order
+
+Each work item begins with one failing test against a synthetic fixture, adds the smallest implementation to turn it green, then refactors and replays all prior tests. Keep English code and docs, a non-main branch and a single integrator for shared definitions. The ranges below are exact acceptance IDs, with detailed Given/When/Then in acceptance.csv. Unit tests use injected facts, filesystem, network, clock and process doubles. Native evidence is separate.
+
+| Work | Depends on | First red → deliverable | Exit evidence | Effort* |
+|---|---|---|---|---|
+| W0 · baseline | — | T001 → read sources and freeze IDs and legacy kit expansion | T001–007, all rows accounted for and effective override diff | 1–2 d |
+| W1 · resolver | W0 | T008 then T013 → normalized variants, pure choice graph and reasons | T008–027, deterministic plan bytes, cycle and incompatibility diagnostics | 2–4 d |
+| W2 · selectable preview | W1 | T028 → TUI, plain mode, JSON and approval identity | T028–035, golden transcripts at narrow and Korean widths, stale-plan refusal | 2–3 d |
+| W3 · portable | W1 | T036 → existing adapters, minimal setup, file transaction and rollback | T036–052, relocation and recovery simulation, no existing-command regression | 5–8 d |
+| W4 · host delivery | W1 | T053 → stage-only cache, separate interactive assist and offline enforcement | T053–066, fake installer receipts, cancelled and reboot paths, network-denied run | 2–4 d |
+| W5 · product sets | W2, W3, W4 | T067 → packs, media, local AI, optional Office and manual guides | T067–084, independent and combined pack smoke, profile diagnostics | 4–7 d |
+| W6 · cutover rehearsal | W5 | T085 then T090 → move, recovery and bridge release fixtures | T085–096, Windows matrix, restore proof and legacy compatibility report | 3–6 d |
+
+*Planning assumption, one experienced developer, eight-hour days. Serial 19–34 engineering days. With three available workstreams after W1 the longest dependency path is W0 → W1 → W3 → W5 → W6, about 15–27 working days excluding integration overhead, product qualification queues, signing, approvals and waiting for older clients. Estimates are not commitments. Ship internal previews at W2 and a file-only pilot after W2+W3, without waiting for repository retirement. If W4 is blocked, keep affected rows GUIDE_ONLY and continue offline pilot testing. Re-estimate after W1 and W3.
+
+### RED entry contract
+
+Create a scoped checkout of the latest descendant of the pinned Engram commit. Compare all source heads first. Stop only the affected import on divergence. Inspect current development rules and the applicable release gates. Keep private source material outside public Git, including fixtures and CI logs. Use synthetic IDs for private cases. Verify local design files with `python verify.py`. On the Engram test interpreter use an isolated full Python with repository dev requirements. The historical handoff recommends serial tests. Do not use the embedded interpreter as a general test venv.
+
+Proposed location is `_sys/tests/unit/test_apps_inventory.py` alongside the existing test_pack_first_install.py and test_provisioner_autoinstall.py. First assertion against the proposed function `apps_catalog.normalize(sources)` expects one effective ID for duplicate identical payloads and both provenance references. Then assert 61 → 52 on the public snapshot, T002 unknown entry, T003 override drift and the six identical vs three different pairs. Run the focused test, record the intended assertion failure after imports resolve, then implement only normalization. No new dependency or installer during W0. Keep private counts and source identities out of public tests unless independently approved. Advance only with actual results.
+
+**Contract fixtures.** plan.schema.json describes an unsigned body. fixture-archive.json models two tiny already cached synthetic inputs, not the size of real 7-Zip. fixture-handoff.json leaves a missing-digest MSI as guidance. Their hashes are dummy identities. Use a separate envelope containing the canonical body hash and approval, never derived from display text. Validate the schema first, then verify references, uniqueness by ID, chosen group membership, effective pin match, dependency order, status consistency, host policy and readiness under lock. A syntactically valid fixture grants no authority.
+
+**Results.** Return a summary plus per-action {id, owner, code, before_ref, after_ref, evidence_ref, next_action, retryable}. Installed requires verified identity and owner receipt. Feature ready also requires all probes and inputs. Do not log full paths, raw environment, private endpoints or prompts. Record build, OS, architecture, test ID, fixture digest, before/after evidence and duration. Results are PASS, FAIL, BLOCKED or NOT_RUN. A model's review is never a signature.
+
+### Windows qualification
+
+| Environment | Required evidence |
+|---|---|
+| Fresh Windows 11 x64 standard user, second supported Windows image where claimed | Pre-bootstrap cancel, minimal bootstrap, CLI and TUI, no global effects or extra downloads, retry idempotence |
+| Moved local volume, Korean path with spaces, long paths disabled, read-only media, low capacity | Identity check, no drive-letter dependence, explain length failure before writes, portable data retained and system bindings invalidated |
+| Network disabled before launch, valid and stale cache | No DNS/HTTP from offline actions, complete misses, expiry rejection, missing helper refusal |
+| Running process, power cut after each journal phase, concurrent legacy updater, copied root | No dual owner, verified previous generation or resumable pending state, repeat recovery twice |
+| Disposable VM with test MSI and EXE plus manual desktop | Explicit consent, decline, restart, wrong signer, false success, system update and no automatic uninstall |
+| CPU-only, optional RTX 3060-class GPU, missing runtime DLLs, existing services | CPU path unaffected, prove actual local inference and device placement separately. Test Office formats only with matching licensed apps. |
+| Legacy Engram, standalone ContentFlow, PortaKit tree, combined pack pair | Repeat install, check, update, rollback, import and remove. Compare canaries, plugin preservation, tool-path contract, data and aliases. |
+
+For footprint certification compare scoped pre/post observations for install, run, update, move, rollback and removal. Include profile, local app data, user environment, registry integration, services, tasks, startup and app-controlled caches. Record only redacted attributable differences. Unknown attribution or unobservable areas remain unverified. Do not equate a clean install with a clean launch. Proposed performance budget on a declared reference machine is P95 <500 ms for a warm cached plan over 52 public items and <100 ms for a local filter after load over 30 runs. Network and active probes must be explicit and cancellable. Benchmark results are NOT_RUN.
+
+## 2. Source migration and exit gates
+
+| Source and proposed destination in Engram | Preserve | Critical gate |
+|---|---|---|
+| PortaKit → defaults/apps, optional tools/aegis, legacy CLI compatibility | All 20 tools, two plugin pins, aliases and kits, plugin/offline support, provenance, Aegis source and assets, settings, docs and tests | Aegis URL currently points at portakit commit 81397b55. Rehost verified bytes before switching. Capture open issues #25, #27 and #36 with comments, evidence and disposition. Research tools remain candidates. |
+| ContentFlow → packs/contentflow and packs/ai | Separate versions, CLI entry points, owners, standalone wheel builds, source contracts, 14 tool IDs, tests, locks, release workflows, SBOMs and data compatibility | Both Engram-signed Lite source URLs and the current validator depend on ContentFlow. Transition via the bridge below. |
+| Operator overlays | Private pins, locks and test history | Local review only. No public export. |
+| Engram → existing runtime/tool, Python and pack owners | Existing commands, update policy, repair and root layout, signed channel and privacy policy | No second writable manifest or bypass of current release gates. Recheck all live heads, downstream references and approvals before cutover. |
+
+**Bridge release order**
+
+1. Before moving or retiring anything export recoverable repositories with all branches/tags, unmerged PR refs, LFS if present, release assets, issue/PR metadata and required CI evidence. Independently inventory external download URLs, package indexes, install docs, workflows and downstream references. Restore in an isolated workspace and compare digests. Keep a separate archive for private material. Check permission and license boundaries before each import.
+2. Current _sys/core/pack_update_catalog.py restricts _SOURCE_PREFIX to /greatgc-flow/ContentFlow/releases/download/. _sys/core/pack_artifact.py enforces this on acquisition. First ship a compatible Engram client allowing exactly the old path and the new /greatgc-flow/Engram/releases/download/ path with the existing host and redirect restrictions. Keep old signed URLs at this step. Test encoded path variations, nonmember repositories and downgrade refusal. Do not broaden to all GitHub.
+3. Copy or reproducibly rebuild permitted assets at the new location. For ContentFlow preserve three release versions and AI one, five sidecars/payload files per release. Compare all 20 files including checksums and license evidence. The snapshot verifies API metadata for the two active ZIP/manifest pairs only. Rebuilding different bytes needs a new version, digest and approval. Aegis is a tracked ZIP separate from the PortaKit release. Check its SHA-256 against the pin and restore its build path and notices.
+4. Have the owner sign an incremented, nonexpired catalog under existing publisher and key controls. Baseline sequence is 3. Use the current monotonic successor at signing. Ship only to compatible clients. Preserve old bytes and signed-history evidence. Never edit a signed catalog in place or copy signing secrets. Rollback uses an approved higher-sequence correction, never a sequence downgrade.
+5. Rehearse without access to source repositories on fresh, upgraded and offline systems. Exercise 0.2.0 → 0.2.1 patch and 0.1.0 migration with verify-only, retained data, close, remove and reinstall. Prove missing ZIP recovery. Verify old clients either have a working old URL or a tested upgrade/manual recovery route. Record unresolved old-client dependencies as retirement blockers.
+6. Compare imports in shadow mode → export a receipt map → explicitly adopt one owner per slot → keep the old tree read-only. Never recursively delete legacy folders. Old absolute paths and standalone tools remain external until verified. On divergence restore the old binding and route to the prior owner. For standalone ContentFlow, preserve explicit tools-dir, CONTENTFLOW_TOOLS_DIR, managed slot and LocalAppData fallback order where applicable.
+7. Only consider archive after proof of parity, restore rehearsal, privacy/license sign-off, release approvals and a communicated support window. Prefer archive while any released client points at old URLs. Deletion is a fresh, separate owner decision after zero unresolved dependencies. Do not conflate repository deletion with installed software removal.
+
+## 3. Measurable completion
+
+No missing admitted ID, unknown owner, silent host write, implicit network fallback, unreviewed external install, orphaned critical issue, or unrecoverable active generation. Require all relevant acceptance cases plus existing Engram regressions and imported adapter suites to pass with traceable receipts before making matching support claims. A passing design audit is enough to begin RED only.
+
