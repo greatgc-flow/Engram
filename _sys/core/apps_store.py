@@ -83,7 +83,14 @@ def observe(root, c):
     }
 
 
-def _stage(root, key, v, offline):
+def _untracked(folder, row):
+    for path in folder.rglob("*"):
+        relative = path.relative_to(folder).as_posix()
+        if _plain(folder, relative).is_file() and relative not in row["members"]:
+            raise ValueError("Review untracked user files before changing generations")
+
+
+def _stage(root, key, v, offline, after, catalog):
     ref = digest(v)
     target = _folder(root, key, ref)
     payload = artifact.acquire(root, v, offline)
@@ -91,7 +98,14 @@ def _stage(root, key, v, offline):
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         folder = Path(tmp) / "new"
         folder.mkdir()
-        artifact.extract(payload, folder, v)
+        if v["format"] == "sfx7z":
+            prereq = after["7zr"]
+            exe = _verify(_folder(root, "7zr", prereq["ref"]), prereq)
+            artifact.unpack_7zip(
+                payload, folder, v, exe, catalog["items"]["7zr"]["variants"][0]
+            )
+        else:
+            artifact.extract(payload, folder, v)
         members = {
             p.relative_to(folder).as_posix(): artifact.hashed(p)
             for p in folder.rglob("*")
@@ -112,6 +126,7 @@ def _stage(root, key, v, offline):
         if not target.exists():
             folder.rename(target)
         _verify(target, row)
+        _untracked(target, row)
     return row
 
 
@@ -180,6 +195,8 @@ def apply(root, envelope, approval, *, crash_after=None):
                 continue
             if action["owner"] != "file":
                 raise ValueError("Action owned by another adapter")
+            if key in before:
+                _untracked(_folder(root, key, before[key]["ref"]), before[key])
             if op == "remove":
                 after.pop(key)
                 continue
@@ -188,7 +205,7 @@ def apply(root, envelope, approval, *, crash_after=None):
                 _verify(_folder(root, key, row["ref"]), row)
             elif op in ("install", "update"):
                 v = c["items"][key]["variants"][0]
-                row = _stage(root, key, v, body["intent"]["offline"])
+                row = _stage(root, key, v, body["intent"]["offline"], after, c)
             else:
                 raise ValueError("Unsupported file action")
             if key in before:

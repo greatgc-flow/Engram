@@ -142,7 +142,7 @@ def resolve(c, request, facts):
             op = "retain"
         elif (
             owner == "file"
-            and v["format"] in ("zip", "exe", "file")
+            and v["format"] in ("zip", "exe", "file", "sfx7z")
             and route in ("P", "D")
         ):
             if not re.fullmatch("sha256:[0-9a-f]{64}", v["integrity"]) or not v.get(
@@ -156,9 +156,28 @@ def resolve(c, request, facts):
             else:
                 op = "update" if key in installed else "install"
         elif owner in ("core", "peer", "pack", "python"):
-            detail = "use existing " + owner + " owner"
+            if owner == "pack":
+                detail = "engram pack install " + key + " --dry-run"
+            elif owner == "python":
+                detail = "engram python install 3." + key[3:]
+            else:
+                detail = (
+                    "engram update --check (review " + key + " with its existing owner)"
+                )
+            if request["offline"]:
+                detail = {
+                    "pack": "verify a cached signed ZIP with the pack owner",
+                    "python": "supply the matching managed Python archive",
+                }.get(owner, "offline owner check required")
             if c.get("overrides") and owner in ("core", "peer"):
                 detail += " / review local override"
+        elif owner == "handoff":
+            detail = (
+                "engram apps stage-system "
+                + key
+                + (" --offline" if request["offline"] else "")
+                + " (manual install)"
+            )
         else:
             detail = item.get("guard") or "manual review required"
         work = op in ("install", "update", "stage")

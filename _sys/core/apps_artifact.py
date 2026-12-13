@@ -147,3 +147,82 @@ def extract(path, folder, v):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(m) as src, dest.open("xb") as out:
                     shutil.copyfileobj(src, out, 1 << 20)
+
+
+def run_extractor(argv, *, timeout):
+    import subprocess
+
+    try:
+        return subprocess.run(
+            argv,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("7zr timed out") from exc
+
+
+def unpack_7zip(archive, folder, v, exe, extractor):
+    """Dedicated full 7-Zip SFX path. Only the pinned standalone 7zr may run."""
+    if v["id"] != "7zip" or extractor["id"] != "7zr" or v["pin"] != extractor["pin"]:
+        raise ValueError("Incorrect 7zr prerequisite")
+    verify(archive, v)
+    verify(exe, extractor)
+    listing = run_extractor([str(exe), "l", "-slt", str(archive)], timeout=30)
+    text = listing.stdout
+    header = re.search(r"(?m)^-{10,}\r?$", text)
+    if (
+        listing.returncode
+        or len(text) > 1048576
+        or not header
+        or "Type = 7z" not in text[: header.start()]
+    ):
+        raise ValueError("Unrecognized SFX")
+    expected = {}
+    count = 0
+    for block in re.split(r"\r?\n\s*\r?\n", text[header.end() :].strip()):
+        fields = [line.split(" = ", 1) for line in block.splitlines() if " = " in line]
+        data = dict(fields)
+        raw = data.get("Path", "")
+        attr = data.get("Attributes", "")
+        size = int(data.get("Size", "-1"))
+        if (
+            len(fields) != len(data)
+            or not raw.isascii()
+            or "L" in attr.upper()
+            or not attr
+            or data.get("Encrypted") != "-"
+            or size < 0
+            or set(data) & {"Symbolic Link", "Hard Link", "Reparse"}
+        ):
+            raise ValueError("Invalid 7-Zip entry")
+        name = "/".join(parts(raw.replace(chr(92), "/"))).casefold()
+        count += size
+        if name in expected or len(expected) >= 512 or count > 64 * 1024**2:
+            raise ValueError("7-Zip package exceeds bounds or repeats entries")
+        expected[name] = None if "D" in attr.upper() else size
+    files = {k: v for k, v in expected.items() if v is not None}
+    if not {"7z.exe", "7z.dll", "7zfm.exe", "7zg.exe", "license.txt"} <= files.keys():
+        raise ValueError("Incomplete 7-Zip package")
+    verify(exe, extractor)
+    verify(archive, v)
+    result = run_extractor(
+        [str(exe), "x", "-y", "-bd", "-o" + str(folder), str(archive)], timeout=60
+    )
+    if result.returncode:
+        raise ValueError("7zr extraction failed")
+    seen = {}
+    for base, dirs, names in os.walk(folder, followlinks=False):
+        for item in dirs + names:
+            rel = (Path(base) / item).relative_to(folder).as_posix()
+            target = _plain(folder, rel)
+            if target.is_file():
+                if rel.casefold() in seen:
+                    raise ValueError("Duplicate output")
+                seen[rel.casefold()] = target.stat().st_size
+    if seen != files:
+        raise ValueError("7zr output differs from manifest")
