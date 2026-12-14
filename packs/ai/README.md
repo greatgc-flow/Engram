@@ -45,11 +45,19 @@ usable status response is refused.
 
 ```text
 engram-ai ollama list-models
+engram-ai ollama check-model --model NAME:TAG --model-digest SHA256
+engram-ai ollama check-model --stack PATH/stack.toml --role primary
 engram-ai ollama generate --model NAME:TAG --model-digest SHA256 --prompt-file prompt.txt
 engram-ai ollama generate --help
 ```
 
 Choose the exact name and digest from the local inventory. Separate
+The development source adds `check-model` for inventory verification only.
+Use a schema 1 stack with `[models]` keys `primary` and `primary_digest` or
+`light` and `light_digest`. The endpoint stays on loopback. Use `--port` to
+select a different local port. Generation checks the server and digest
+before reading the prompt. These checks do not establish GPU placement.
+
 `--stdin` and `--prompt-file` inputs avoid passing prompt text as process
 arguments. The input is limited to 32 KiB of UTF-8. Generation defaults to
 256 output tokens, accepts a maximum of 4,096, and returns one JSON response.

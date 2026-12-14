@@ -26,9 +26,11 @@ For scripted changes, inspect the exported JSON and use `engram apps apply --pla
 | Route | Behavior in this branch |
 |---|---|
 | P, D | File-owned programs and data use a digest cache, per-generation files under `_sys/data/apps/programs`, and a journaled pointer in `_sys/data/state/apps/active.json`. Detach retains files. Changed program files and unknown extra files stop a switch for review. The Notepad++ policy below handles its settings and plugins. A hash match does not certify runtime portability. |
-| S | `engram apps stage-system tesseract` downloads into a separate installer area. For a reviewed local input use `engram apps stage-system espeak-ng --offline --from espeak-ng.msi`. Exact byte length and SHA-256 are required. Check the publisher and version in Windows before running the file manually. Unknown mirrors require explicit local import. No launch or elevation by Engram. |
+| S | `engram apps stage-system tesseract` downloads into a separate installer area. For a reviewed local input use `engram apps stage-system espeak-ng --offline --from espeak-ng.msi`. Exact byte length and SHA-256 are required. Check the publisher and version in Windows before running the file manually. Unknown mirrors require explicit local import. Engram never launches the installer or requests elevation. |
 | C, H, I, M | Check host requirements, operator steps and optional capabilities. Explicit WinMerge and Everything file selections are supported with host warnings. Other conditional selections require review. For Python and Node projects see the [manual guide](OPERATOR.md#human-managed-package-guide). |
 | Existing owners | Use the command printed in the preview for core tools, peer CLIs, managed Python and signed packs. Explicit pack checks and update previews consult the shipped verifier when a pack registry exists. A current registered runtime still needs package-specific validation. |
+
+After manual installation, run `engram apps check-system tesseract --from "C:\Program Files\Tesseract-OCR\tesseract.exe" --json`. This command executes the trusted installed program you specify. Check its publisher first. For espeak-ng select `espeak-ng.exe` and for libreoffice select `soffice.com`. The check requires the catalog version (optional numeric build suffix) plus an OCR language, an available voice and data directory, or conversion help respectively. EXTERNAL applies to this check only. UNCONFIRMED returns 3. No persistent binding, dependent activation, language-specific workflow or document conversion is implied. T059 remains open for dependent enforcement.
 
 Offline plans report missing file payloads. Reuse only verified caches. Avoid running legacy online commands when offline. An interrupted file swap requires the existing repair flow. Preserve any changed user files and both generations until recovery has been checked. For local-only additions, `engram apps list --overlay FILE --json` reads a schema 1 design catalog. New entries are restricted to guidance. Keep overlays and their exports outside tracked paths.
 
@@ -78,6 +80,8 @@ For the current ContentFlow Lite release use the restored `releases/contentflow-
 
 The model check reads the primary or light tag and its manifest SHA-256 from the local stack. Point `--from` to the Ollama directory containing manifests and blobs. The command checks the configuration and each referenced layer locally without starting a service. Recheck hardware and inference separately after moving a model. T083 remains open for hardware qualification.
 
+In a development checkout run `python -m engram_ai ollama check-model --stack PATH/stack.toml --role primary` from `packs/ai`. This reads only local service status and inventory over loopback. The server must report cloud features disabled and the selected digest must match. The command never sends a prompt. Tests use a loopback fixture. Hindsight dependency success covers imports and help only. Its CLI report test uses a simulated successful probe. These changes await a signed pack release.
+
 ## Migration rehearsal · 2026-12-14
 
 Reconstruct the original public trees and four releases outside the working checkout. Use a new destination under an existing parent. This command reads the branch's [recovery archives](../../../packs/recovery) and requires no network, Git executable or installed application. Recovery tooling is intentionally excluded from the end-user distribution.
@@ -102,7 +106,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 60 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 66 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -110,7 +114,7 @@ The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPE
 | W1 | Deterministic dependency expansion, exact hosts, cycles, choice groups, managed Python presence, offline blockers. See `test_apps_plan.py`. | Per-consumer compatibility, persisted defaults and reverse-dependency protection across owners. |
 | W2 | Numbered selector, mixed selection review, CLI JSON, stale approval and explicit export. See `test_apps_cli.py`. | Native terminal width, accessibility, per-item progress and receipt export. |
 | W3 | Minimal offline launcher fixture, cache and file checks, install, update, detach, rollback, simulated interruption and moved root. See `test_apps_store.py`. | Full 7-Zip on Windows, live plugin compatibility and broader settings preservation, interrupted phases on real volumes and clean-host online setup. |
-| W4 | Three standalone installer pins, offline import, status interpretation without launch. See `test_apps_handoff.py`. | Publisher qualification, controlled UI handoff, version reprobe and restart on Windows. |
+| W4 | Three standalone installer pins, offline import, status interpretation and explicit external checks against fixtures. See `test_apps_handoff.py`. | Publisher qualification, controlled UI handoff, live post-install checks and restart on Windows. |
 | W5 | Standalone builds, existing Lite owner diagnostics, tool parity and offline pair probe. See `test_apps_sources.py` and `packs/contentflow/tests`. | Signed publication, single-writer adoption, native media, Office and local inference checks. |
 | W6 | Old and new release paths, verified Aegis mirror, historical release inventory check. See `test_apps_bridge.py` and `packs/verify_archive.py`. | Source-independent restore drill, retained issue and branch history, client upgrade path and owner approval. |
 
@@ -128,9 +132,9 @@ python -B packs/contentflow/tools/verify_pack_release.py EXPORT/ai-v0.1.0
 
 For Windows shells without glob expansion use `python -m pytest _sys/tests/unit -k test_apps -p no:cacheprovider`. Run the standalone tests from `packs/contentflow` with `python -m pytest tests -p no:cacheprovider` and both that directory and its parent on PYTHONPATH.
 
-### Local evidence from 2026-12-13
+### Local evidence through 2026-12-14
 
-- 137 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 142 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 124 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
 - The original ContentFlow installer created a Korean OCR data receipt. Import, profile export, verified local cache and offline activation reproduced 1,677,415 bytes in a separate slot without changing the source files or timestamps.
 - The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.

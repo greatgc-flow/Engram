@@ -209,3 +209,22 @@ def test_T046_editor_change_needs_new_plugin_review(c):
         result = resolve(c, key)
         assert result["status"] == "BLOCKED"
         assert "compatibility" in result["actions"][-1]["reason"]
+
+
+def test_T060_existing_host_route(c):
+    row = resolve(c, "tesseract", portable_only=True)["actions"][-1]
+    assert row["operation"] == "block" and row["download_bytes"] == 0
+    assert "check-system tesseract" in row["reason"]
+
+
+def test_T081_cpu_option(c):
+    row = next(
+        x
+        for x in resolve(c, features=["accelerated"])["actions"]
+        if x["id"] == "gpu-driver"
+    )
+    assert (
+        row["operation"] == "guide"
+        and "CPU" in row["reason"]
+        and "--feature local-existing" in row["reason"]
+    )

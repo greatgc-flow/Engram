@@ -9,7 +9,8 @@ from . import ollama
 
 
 def _check_hindsight(args):
-    return check_dependencies(args.base, args.venv)
+    report = check_dependencies(args.base, args.venv)
+    return report | {"scope": "dependencies", "database": "NOT_CHECKED", "round_trip": "NOT_CHECKED"}
 
 
 def main(argv=None):

@@ -147,6 +147,8 @@ def resolve(c, request, facts):
         cached = ref in facts.get("cached", [])
         if mode != "remove" and request["portable_only"] and route in ("S", "C", "H"):
             op, detail = "block", "host binding excluded"
+            if owner == "handoff" and installer_pin(v):
+                detail += f". To reuse an installed copy, clear --portable-only and run engram apps check-system {key} --from FILE"
         elif mode in ("remove", "rollback"):
             op = mode
             ref = installed[key] if mode == "remove" else facts["prior"][key]
@@ -266,7 +268,7 @@ def resolve(c, request, facts):
                 "engram apps stage-system "
                 + key
                 + (" --offline" if request["offline"] else "")
-                + " (manual install)"
+                + f" (manual install), then engram apps check-system {key} --from FILE"
             )
         else:
             detail = item.get("guard") or "manual review required"

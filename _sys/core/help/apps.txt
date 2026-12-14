@@ -17,6 +17,7 @@ Usage: engram apps [--update]
        engram apps cache ID --from FILE
        engram apps path ID [--from DIR]
        engram apps run ID [-- ARG ...]
+       engram apps check-system ID --from FILE [--json]
        engram apps stage-system ID [--from FILE] [--offline]
 
 Description:
@@ -62,6 +63,7 @@ Examples:
   engram apps list --category documents
   engram apps plan --feature ocr-ko --portable-only
   engram apps plan --add pandoc --write-plan preview.json
+  engram apps check-system tesseract --from "C:\OCR\tesseract.exe"
   engram apps stage-system espeak-ng --offline --from espeak-ng.msi
 
 Exit codes:

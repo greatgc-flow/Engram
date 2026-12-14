@@ -53,12 +53,12 @@ T051,R11,W3,shared Python in use,remove,block with dependent list,NOT_RUN,
 T052,R11,W3,changed user data after activation,rollback,preserve newer user files and revert only program,PASS,_sys/tests/unit/test_apps_store.py
 T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",PASS,_sys/tests/unit/test_apps_handoff.py
 T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,PASS,_sys/tests/unit/test_apps_handoff.py
-T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,NOT_RUN,
+T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,PASS,_sys/tests/unit/test_apps_handoff.py
 T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,NOT_RUN,
 T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,NOT_RUN,
 T058,R12,W4,MSI returns 3010 or 1641,observe,"record restart state, no automated reboot or success before reprobe",NOT_RUN,
 T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and dependents blocked,NOT_RUN,
-T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",NOT_RUN,
+T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",PASS,_sys/tests/unit/test_apps_plan.py
 T061,R12,W4,external product selected for removal,apply,detach binding only,NOT_RUN,
 T062,R13,W4,offline missing artifacts across owners,plan,list all misses without any network attempt,NOT_RUN,
 T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,PASS,_sys/tests/unit/test_apps_store.py
@@ -77,12 +77,12 @@ T075,R15,W5,eSpeak binary without voice directory,verify TTS,block until tree di
 T076,R15,W5,wrong WAV sample rate or model family,check transcription,reject unsupported inputs,NOT_RUN,
 T077,R15,W5,ffmpeg present,preview,no claim of Windows production rendering,NOT_RUN,
 T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own proof, Visio blocked, text remains available",NOT_RUN,
-T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,NOT_RUN,
-T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",NOT_RUN,
-T081,R16,W5,GPU selected without driver evidence,plan,offer explicit CPU alternative without modifying host,NOT_RUN,
+T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,PASS,packs/contentflow/tests/test_ai_ollama.py
+T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",PASS,packs/contentflow/tests/test_ai_ollama.py
+T081,R16,W5,GPU selected without driver evidence,plan,offer explicit CPU alternative without modifying host,PASS,_sys/tests/unit/test_apps_plan.py
 T082,R16,W5,missing agent lock,show guide,block reproducibility claim and no global npm or pip,PASS,_sys/tests/unit/test_apps_bridge.py
 T083,R16,W5,model library copied to new PC,verify,check all referenced blobs and re-evaluate hardware,NOT_RUN,
-T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness claim,NOT_RUN,
+T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness claim,PASS,packs/contentflow/tests/test_pack_boundaries.py
 T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,NOT_RUN,
 T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and all tickets,NOT_RUN,
 T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,NOT_RUN,

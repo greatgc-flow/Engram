@@ -32,3 +32,15 @@ class PackageBoundaries(unittest.TestCase):
                 self.assertEqual(child.returncode, 2)
                 self.assertIn("Expected the pinned Windows", child.stderr)
                 self.assertEqual(child.stdout, "")
+
+    def test_T084_dependency_success_is_scoped(self):
+        from unittest.mock import patch
+
+        with patch.object(sys, "path", [str(AI), *sys.path]):
+            from engram_ai import __main__ as cli
+
+        with patch.object(cli, "check_dependencies", return_value={"status": "PASS"}):
+            report = cli._check_hindsight(cli.argparse.Namespace(base=AI, venv=ROOT))
+        self.assertEqual(report["scope"], "dependencies")
+        self.assertEqual(report["database"], "NOT_CHECKED")
+        self.assertEqual(report["round_trip"], "NOT_CHECKED")

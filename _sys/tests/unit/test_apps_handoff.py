@@ -114,3 +114,72 @@ def test_T054_staged_receipt_only(tmp_path, monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "STAGED"
     assert Path(result["path"]).read_bytes() == src.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "key,name,banner,feature,signal",
+    [
+        (
+            "tesseract",
+            "tesseract.exe",
+            "tesseract v5.5.3.20260724",
+            "--list-langs",
+            "List of available languages (2):\neng\nkor",
+        ),
+        (
+            "libreoffice",
+            "soffice.com",
+            "LibreOffice 26.8.3.1",
+            "--help",
+            "  --convert-to pdf",
+        ),
+        (
+            "espeak-ng",
+            "espeak-ng.exe",
+            "eSpeak NG text-to-speech: 1.52.0 Data at: example",
+            "--voices",
+            "Pty Language Age/Gender VoiceName File\n 5 en M English en",
+        ),
+    ],
+)
+def test_T055_T059_external(
+    tmp_path, monkeypatch, capsys, key, name, banner, feature, signal
+):
+    import json
+    import subprocess
+
+    from core import apps_cli
+
+    root = Path(__file__).resolve().parents[2]
+    exe = tmp_path / name
+    exe.touch()
+    (tmp_path / "espeak-ng-data").mkdir()
+    calls = []
+
+    def run(cmd, **kw):
+        assert cmd[0] == str(exe) and not kw.get("shell") and kw["timeout"] <= 15
+        calls.append(cmd[-1])
+        return subprocess.CompletedProcess(
+            cmd, 0, (banner if cmd[-1] == "--version" else signal).encode()
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    def verify(rc):
+        assert (
+            apps_cli._main(root, ["check-system", key, "--from", str(exe), "--json"])
+            == rc
+        )
+        return json.loads(capsys.readouterr().out)["status"]
+
+    assert verify(0) == "EXTERNAL"
+    assert calls == ["--version", feature]
+    signal = ""
+    assert verify(3) == "UNCONFIRMED"
+    banner = "unrelated 1.0"
+    assert verify(3) == "UNCONFIRMED"
+    assert calls[-1] == "--version"
+    exe = tmp_path / "setup.exe"
+    exe.touch()
+    assert verify(3) == "UNCONFIRMED"
+    assert len(calls) == 5

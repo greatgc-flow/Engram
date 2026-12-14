@@ -93,12 +93,9 @@ def _prompt(args):
     return prompt
 
 
-def _generate(args):
-    if not _local_name(args.model) or not _DIGEST.fullmatch(args.model_digest):
+def _check_model(args):
+    if not _local_name(args.model) or not isinstance(args.model_digest, str) or not _DIGEST.fullmatch(args.model_digest):
         raise ValueError("Expected an explicit local model:tag and a lowercase model digest")
-    if not 1 <= args.max_tokens <= 4096:
-        raise ValueError("--max-tokens must be between 1 and 4096")
-    prompt = _prompt(args)
     try:
         cloud = _request(args, "/api/status").get("cloud")
     except ValueError as exc:
@@ -109,6 +106,33 @@ def _generate(args):
     if model is None or model["digest"] != args.model_digest:
         raise ValueError("Expected model and digest are missing from the local Ollama inventory")
 
+    return {"schema_version": 1, "provider": "ollama", "status": "LOCAL_MODEL_VERIFIED",
+            "inference": "NOT_CHECKED", "placement": "NOT_CHECKED"}
+
+
+def _check_inventory(args):
+    if args.stack:
+        import tomllib
+
+        if not args.role or args.model_digest is not None:
+            raise ValueError("Use --stack FILE with --role primary or light")
+        with args.stack.open("rb") as stream:
+            stack = tomllib.load(stream)
+        models = stack.get("models")
+        if stack.get("schema") != 1 or not isinstance(models, dict):
+            raise ValueError("Expected schema 1 with a models table")
+        args.model = models.get(args.role)
+        args.model_digest = models.get(args.role + "_digest")
+    elif args.role:
+        raise ValueError("--role requires --stack")
+    return _check_model(args)
+
+
+def _generate(args):
+    if not 1 <= args.max_tokens <= 4096:
+        raise ValueError("--max-tokens must be between 1 and 4096")
+    _check_model(args)
+    prompt = _prompt(args)
     response = _request(args, "/api/generate", {"model": args.model, "prompt": prompt, "stream": False,
                                                "options": {"num_predict": args.max_tokens}})
     if (response.get("done") is not True or response.get("model") != args.model
@@ -125,7 +149,14 @@ def register(parser):
     listing.set_defaults(handler=_list_models)
     generate = actions.add_parser("generate", help="generate text with an exact installed model")
     generate.set_defaults(handler=_generate)
-    for command in (listing, generate):
+    check = actions.add_parser("check-model", help="verify local inventory without generation")
+    check.set_defaults(handler=_check_inventory)
+    source = check.add_mutually_exclusive_group(required=True)
+    source.add_argument("--model", metavar="NAME:TAG")
+    source.add_argument("--stack", type=Path, metavar="FILE")
+    check.add_argument("--model-digest", metavar="SHA256")
+    check.add_argument("--role", choices=("primary", "light"))
+    for command in (listing, generate, check):
         command.add_argument("--port", type=int, default=11434, help="loopback service port (default: 11434)")
         command.add_argument("--timeout", type=int, default=90, help="socket timeout in seconds (default: 90)")
     generate.add_argument("--model", required=True, metavar="NAME:TAG", help="exact model name from list-models")

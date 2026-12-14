@@ -488,7 +488,7 @@
     },
     "gpu-driver": {
       "route": "H",
-      "guard": "GPU vendor and Windows build match. Offer manufacturer page only"
+      "guard": "GPU vendor and Windows build match. Offer manufacturer page only. For CPU, replace --feature accelerated with --feature local-existing and verify placement manually."
     },
     "vc-runtime": {
       "route": "H",

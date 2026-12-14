@@ -55,3 +55,70 @@ def outcome(kind, code):
             1641: "REBOOT_PENDING",
         }.get(code, "UNCONFIRMED")
     return "UNCONFIRMED"
+
+
+def check_system(key, variant, path):
+    """Run fixed checks only on the installed program explicitly selected by the user."""
+    import re
+    import subprocess
+
+    name, product, feature = {
+        "tesseract": ("tesseract.exe", r"tesseract v?", ["--list-langs"]),
+        "espeak-ng": ("espeak-ng.exe", r"eSpeak NG text-to-speech: ", ["--voices"]),
+        "libreoffice": ("soffice.com", r"LibreOffice ", ["--headless", "--help"]),
+    }[key]
+    report = {"id": key, "status": "UNCONFIRMED", "expected": variant["pin"]}
+    path = path.absolute()
+    if path.name.lower() != name or not path.is_file():
+        return report | {"reason": f"Select the installed {name}"}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        command = [str(path)]
+        if key == "libreoffice":
+            command.append("-env:UserInstallation=" + Path(tmp).as_uri())
+
+        def probe(flags):
+            result = subprocess.run(
+                command + flags,
+                timeout=15,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=tmp,
+                check=True,
+            )
+            return result.stdout.decode("utf-8", errors="replace").strip()
+
+        try:
+            version = re.match(
+                product + r"([0-9]+(?:\.[0-9]+)+)(?=\s|$)",
+                probe(["--version"]),
+                re.IGNORECASE,
+            )
+            pin = variant["pin"]
+            if not version or not (
+                version[1] == pin or version[1].startswith(pin + ".")
+            ):
+                return report | {"reason": "Missing or incompatible version"}
+            report["version"] = version[1]
+            output = probe(feature)
+        except (OSError, subprocess.SubprocessError):
+            return report | {"reason": "Installed program check failed"}
+
+    if key == "tesseract":
+        languages = [
+            x
+            for x in output.splitlines()
+            if re.fullmatch(r"[a-z]{3}(?:_\w+)?", x) and x != "osd"
+        ]
+        report["languages"] = languages
+        available = bool(languages)
+    elif key == "espeak-ng":
+        available = (path.parent / "espeak-ng-data").is_dir() and bool(
+            re.search(r"^\s*\d+\s+\S+", output, re.MULTILINE)
+        )
+    else:
+        available = "--convert-to" in output
+    if not available:
+        return report | {"reason": "Required feature unavailable"}
+    return report | {"status": "EXTERNAL", "feature": feature[-1]}

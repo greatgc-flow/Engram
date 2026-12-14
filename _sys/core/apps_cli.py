@@ -27,6 +27,7 @@ def _parser():
             "review-portakit",
             "verify-model",
             "stage-system",
+            "check-system",
         ],
     )
     p.add_argument("name", nargs="?")
@@ -256,6 +257,27 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.action == "check-system":
+        from core import apps_handoff
+
+        variant = apps_handoff.candidates(apps_catalog.load(root)).get(a.name)
+        if (
+            not variant
+            or not a.source
+            or any(
+                v
+                for k, v in vars(a).items()
+                if k not in ("action", "name", "source", "json")
+            )
+        ):
+            parser.error("Use check-system ID --from FILE [--json]")
+        report = apps_handoff.check_system(a.name, variant, _path(a.source))
+        print(
+            json.dumps(report)
+            if a.json
+            else f"{a.name} {report['status']} {report.get('reason', report.get('version', ''))}"
+        )
+        return 0 if report["status"] == "EXTERNAL" else 3
     if a.action == "cache":
         from core import apps_import
 
@@ -397,7 +419,8 @@ def _main(root, args):
                     "path": str(path),
                     "source": variant["origin"],
                     "integrity": variant["integrity"],
-                    "next": "Check publisher and version before running manually.",
+                    "next": "Check publisher and version before running manually. "
+                    + f"Then use engram apps check-system {a.name} --from FILE",
                 }
             )
         )

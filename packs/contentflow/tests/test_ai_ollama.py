@@ -100,7 +100,7 @@ class OllamaCliTests(unittest.TestCase):
 
     def test_rejects_invalid_input_and_incomplete_or_remote_response(self):
         self.assertEqual(self.generate(prompt="   ").returncode, 2)
-        self.assertEqual(self.calls, [])
+        self.assertEqual([c[0] for c in self.calls], ["GET", "GET"])
         for extra in ({"done": False}, {"model": "other:latest"}, {"remote_host": "https://example.invalid"}):
             original = {"done": True, "model": MODEL, "response": "discard this"}
             self.responses["/api/generate"] = (200, original | extra)
@@ -108,3 +108,24 @@ class OllamaCliTests(unittest.TestCase):
             self.assertEqual(child.returncode, 2, child.stderr)
             self.assertEqual(child.stdout, "")
             self.assertNotIn("discard this", child.stderr)
+
+    def test_T079_verify_before_opening_prompt(self):
+        child = self.invoke("generate", "--model", MODEL, "--model-digest", "b"*64,
+                            "--prompt-file", "missing-file.txt")
+        self.assertIn("inventory", child.stderr)
+        self.assertEqual([c[1] for c in self.calls], ["/api/status", "/api/tags"])
+
+    def test_T080_check_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            stack = Path(folder) / "stack.toml"
+            stack.write_text(f'schema=1\n[models]\nprimary="{MODEL}"\nprimary_digest="{DIGEST}"\n', encoding="utf-8")
+            child = self.invoke("check-model", "--stack", str(stack), "--role", "primary")
+            self.assertEqual(child.returncode, 0, child.stderr)
+            self.assertEqual(json.loads(child.stdout)["status"], "LOCAL_MODEL_VERIFIED")
+            self.assertEqual(self.calls, [("GET", "/api/status", None), ("GET", "/api/tags", None)])
+        self.calls.clear()
+        self.responses["/api/status"] = (200, {"service": "unrelated"})
+        child = self.invoke("check-model", "--model", MODEL, "--model-digest", DIGEST)
+        self.assertEqual(child.returncode, 2)
+        self.assertEqual(self.calls, [("GET", "/api/status", None)])
