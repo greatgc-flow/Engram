@@ -109,3 +109,31 @@ def test_T008_six_shared_variants():
             "Engram",
             "portakit",
         }
+
+
+def test_T012_same_variant_reject_changed_mirror():
+    row = {
+        "id": "demo",
+        "source": "test",
+        "origin": "one",
+        "pin": "1",
+        "format": "zip",
+        "integrity": "sha256:" + "1" * 64,
+    }
+    with pytest.raises(ValueError, match="conflicting"):
+        catalog.normalize(
+            [row, dict(row, origin="two", integrity="sha256:" + "2" * 64)]
+        )
+
+
+def test_T002_orphan_record(tmp_path):
+    import json
+    import shutil
+
+    shutil.copytree(ROOT / "defaults", tmp_path / "defaults")
+    path = tmp_path / "defaults/apps.json"
+    data = catalog.read(path)
+    data["records"].append(dict(data["records"][0], id="unmapped-item"))
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="unmapped-item"):
+        catalog.load(tmp_path)

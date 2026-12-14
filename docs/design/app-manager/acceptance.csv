@@ -1,16 +1,16 @@
 test,requirement,work,given,when,then,result,evidence
 T001,R01,W0,61 public rows,normalize,52 IDs with 9 overlaps and 61 origins,PASS,_sys/tests/unit/test_apps_inventory.py
-T002,R01,W0,unknown source row or orphan,validate,reject and print source selector,NOT_RUN,
+T002,R01,W0,unknown source row or orphan,validate,reject and print source selector,PASS,_sys/tests/unit/test_apps_inventory.py
 T003,R01,W0,catalog version differs from local override,review,show both and block silent overwrite,PASS,_sys/tests/unit/test_apps_inventory.py
 T004,R02,W0,pk.all-curated,expand,20 original tools and zero add-ons,PASS,_sys/tests/unit/test_apps_plan.py
 T005,R02,W0,pk.nw or an empty category,preview,empty and no fallback to all,PASS,_sys/tests/unit/test_apps_plan.py
 T006,R02,W0,pk.portable-productivity,order,7zr before 7zip and no other category,PASS,_sys/tests/unit/test_apps_plan.py
 T007,R02,W0,same alias bound to two tools,load,reject case-insensitive collision,PASS,_sys/tests/unit/test_apps_inventory.py
 T008,R03,W1,six duplicate digests,combine,one download per digest and both origin labels,PASS,_sys/tests/unit/test_apps_inventory.py
-T009,R03,W1,fd MSVC present but GNU desired,plan,show variant change with no auto conversion,NOT_RUN,
-T010,R03,W1,yq ZIP and EXE,inspect,distinct artifacts and old filename mapping,NOT_RUN,
+T009,R03,W1,fd MSVC present but GNU desired,plan,show variant change with no auto conversion,PASS,_sys/tests/unit/test_apps_cli.py
+T010,R03,W1,yq ZIP and EXE,inspect,distinct artifacts and old filename mapping,PASS,_sys/tests/unit/test_apps_cli.py
 T011,R03,W1,jq 1.7.1 imported,plan update,compare with jq-1.8.2 using approved mapping and explicit switch,NOT_RUN,
-T012,R03,W1,same ID version variant but unequal hash,ingest,quarantine both pending review,NOT_RUN,
+T012,R03,W1,same ID version variant but unequal hash,ingest,quarantine both pending review,PASS,_sys/tests/unit/test_apps_inventory.py
 T013,R04,W1,7zip selected alone,plan,exact 7zr precedes SFX and reason shown,PASS,_sys/tests/unit/test_apps_plan.py
 T014,R04,W1,installed 7zip with no 7zr,launch readiness,no runtime edge for extractor,PASS,_sys/tests/unit/test_apps_plan.py
 T015,R04,W1,A requires B requires A,plan,return cycle witness with no writes,PASS,_sys/tests/unit/test_apps_plan.py
@@ -23,9 +23,9 @@ T021,R05,W1,both editors present,switch interactive default,retain both and alte
 T022,R05,W1,pinned CLI jq and user picks dasel,resolve,preserve jq command requirement,PASS,_sys/tests/unit/test_apps_plan.py
 T023,R06,W1,only embedded 3.15 available,plan contentflow,add managed py312 and keep bootstrap unchanged,PASS,_sys/tests/unit/test_apps_plan.py
 T024,R06,W1,py314 and py312 already installed,plan pack pair,reuse managed compatible series without duplicate provisioning,PASS,_sys/tests/unit/test_apps_plan.py
-T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus reviewed lock,NOT_RUN,
-T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,NOT_RUN,
-T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,NOT_RUN,
+T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus reviewed lock,PASS,_sys/tests/unit/test_apps_bridge.py
+T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,PASS,_sys/tests/unit/test_apps_bridge.py
+T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,PASS,_sys/tests/unit/test_apps_bridge.py
 T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and route and reason with no split glyph,NOT_RUN,
 T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,NOT_RUN,
 T030,R07,W2,piped stdin or no color,open selector,line/JSON guidance and zero implicit approval,PASS,_sys/tests/unit/test_apps_cli.py
@@ -80,7 +80,7 @@ T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own pro
 T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,NOT_RUN,
 T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",NOT_RUN,
 T081,R16,W5,GPU selected without driver evidence,plan,offer explicit CPU alternative without modifying host,NOT_RUN,
-T082,R16,W5,missing agent lock,show guide,block reproducibility claim and no global npm or pip,NOT_RUN,
+T082,R16,W5,missing agent lock,show guide,block reproducibility claim and no global npm or pip,PASS,_sys/tests/unit/test_apps_bridge.py
 T083,R16,W5,model library copied to new PC,verify,check all referenced blobs and re-evaluate hardware,NOT_RUN,
 T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness claim,NOT_RUN,
 T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,NOT_RUN,

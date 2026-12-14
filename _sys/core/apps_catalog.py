@@ -46,10 +46,15 @@ def normalize(records):
         key = valid_id(row["id"])
         variants = items.setdefault(key, [])
         for variant in variants:
-            if (variant["origin"], variant["pin"]) == (
-                row["origin"],
-                row["pin"],
-            ) and variant["integrity"] != row["integrity"]:
+            same_artifact = variant["origin"] == row["origin"] or (
+                row["source"] in variant["sources"]
+                and variant.get("format") == row.get("format")
+            )
+            if (
+                same_artifact
+                and variant["pin"] == row["pin"]
+                and variant["integrity"] != row["integrity"]
+            ):
                 raise ValueError("conflicting artifact digests for " + key)
             if (
                 row["integrity"]
@@ -129,9 +134,45 @@ def _host(root, overrides):
         }
 
 
+def _stack(path):
+    """Read only the selection metadata of a local schema-1 stack."""
+    import tomllib
+
+    with Path(path).open("rb") as stream:
+        raw = tomllib.load(stream)
+    rows = []
+    servers = []
+    for key, row in raw.items():
+        if key in ("schema", "models"):
+            continue
+        if not isinstance(row, dict):
+            raise TypeError("Expected a local component table")
+        entry = {"id": valid_id(key), "baseline": row["version"], "requires": []}
+        if "node_min" in row:
+            entry.update(node_min=row["node_min"], requires=["nodejs"])
+        elif "python" in row:
+            match = re.fullmatch(r"3[.](12|13|14)(?:[.][0-9]+)?", row["python"])
+            if not match:
+                raise ValueError("Unsupported local Python series")
+            entry["requires"] = ["py3" + match[1], "git", "uv"]
+        elif "port" in row and "host" in row:
+            servers.append(key)
+        rows.append(entry)
+    for role in ("primary", "light"):
+        if role in raw.get("models", {}):
+            if len(servers) != 1:
+                raise ValueError("Expected one explicit local model service")
+            rows.append(
+                {"id": "model-" + role, "baseline": "local", "requires": servers}
+            )
+    return {"schema": raw["schema"], "items": rows, "features": {}, "choices": {}}
+
+
 def _extend(data, items, overlay):
     # Local design projections can add guide-only items. They never supply execution data.
-    extra = read(overlay)
+    extra = (
+        _stack(overlay) if Path(overlay).suffix.lower() == ".toml" else read(overlay)
+    )
     if extra["schema"] != 1:
         raise ValueError("unknown overlay format")
     for entry in extra["items"]:
@@ -142,7 +183,14 @@ def _extend(data, items, overlay):
         pin = entry["baseline"]
         if not re.fullmatch("[A-Za-z0-9._:+-]{1,96}", pin):
             raise ValueError("bad local pin")
+        minimum = entry.get("node_min")
+        if minimum is not None and (
+            "nodejs" not in needs
+            or not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", minimum)
+        ):
+            raise ValueError("Invalid local Node minimum")
         items[key] = {
+            "node_min": minimum,
             "id": key,
             "owner": "guide",
             "route": "M",
@@ -209,3 +257,41 @@ def load(root, overlay=None):
         if set(members) - items.keys():
             raise ValueError("unknown profile entry")
     return data
+
+
+def _label(key, v):
+    abi = ""
+    if key == "fd":
+        abi = next(
+            (name for name in ("gnu", "msvc") if "-" + name + "." in v["origin"]),
+            "unknown",
+        )
+    return " ".join([v["pin"], v["format"], abi, *v["bins"]]).strip()
+
+
+def review_portakit(c, receipt):
+    """Compare historical metadata only. A receipt never grants execution authority."""
+    if not isinstance(receipt, dict) or not receipt:
+        raise ValueError("Expected a nonempty PortaKit state object")
+    result = []
+    for key, entry in sorted(receipt.items()):
+        valid_id(key)
+        variants = c["items"].get(key, {}).get("variants", [])
+        old = next((v for v in variants if "portakit" in v["sources"]), None)
+        row = {"id": key, "state": "UNKNOWN_ID", "legacy": "", "candidate": ""}
+        if old and key in c["profiles"]["pk.all-curated"]:
+            preferred = variants[0]
+            row.update(state="UNVERIFIED", candidate=_label(key, preferred))
+            if (
+                isinstance(entry, dict)
+                and entry.get("version") == old["pin"]
+                and entry.get("dest") == key
+                and isinstance(entry.get("sha256"), str)
+                and "sha256:" + entry["sha256"].lower() == old["integrity"]
+            ):
+                row.update(
+                    legacy=_label(key, old),
+                    state="SAME_PIN" if old == preferred else "REVIEW_VARIANT",
+                )
+        result.append(row)
+    return result

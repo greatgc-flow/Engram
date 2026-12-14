@@ -97,3 +97,48 @@ def test_T088_portable_profile(tmp_path):
     file.write_text(json.dumps(data))
     assert cli("plan", "--profile", str(file)).returncode != 0
     assert cli("apply", "--profile", str(file)).returncode != 0
+
+
+def test_T009_T010_T011_shadow_comparison(tmp_path):
+    from core.apps_catalog import load
+
+    c = load(ROOT)
+    p = tmp_path / ".portakit-state.json"
+    state = {}
+    for key in ["fd", "jq", "yq", "bat"]:
+        old = next(v for v in c["items"][key]["variants"] if "portakit" in v["sources"])
+        state[key] = {
+            "version": old["pin"],
+            "dest": key,
+            "sha256": old["integrity"][7:],
+        }
+    p.write_text(json.dumps(state))
+    result = cli("review-portakit", str(p), "--json")
+    assert result.returncode == 3, result
+    rows = {r["id"]: r for r in json.loads(result.stdout)}
+    assert rows["bat"]["state"] == "SAME_PIN"
+    assert rows["fd"]["state"] == "REVIEW_VARIANT"
+    assert "msvc" in rows["fd"]["legacy"] and "gnu" in rows["fd"]["candidate"]
+    assert "yq_windows_amd64.exe" in rows["yq"]["legacy"]
+    assert "yq.exe" in rows["yq"]["candidate"]
+    assert "1.7.1" in rows["jq"]["legacy"] and "1.8.2" in rows["jq"]["candidate"]
+    assert json.loads(p.read_text()) == state
+    state["fd"]["sha256"] = "1" * 64
+    p.write_text(json.dumps(state))
+    assert cli("review-portakit", str(p)).returncode == 4
+    assert (
+        cli("review-portakit", str(p), "--write-plan", str(tmp_path / "out")).returncode
+        == 2
+    )
+    assert not (tmp_path / "out").exists()
+
+
+def test_T002_unmapped_receipt(tmp_path):
+    p = tmp_path / "sample.json"
+    p.write_text(json.dumps({"unknown-app": {"dest": "private", "version": "1"}}))
+    result = cli("review-portakit", str(p))
+    assert (
+        result.returncode == 4
+        and "unknown-app" in result.stdout
+        and "private" not in result.stdout
+    )

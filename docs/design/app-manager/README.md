@@ -36,9 +36,31 @@ Close Notepad++ before changing versions. Updates and rollbacks copy current con
 
 For interrupted file operations use the original machine and root. Use `engram repair --resume` or `engram repair --rollback` according to the recovery prompt. Recovery checks the root and machine name hash on new transactions. Older file transactions still roll back. A renamed machine or moved folder can prevent recovery. This binding is a drift check, not a unique machine identity.
 
+## Migration rehearsal · 2026-12-14
+
+Reconstruct the original public trees and four releases outside the working checkout. Use a new destination under an existing parent. This command reads the branch's [recovery archives](../../../packs/recovery) and requires no network, Git executable or installed application. Recovery tooling is intentionally excluded from the end-user distribution.
+
+```text
+python -I -B packs/restore_sources.py ../recovered
+python -I -B packs/verify_archive.py ../recovered/releases
+python -B packs/contentflow/tools/verify_pack_release.py ../recovered/releases/contentflow-v0.2.1
+python -B packs/contentflow/tools/verify_pack_release.py ../recovered/releases/ai-v0.1.0
+engram apps review-portakit D:\Tools\.portakit-state.json --json
+```
+
+The read-only comparison checks receipt versions, destinations and archive digests. It does not inspect live binaries or adopt directories. Code 0 means matching pins, 3 requires separate variant review and 4 means unknown or unverified entries. A synthetic receipt derived from all 20 original tool rows produced 17 matching pins and three differences. Review fd MSVC versus GNU, jq 1.7.1 versus jq-1.8.2 and the yq ZIP entry yq_windows_amd64.exe versus the standalone yq.exe. No switch occurs.
+
+| Snapshot | Recovery evidence | Remaining dependency |
+|---|---|---|
+| ContentFlow | 213 files, 64 exact and four adapted active mappings at intake, plus 145 archived originals. All 20 release files matched. The four wheel probes passed. | Existing clients still use the signed upstream URLs. Rehearse the release bridge before retirement. |
+| PortaKit | 206 files including the full Aegis builder, 7-file runtime ZIP, legacy workflows, tests and research. The restored builder verified the original ZIP. | Complete functional adoption and confirm plugin and settings parity. |
+| Local operator inputs | `engram apps list --overlay PATH/stack.toml` projects a schema-1 service, primary/light model roles and manual framework requirements without exporting endpoints or credentials. Use the same overlay for plans. | Guide only. Keep private sources, history, models and locks separate. Check Node minimum, interpreter distribution and reviewed dependencies manually. |
+
+The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. The restorer checks full source tree IDs and refuses an existing output or damaged archive. Original workflows remain inert inside each snapshot. Use the maintained sibling packages in this checkout for development. The snapshots are historical evidence. A scratch Git bundle rehearsal restored 23 ContentFlow and 151 PortaKit refs including pull refs, with matching ref lists and clean Git integrity checks. Bundles, issues, review discussions and CI history are outside the committed public snapshot. Preserve a durable, reviewed export before considering retirement. The public source and release archives do not confer permission to publish, sign or delete.
+
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 38 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 46 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -70,7 +92,7 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 - The file rehearsal used vendor bytes downloaded outside the manager, checked against the catalog and imported into a temporary cache. Offline apply verified paths in a Korean-named directory for 7zr, Notepad++, grepWin, Miller, dasel, Pandoc, Poppler, whisper.cpp, FFmpeg, Graphviz, English and Korean trained data and the base speech model. The initial grepWin entry failed until corrected to the actual x64 filename. No target executable was launched.
 - Offline installer staging verified eSpeak NG (12,765,862 bytes), Tesseract (26,573,224) and LibreOffice (376,311,808). The catalog records the WinGet manifest blob IDs. Native signer checks, online redirect behavior and desktop installation remain unqualified.
 - ContentFlow source at `01bd1395c32529c1ceef7d566d4a0d65c9ebe5a3` supplied both MIT packages, validation tools and tests. Project-relative development paths were adjusted for sibling build roots. Legacy documentation-only tests and workflows remain at source. The two local Linux builds passed offline verification but differed from published wheel bytes. Never substitute those outputs for a signed release.
-- All 20 original assets matched [the release inventory](../../../packs/releases.json) by size and digest. All four original release directories passed the standalone release verifier and wheel smoke. This records verification of a scratch export. A separate durable restore is required.
+- All 20 original assets matched [the release inventory](../../../packs/releases.json) by size and digest. All four original release directories passed the standalone release verifier and wheel smoke. The later rehearsal above also verifies recovery from the tracked byte copies.
 - PortaKit at `3597bbc21ff354253712fcf4f8d6d70754400873` supplied the tool records and Aegis. Its builder reproduced the 230,552-byte ZIP. The [Engram mirror](../../../packs/aegis/Aegis-4.1.0-ps2.zip) matched SHA-256 `26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc` on download, including six verified entries plus the checksum index. Keep mirror commit `2df999bd95ceb51be400212e7624a6b80fa861e1` reachable or repin before release.
 
 The public starting point is Engram `1df915acb4d474470f7626ab48586b2671c8e592`. The shipped metadata and source inventory have separate roles. Historical reference hashes never authorize installation.

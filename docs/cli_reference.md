@@ -484,6 +484,7 @@ engram apps - select applications and review a portable change plan
 Usage: engram apps [--update]
        engram apps list [--category NAME] [--json]
        engram apps why ID
+       engram apps review-portakit FILE [--json]
        engram apps plan --add ID [--offline] [--write-plan FILE]
        engram apps plan --profile FILE [--offline]
        engram apps plan --feature NAME [--choose GROUP=ID]
@@ -499,6 +500,7 @@ Description:
   FILES previews independent file selections. APPLY confirms the reviewed
   plan in the menu. A plan command never installs anything. Only supported
   file-owned items can be applied. Use existing owners for packs and core.
+  Review-portakit compares .portakit-state.json pins without adopting files.
   Stage-system only saves hash-checked bytes. Verify publisher manually.
   Remove detaches the active pointer and keeps files. Use path for the
   verified entry point. Read docs/design/app-manager before piloting.

@@ -65,3 +65,47 @@ def test_T085_local_overlay_is_nonexecutable(tmp_path):
         apps_plan.resolve(c, apps_plan.intent(["sample"]), {})["status"]
         == "MANUAL_REQUIRED"
     )
+
+
+def test_T025_T026_T027_T082_local_stack(tmp_path):
+    path = tmp_path / "stack.toml"
+    path.write_text("""schema = 1
+[runner]
+version = "3"
+url = "https://example.invalid/private"
+host = "localhost"
+port = 1
+[models]
+primary = "private"
+light = "private"
+[manual-js]
+version = "1"
+node_min = "99.0.0"
+package = "private"
+[manual-py]
+version = "2"
+python = "3.13.10"
+python_build = "private"
+""")
+    c = apps_catalog.load(ROOT, path)
+    p = apps_plan.resolve(
+        c, apps_plan.intent(["manual-js", "manual-py", "model-light"]), {}
+    )
+    assert "private" not in str(c) and "private" not in str(p)
+    rows = {r["id"]: r for r in p["actions"]}
+    assert rows["manual-js"]["operation"] == "block"
+    assert "99.0.0" in rows["manual-js"]["reason"]
+    assert "py313" in rows and "runner" in rows
+    message = rows["manual-py"]["reason"]
+    assert (
+        "distribution" in message
+        and "lock" in message
+        and "separate" in message
+        and "previous" in message
+    )
+    assert "No global" in rows["manual-js"]["reason"]
+    assert not any(r["operation"] in ("install", "update") for r in rows.values())
+    path.write_text(path.read_text().replace("99.0.0", "1.0.0"))
+    c = apps_catalog.load(ROOT, path)
+    p = apps_plan.resolve(c, apps_plan.intent(["manual-js"]), {})
+    assert p["status"] == "MANUAL_REQUIRED" and "lock" in p["actions"][-1]["reason"]

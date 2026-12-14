@@ -221,9 +221,23 @@ def resolve(c, request, facts):
                 )
         elif owner == "guide":
             if "nodejs" in needs:
-                detail = "Manual npm project with reviewed package-lock.json. Use npm ci locally and verify the CLI."
+                detail = "Manual npm project. Require a reviewed package-lock.json before npm ci. No global changes."
+                minimum = item.get("node_min")
+                if minimum:
+                    node = c["items"]["nodejs"]["variants"][0]["pin"]
+                    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", node) or tuple(
+                        map(int, node.split("."))
+                    ) < tuple(map(int, minimum.split("."))):
+                        op = "block"
+                    detail += (
+                        " Check installed Node >= "
+                        + minimum
+                        + " against the reviewed lock. Catalog pin "
+                        + node
+                        + "."
+                    )
             elif any(dep in ("py312", "py313", "py314") for dep in needs):
-                detail = "Manual pip in a separate full Python venv. Review wheel hashes, use the locked requirements and run pip check."
+                detail = "Manual pip in a separate full Python venv. Keep the previous environment. Verify the distribution build and lock even at the same version. Check wheel hashes and run pip check."
             else:
                 detail = "Review the local guide and lock before installing."
         elif owner == "handoff" and not installer_pin(v):

@@ -14,7 +14,16 @@ def _parser():
     p.add_argument(
         "action",
         nargs="?",
-        choices=["list", "why", "plan", "check", "apply", "path", "stage-system"],
+        choices=[
+            "list",
+            "why",
+            "plan",
+            "check",
+            "apply",
+            "path",
+            "review-portakit",
+            "stage-system",
+        ],
     )
     p.add_argument("name", nargs="?")
     for opt in ("add", "feature", "choose"):
@@ -152,12 +161,36 @@ def _main(root, args):
         parser.error("Lifecycle changes require plan")
     if a.action is None and (not sys.stdin.isatty() or a.json):
         parser.error("Select list or plan for non-interactive use")
-    if bool(a.name) != (a.action in ("why", "path", "stage-system")):
+    if bool(a.name) != (a.action in ("why", "path", "review-portakit", "stage-system")):
         parser.error(
-            "why, path and stage-system require one ID. Other commands use --add"
+            "why, path, review-portakit and stage-system require one argument. Other commands use --add"
         )
     if a.source and a.action != "stage-system":
         parser.error("--from requires stage-system")
+    if a.action == "review-portakit":
+        if any(
+            v
+            for k, v in vars(a).items()
+            if k not in ("name", "action", "json", "offline")
+        ):
+            parser.error("Use review-portakit FILE [--json] only")
+        receipt = _path(a.name)
+        if not receipt.is_file() or receipt.stat().st_size > 1024 * 1024:
+            raise ValueError("Expected a small PortaKit receipt")
+        rows = apps_catalog.review_portakit(
+            apps_catalog.load(root), apps_catalog.read(receipt)
+        )
+        if a.json:
+            print(json.dumps(rows))
+        else:
+            print(
+                "Receipt pins only. Keep the original owner until files and compatibility are verified."
+            )
+            for row in rows:
+                print(row["state"], row["id"], row["legacy"], "->", row["candidate"])
+        if any(row["state"] in ("UNKNOWN_ID", "UNVERIFIED") for row in rows):
+            return 4
+        return 3 if any(row["state"] == "REVIEW_VARIANT" for row in rows) else 0
     if a.action == "stage-system":
         from core import apps_handoff
 

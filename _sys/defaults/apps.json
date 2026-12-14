@@ -1136,7 +1136,7 @@
       "integrity": "sha256:c2fb1234e58a3b80e358a0a8baeaf7ec51bfa698bbe40e2fcab0ed37d590c107",
       "format": "zip",
       "bins": [
-        "yq.exe"
+        "yq_windows_amd64.exe"
       ]
     },
     {
