@@ -16,6 +16,8 @@ def _parser():
         nargs="?",
         choices=[
             "list",
+            "import",
+            "cache",
             "recover",
             "why",
             "plan",
@@ -31,6 +33,7 @@ def _parser():
     for opt in ("add", "feature", "choose"):
         p.add_argument("--" + opt, action="append", default=[])
     p.add_argument("--from", dest="source")
+    p.add_argument("--dry-run", action="store_true")
     mode = p.add_mutually_exclusive_group()
     for opt in ("update", "rollback", "remove"):
         mode.add_argument("--" + opt, action="store_true")
@@ -150,6 +153,11 @@ def _print_plan(body):
 PROFILE_FIELDS = ("requested", "features", "choices", "portable_only", "offline")
 
 
+def _save_selection(path, request):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump({k: request[k] for k in PROFILE_FIELDS}, stream, indent=2)
+
+
 def _load_selection(a):
     doc = apps_catalog.read(_path(a.profile))
     if not isinstance(doc, dict) or set(doc) != set(PROFILE_FIELDS):
@@ -173,9 +181,100 @@ def _load_selection(a):
         )
 
 
+def _run_program(root, args, parser):
+    import subprocess
+
+    if len(args) < 2 or (len(args) > 2 and args[2] != "--"):
+        parser.error("Use run ID [-- ARG ...]")
+    key = apps_catalog.valid_id(args[1])
+    item = apps_catalog.load(root)["items"].get(key)
+    if not item or item["owner"] != "file" or item["route"] not in ("P", "C"):
+        raise ValueError("Select a managed program")
+    exe = apps_store.location(root, key)
+    if (
+        exe.suffix.lower() != ".exe"
+        or exe.name.casefold() != Path(item["variants"][0]["bins"][0]).name.casefold()
+    ):
+        raise ValueError("Expected the managed executable")
+    return subprocess.run([str(exe), *args[3:]], cwd=_path("."), check=False).returncode
+
+
+def _import(root, a, parser):
+    from core import apps_import
+
+    if not a.source or any(
+        v
+        for k, v in vars(a).items()
+        if k not in ("action", "name", "source", "json", "save_profile", "dry_run")
+    ):
+        parser.error("Use import --from DIR [--dry-run | --save-profile FILE] [--json]")
+    if a.action == "path":
+        if not a.name or a.json or a.save_profile or a.dry_run:
+            parser.error("Use path ID --from DIR")
+        matches = [
+            row["entry"]
+            for row in apps_import.inspect(root, _path(a.source), a.name)
+            if row.get("entry")
+        ]
+        if len(matches) != 1:
+            raise ValueError("No unique verified ContentFlow receipt")
+        print(matches[0])
+        return 0
+    if a.name or (a.dry_run and a.save_profile):
+        parser.error("Use --dry-run or --save-profile FILE")
+    source = _path(a.source)
+    rows = apps_import.inspect(root, source)
+    if a.json:
+        print(json.dumps(rows))
+    else:
+        print(
+            "Read-only review. Only selected IDs are exported. Review the new install plan separately."
+        )
+        for row in rows:
+            print(
+                row["id"],
+                row["state"],
+                row["legacy"],
+                "->",
+                row["candidate"],
+                row["owner"],
+                "selectable" if row["selectable"] else "review",
+            )
+    if a.save_profile:
+        output = _path(a.save_profile)
+        if output.resolve().is_relative_to(source.resolve()):
+            raise ValueError("Save the selection outside the original tree")
+        chosen = [row["id"] for row in rows if row["selectable"]]
+        if not chosen:
+            raise ValueError("No matching file selections")
+        _save_selection(output, apps_plan.intent(chosen))
+    return 3 if any(not row["selectable"] for row in rows) else 0
+
+
 def _main(root, args):
     parser = _parser()
+    if args[:1] == ["run"]:
+        return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.action == "cache":
+        from core import apps_import
+
+        if (
+            not a.name
+            or not a.source
+            or any(
+                v
+                for k, v in vars(a).items()
+                if k not in ("action", "name", "source", "offline")
+            )
+        ):
+            parser.error("Use cache ID --from FILE")
+        print(apps_import.cache(root, a.name, _path(a.source)))
+        return 0
+    if a.action == "import" or (a.action == "path" and a.source):
+        return _import(root, a, parser)
+    if a.dry_run:
+        parser.error("--dry-run requires import")
     if a.action == "recover":
         from core import env_ops
 
@@ -230,7 +329,9 @@ def _main(root, args):
             "why, path, review-portakit and stage-system require one argument. Other commands use --add"
         )
     if a.source and a.action != "stage-system":
-        parser.error("--from requires stage-system")
+        parser.error(
+            "--from requires import, path, cache, verify-model or stage-system"
+        )
     if a.action == "review-portakit":
         if any(
             v
@@ -423,8 +524,7 @@ def _main(root, args):
             body = subset
     envelope = {"body": body, "digest": apps_plan.digest(body)}
     if a.save_profile:
-        with _path(a.save_profile).open("x", encoding="utf-8") as stream:
-            json.dump({k: request[k] for k in PROFILE_FIELDS}, stream, indent=2)
+        _save_selection(_path(a.save_profile), request)
     if a.write_plan:
         with _path(a.write_plan).open("x", encoding="utf-8") as f:
             json.dump(envelope, f, indent=2)

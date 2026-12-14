@@ -1,0 +1,121 @@
+"""Read local receipts for selection. External files stay under their original owner."""
+
+from core import apps_artifact as artifact
+from core import apps_catalog, apps_store
+from core.python_registry import _plain
+
+
+def _receipt(path):
+    if not path.is_file() or path.stat().st_size > 16 << 20:
+        raise ValueError("Missing or oversized receipt")
+    return apps_catalog.read(path)
+
+
+def _contentflow(folder, key, v):
+    receipt = _receipt(_plain(folder, ".contentflow-tool.json"))
+    if receipt["id"] != key or receipt["version"] != folder.name:
+        raise ValueError("Receipt identity mismatch")
+    if folder.name != v["pin"] or receipt["sha256"] != artifact.sha(v):
+        return "REVIEW_VARIANT"
+    files, bins = receipt["files"], receipt["bins"]
+    if (
+        not isinstance(files, dict)
+        or not isinstance(bins, dict)
+        or set(bins) != set(v["bins"])
+    ):
+        raise ValueError("Unexpected bin inventory")
+    if any(files[name] != h for name, h in bins.items()):
+        raise ValueError("Inconsistent receipt")
+    if v["format"] == "file" and files != {v["bins"][0]: artifact.sha(v)}:
+        raise ValueError("File pin mismatch")
+    for name, expected in files.items():
+        path = _plain(folder, "/".join(artifact.parts(name)))
+        if not path.is_file() or artifact.hashed(path) != expected:
+            raise ValueError("Changed ContentFlow file")
+    return "MATCH"
+
+
+def _scan_cf(source, c, only):
+    for key, item in sorted(c["items"].items()):
+        v = item["variants"][0]
+        if (
+            (only and key != only)
+            or "ContentFlow" not in v["sources"]
+            or v["format"] not in ("file", "zip")
+        ):
+            continue
+        parent = _plain(source, key)
+        if not parent.is_dir():
+            continue
+        for path in sorted(parent.iterdir()):
+            folder = _plain(parent, path.name)
+            if (
+                not folder.is_dir()
+                or not _plain(folder, ".contentflow-tool.json").exists()
+            ):
+                continue
+            try:
+                state = _contentflow(folder, key, v)
+            except (ValueError, OSError, TypeError, KeyError):
+                state = "UNVERIFIED"
+            row = {
+                "id": key,
+                "state": state,
+                "legacy": folder.name,
+                "candidate": v["pin"],
+            }
+            if state == "MATCH":
+                row["entry"] = str(_plain(folder, v["bins"][0]))
+            yield row
+
+
+def inspect(root, source, only=None):
+    c = apps_catalog.load(root)
+    source = source.absolute()
+    marker = _plain(source, ".portakit-state.json")
+    if marker.exists():
+        rows = apps_catalog.review_portakit(c, _receipt(marker))
+        for row in rows:
+            if row["state"] == "SAME_PIN":
+                key = row["id"]
+                v = c["items"][key]["variants"][0]
+                name = key + ".exe" if v["format"] == "exe" else v["bins"][0]
+                path = _plain(source, key + "/" + name)
+                exists = path.is_file() or (
+                    key == "everything"
+                    and _plain(source, key + "/everything.exe").is_file()
+                )
+                row["state"] = "PIN_ONLY" if exists else "CHECK_LAYOUT"
+    else:
+        rows = list(_scan_cf(source, c, only))
+    if not rows:
+        raise ValueError(
+            "No matching receipts. Supply a PortaKit root or ContentFlow tools directory."
+        )
+    managed = apps_store._state(root)
+    for row in rows:
+        key = row["id"]
+        item = c["items"].get(key, {})
+        row["owner"] = "engram" if key in managed else "external"
+        row["selectable"] = (
+            row["state"] in ("MATCH", "PIN_ONLY")
+            and item.get("owner") == "file"
+            and (item["route"] in ("P", "D") or key in ("winmerge", "everything"))
+        )
+    return rows
+
+
+def cache(root, key, source):
+    """Import only original pinned archives or raw assets. Never stage an external tree."""
+    from core import env_lock, env_ops
+
+    item = apps_catalog.load(root)["items"].get(key)
+    if not item or item["owner"] not in ("addon", "file"):
+        raise ValueError("Use the package owner or stage-system for this item")
+    v = item["variants"][0]
+    artifact.verify(source, v)
+    _plain(root, "data/state/env-op.lock")
+    with env_lock.guard(root, env_ops.new_op_id("apps-cache")):
+        if env_ops.active_journal(root):
+            raise ValueError("Repair pending")
+        return artifact.acquire(root, v, offline=True, source=source)

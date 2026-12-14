@@ -43,7 +43,7 @@ def local(root, content=b"first", name="pandoc.exe", pin="1", files=None):
         pin=pin,
         integrity="sha256:" + hashlib.sha256(data).hexdigest(),
         bins=["pandoc.exe"],
-        max_bytes=8192,
+        max_bytes=max(8192, len(data)),
     )
     file.write_text(json.dumps(c))
     path = root / "data/setup-files/apps" / v["integrity"][7:]
@@ -610,3 +610,128 @@ def test_T048_apps_only_recovery(pilot, mode):
             store.location(pilot, "pandoc")
     else:
         assert store.location(pilot, "pandoc").read_bytes() == b"first"
+
+
+def test_T069_T036_contentflow_import_and_update(pilot, tmp_path, capsys):
+    import json
+
+    from core import apps_cli
+
+    archive = local(pilot)
+    old = tmp_path / "legacy"
+    folder = old / "pandoc/1"
+    folder.mkdir(parents=True)
+    binary = folder / "pandoc.exe"
+    binary.write_bytes(b"first")
+    inventory = {"pandoc.exe": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    marker = folder / ".contentflow-tool.json"
+    marker.write_text(
+        json.dumps(
+            {
+                "id": "pandoc",
+                "version": "1",
+                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                "files": inventory,
+                "bins": inventory,
+            }
+        )
+    )
+    before = marker.read_bytes()
+    profile = tmp_path / "selection.json"
+
+    def command(*args):
+        return apps_cli.run({"sys_dir": pilot, "args": list(args)})["exit_code"]
+
+    assert command("import", "--from", str(old), "--dry-run", "--json") == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert rows[0]["state"] == "MATCH" and rows[0]["owner"] == "external"
+    assert not (pilot / store.STATE).exists()
+    assert command("path", "pandoc", "--from", str(old)) == 0
+    assert Path(capsys.readouterr().out.strip()) == binary
+    assert command("import", "--from", str(old), "--save-profile", str(profile)) == 0
+    assert json.loads(profile.read_bytes())["requested"] == ["pandoc"]
+    assert str(old) not in profile.read_text()
+    assert command("plan", "--profile", str(profile), "--offline", "--json") == 0
+    install(pilot)
+    capsys.readouterr()
+    assert command("import", "--from", str(old), "--json") == 0
+    assert json.loads(capsys.readouterr().out)[0]["owner"] == "engram"
+    local(pilot, b"upgrade", pin="2")
+    install(pilot, "update")
+    assert store.location(pilot, "pandoc").read_bytes() == b"upgrade"
+    assert marker.read_bytes() == before and binary.read_bytes() == b"first"
+    assert command("import", "--from", str(old), "--json") == 3
+    assert json.loads(capsys.readouterr().out)[0]["state"] == "REVIEW_VARIANT"
+
+
+def test_managed_run_forwards_arguments(pilot, monkeypatch):
+    import subprocess
+
+    from core import apps_cli
+
+    local(pilot)
+    install(pilot)
+    exe = store.location(pilot, "pandoc")
+    calls = []
+
+    def launch(args, **kwargs):
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args, 37)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    monkeypatch.setenv("ENGRAM_CALLER_CWD", str(pilot.parent))
+    ctx = {"sys_dir": pilot, "args": ["run", "pandoc", "--", "--help", "a b", "x&y"]}
+    assert apps_cli.run(ctx)["exit_code"] == 37
+    args, options = calls[0]
+    assert args == [str(exe), "--help", "a b", "x&y"]
+    assert Path(options["cwd"]) == pilot.parent and not options.get("shell")
+    exe.write_bytes(b"changed")
+    assert apps_cli.run(ctx)["exit_code"] == 4
+    assert len(calls) == 1
+
+
+def test_real_program_in_managed_slot(pilot, monkeypatch):
+    """A local test pin exercises process launch without downloading a vendor tool."""
+    import os
+    import subprocess
+
+    from core import dispatcher
+
+    if os.name == "nt":
+        program = Path(os.environ["SystemRoot"]) / "System32/where.exe"
+        flag = "/?"
+    else:
+        program = Path("/bin/echo")
+        flag = "--help"
+    local(pilot, program.read_bytes())
+    install(pilot)
+    exe = store.location(pilot, "pandoc")
+    if os.name != "nt":
+        exe.chmod(0o755)
+    shutil.copyfile(ROOT / "dispatch.json", pilot / "dispatch.json")
+    monkeypatch.setattr(dispatcher, "sys_dir", pilot)
+    monkeypatch.setenv("ENGRAM_CALLER_CWD", str(pilot.parent))
+    expected = subprocess.run(
+        [str(program), flag], capture_output=True, check=False
+    ).returncode
+    assert (
+        dispatcher.main(["dispatcher.py", "apps", "run", "pandoc", "--", flag])
+        == expected
+    )
+
+
+def test_offline_cache_import(pilot, tmp_path):
+    from core import apps_cli
+
+    archive = local(pilot)
+    supplied = tmp_path / "pandoc.zip"
+    archive.rename(supplied)
+    ctx = {"sys_dir": pilot, "args": ["cache", "pandoc", "--from", str(supplied)]}
+    assert plan(pilot)["body"]["status"] == "OFFLINE_MISS"
+    assert apps_cli.run(ctx)["exit_code"] == 0
+    assert not (pilot / store.STATE).exists()
+    assert plan(pilot)["body"]["status"] == "READY"
+    assert install(pilot)["status"] == "success"
+    supplied.write_bytes(b"wrong")
+    assert apps_cli.run(ctx)["exit_code"] == 4
+    assert store.location(pilot, "pandoc").read_bytes() == b"first"

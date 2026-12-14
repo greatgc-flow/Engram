@@ -494,7 +494,10 @@ Usage: engram apps [--update]
        engram apps plan --add ID [--update | --rollback | --remove]
        engram apps apply --plan FILE --approve DIGEST
        engram apps check --add ID
-       engram apps path ID
+       engram apps import --from DIR [--dry-run | --save-profile FILE] [--json]
+       engram apps cache ID --from FILE
+       engram apps path ID [--from DIR]
+       engram apps run ID [-- ARG ...]
        engram apps stage-system ID [--from FILE] [--offline]
 
 Description:
@@ -505,6 +508,9 @@ Description:
   FILES previews independent file selections. APPLY confirms the reviewed
   plan in the menu. A plan command never installs anything. Only supported
   files and pinned Notepad++ plugins can be applied. Close the editor first.
+  Import reads legacy tool receipts and can export matching app IDs.
+  Cache verifies original files for offline plans. Run starts a managed EXE
+  in the caller directory. External receipts never authorize execution.
   Review-portakit compares .portakit-state.json pins without adopting files.
   Verify-model checks primary or light in a local model folder against
   a stack TOML. Check hardware separately before starting a server.
@@ -529,7 +535,8 @@ Options:
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).
   -h, --help, /?     Show this help (default: off).
-  --from PATH        Installer file or model folder (default none).
+  --from PATH        Input file, legacy root or model folder (default none).
+  --dry-run          Review import without export (default review only).
   --json             Machine-readable output (default text).
 
 Examples:
@@ -539,6 +546,7 @@ Examples:
   engram apps stage-system espeak-ng --offline --from espeak-ng.msi
 
 Exit codes:
+  Run returns the program exit code after launch.
   0  Complete or preview ready.
   1  Initialization declined or failed.
   2  Invalid usage or cancelled input.

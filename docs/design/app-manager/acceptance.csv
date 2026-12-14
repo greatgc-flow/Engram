@@ -34,7 +34,7 @@ T032,R08,W2,catalog or selected binary changes after plan,apply,STALE_PLAN befor
 T033,R08,W2,different host or root,apply old token,reject and re-plan,PASS,_sys/tests/unit/test_apps_store.py
 T034,R08,W2,read-only filesystem,preview to stdout,no locks downloads or state writes,PASS,_sys/tests/unit/test_apps_cli.py
 T035,R08,W2,no space for staged tree plus rollback,apply,block before download with byte shortfall,PASS,_sys/tests/unit/test_apps_store.py
-T036,R09,W3,existing legacy tool and imported copy,update,one active owner with other copy read-only,NOT_RUN,
+T036,R09,W3,existing legacy tool and imported copy,update,one active owner with other copy read-only,PASS,_sys/tests/unit/test_apps_store.py
 T037,R09,W3,SQLite SHA3 and agy SHA512,validate,use declared algorithm without downgrade,NOT_RUN,
 T038,R09,W3,npm peer integrity unavailable or changed,apply,"no blind install, direct user to reviewed legacy operation",NOT_RUN,
 T039,R09,W3,bootstrap incomplete,open apps,report bootstrap scope before any setup,PASS,_sys/tests/unit/test_apps_cli.py
@@ -67,7 +67,7 @@ T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed w
 T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T067,R14,W5,contentflow 0.2.0 to 0.2.1,review,delegate compatible patch to signed owner,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T068,R14,W5,contentflow 0.1.0,update,MIGRATION_REQUIRED with verify-only and data recovery steps,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
-T069,R14,W5,old contentflow tools root and new managed root,import,bind read-only until single-writer cutover,NOT_RUN,
+T069,R14,W5,old contentflow tools root and new managed root,import,bind read-only until single-writer cutover,PASS,_sys/tests/unit/test_apps_store.py
 T070,R14,W5,AI pack only,install,"no workflow pack, model or server fetched",PASS,_sys/tests/unit/test_pack_first_install.py
 T071,R14,W5,pack source absent after cutover,offline install,use current signed manifest and verified cache or fail safely,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T072,R15,W5,OCR Korean with English only,resolve,add tessdata-kor without silently changing language,PASS,_sys/tests/unit/test_apps_plan.py

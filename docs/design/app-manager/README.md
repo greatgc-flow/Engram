@@ -44,6 +44,23 @@ Use `engram apps plan --add compareplus --add jsontools --write-plan plugins.jso
 
 For interrupted file operations use the original machine and root. Use `engram apps recover resume` or `engram apps recover rollback` for file transactions in either setup. Keep using `engram repair` for other owners. Recovery checks the root and machine name hash on new transactions. Older file transactions still roll back. A renamed machine or moved folder can prevent recovery. This binding is a drift check, not a unique machine identity.
 
+## Bring an existing selection into Engram
+
+Point import at the directory containing .portakit-state.json or a ContentFlow tools directory containing ID/version/.contentflow-tool.json. Use the actual configured tools directory if the previous installation used an override. Inspection never runs or changes the old programs. Keep the original tree for rollback.
+
+```bat
+engram apps import --from D:\Portable --dry-run
+engram apps import --from D:\ContentFlow\tools --save-profile selected.json
+engram apps plan --profile selected.json --write-plan reviewed.json
+engram apps apply --plan reviewed.json --approve DIGEST
+```
+
+Save the profile outside the source folder. Replace DIGEST with the reviewed plan digest. The profile contains matching file IDs and selection options only. It creates no permanent host path binding. ContentFlow MATCH checks the current pin and receipt inventory against local bytes. For ZIPs the receipt cannot authenticate the original archive. PortaKit PIN_ONLY checks the package pin and expected file location. REVIEW_VARIANT and other unresolved rows require manual review. Exit 3 can accompany an exported partial selection. No automatic conversion of fd, jq or yq is performed.
+
+Use `engram apps path pandoc --from D:\ContentFlow\tools` to inspect the matching external entry on demand. Without `--from`, path resolves the active Engram copy. Run `engram apps cache pandoc --from D:\Downloads\pandoc.zip` with the original pinned archive to prepare an offline plan. A raw file tool such as tessdata-kor can use the original data file. The cache command verifies the digest and never activates a program. Replan with `--offline` after populating the cache.
+
+After activation use `engram apps run pandoc -- --version` or `engram apps run notepad++`. Run rechecks the active generation, starts only its primary EXE, waits in the calling directory and returns its exit code. Conditional programs can use host state. Check their runtime requirements first. Other owners, arbitrary external paths, installers, data and DLLs cannot be launched through this command. Existing third-party launchers and user settings remain under their previous owner until separately migrated.
+
 ## Offline pack and model checks
 
 Use a configured Engram folder and a current signed catalog. Preview before installing.
@@ -85,7 +102,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 58 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 60 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -113,7 +130,8 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 
 ### Local evidence from 2026-12-13
 
-- 132 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 137 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- The original ContentFlow installer created a Korean OCR data receipt. Import, profile export, verified local cache and offline activation reproduced 1,677,415 bytes in a separate slot without changing the source files or timestamps.
 - The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.
 - The file rehearsal used vendor bytes downloaded outside the manager, checked against the catalog and imported into a temporary cache. Offline apply verified paths in a Korean-named directory for 7zr, Notepad++, grepWin, Miller, dasel, Pandoc, Poppler, whisper.cpp, FFmpeg, Graphviz, English and Korean trained data and the base speech model. The initial grepWin entry failed until corrected to the actual x64 filename. No target executable was launched.

@@ -210,8 +210,8 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
         sys.exit(1)
 
     help_verb = "open" if cmd == "start" else cmd
-    python_child = cmd == "python" and extra_args[:1] == ["run"]
-    if not python_child and help_verb in cli_help.verbs() and cli_help.wants_help(extra_args):
+    child = cmd in ("python", "apps") and extra_args[:1] == ["run"]
+    if not child and help_verb in cli_help.verbs() and cli_help.wants_help(extra_args):
         if len(extra_args) != 1:
             cli_help.usage_error(help_verb, "Help accepts no surplus operands.")
         # one help source for every verb (core/help/<verb>.txt); needs no config, no environment, no network

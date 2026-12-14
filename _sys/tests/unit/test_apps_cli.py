@@ -330,3 +330,25 @@ def test_T034_read_only_preview(tmp_path):
         for path in paths:
             if path.is_dir():
                 path.chmod(0o755)
+
+
+def test_portakit_import_excludes_different_pin(tmp_path):
+    from core.apps_catalog import load
+
+    c = load(ROOT)
+    state = {}
+    old = tmp_path / "old"
+    for key in ("notepad++", "jq"):
+        v = next(v for v in c["items"][key]["variants"] if "portakit" in v["sources"])
+        state[key] = {"version": v["pin"], "dest": key, "sha256": v["integrity"][7:]}
+        (old / key).mkdir(parents=True)
+        (old / key / v["bins"][0]).write_bytes(b"external")
+    (old / ".portakit-state.json").write_text(json.dumps(state))
+    profile = tmp_path / "apps.json"
+    result = cli("import", "--from", str(old), "--save-profile", str(profile), "--json")
+    assert result.returncode == 3
+    rows = {r["id"]: r for r in json.loads(result.stdout)}
+    assert rows["jq"]["state"] == "REVIEW_VARIANT"
+    assert rows["notepad++"]["state"] == "PIN_ONLY"
+    assert json.loads(profile.read_bytes())["requested"] == ["notepad++"]
+    assert cli("run", "notepad++", "--from", str(old)).returncode == 2
