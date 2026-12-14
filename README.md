@@ -15,7 +15,7 @@ Engram installs its runtimes and CLI tools inside the portable folder. Use `menu
 
 Engram manages vendor AI CLIs such as Claude Code and Codex. PeerHub runs separately. See [manual PeerHub setup](#ai-to-ai-collaboration--peerhub).
 
-See the [App Manager pilot](docs/design/app-manager/README.md) for the keyboard picker, signed pack handoff, file updates and separate Windows installer staging. Start with `engram apps --help`.
+See the [App Manager pilot](docs/design/app-manager/README.md) for the keyboard picker, signed pack handoff, file updates and separate Windows installer staging. Start with `engram apps --help`. For the picker and file installer alone, run `engram apps init` and then `engram apps`.
 
 ## What it does
 

@@ -16,6 +16,7 @@ def _parser():
         nargs="?",
         choices=[
             "list",
+            "recover",
             "why",
             "plan",
             "check",
@@ -52,6 +53,16 @@ def _alternatives(c, key):
     return {k: v["options"] for k, v in c["choices"].items() if key in v["options"]}
 
 
+def _dependents(c, chosen):
+    parents = {}
+    for key in chosen:
+        graph, _, _ = apps_plan._graph(c, apps_plan.intent([key]), {})
+        for dep in graph:
+            if dep != key:
+                parents.setdefault(dep, set()).add(key)
+    return parents
+
+
 def select(c, ask=input):
     keys, chosen, query, page = sorted(c["items"]), set(), "", 0
     tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
@@ -60,22 +71,26 @@ def select(c, ask=input):
             k for k in keys if query in (k + " " + c["items"][k]["category"]).lower()
         ]
         print("Engram apps | P portable, C conditional, S system, D data, M manual")
+        print("[x] selected  [+] required  |  back clears filter or exits")
         print(
             "Filter:",
             query or "all",
             "| Selected:",
             ", ".join(sorted(chosen)) or "none",
         )
+        required = _dependents(c, chosen)
         rows = visible[page : page + 10]
         for n, key in enumerate(rows, 1):
             row = c["items"][key]
-            print(
-                f"{n:2} [{'x' if key in chosen else ' '}] {row['route']} {key:22} {row['category']}"
-            )
+            mark = "x" if key in chosen else "+" if key in required else " "
+            print(f"{n:2} [{mark}] {row['route']} {key:22} {row['category']}")
         cmd = ask(
             "N toggle | ?N compare | ? tasks | /filter | n/p | enter plan | q quit > "
         ).strip()
-        if cmd in ("q", "\x1b"):
+        if cmd in ("back", "\x1b") and (query or page):
+            page, query = 0, ""
+            continue
+        if cmd in ("q", "back", "\x1b"):
             return None
         if cmd == "?":
             print("Toggle with :NAME")
@@ -101,7 +116,19 @@ def select(c, ask=input):
                     _alternatives(c, key),
                 )
             else:
-                chosen.symmetric_difference_update([key])
+                if key in required:
+                    print("Required by:", ", ".join(sorted(required[key])))
+                    if (
+                        ask(
+                            "Type REMOVE to drop these selections too [cancel]: "
+                        ).strip()
+                        != "REMOVE"
+                    ):
+                        continue
+                    chosen.difference_update(required[key])
+                    chosen.discard(key)
+                else:
+                    chosen.symmetric_difference_update([key])
 
 
 def _path(v):
@@ -149,6 +176,26 @@ def _load_selection(a):
 def _main(root, args):
     parser = _parser()
     a = parser.parse_args(args)
+    if a.action == "recover":
+        from core import env_ops
+
+        if args not in (["recover", "resume"], ["recover", "rollback"]):
+            parser.error("Use recover resume or recover rollback")
+        active = env_ops.active_journal(root)
+        if not active or active["kind"] != apps_store.KIND:
+            raise ValueError("No pending app file operation")
+
+        def steps(locked):
+            if locked["op_id"] != active["op_id"]:
+                raise ValueError("Pending operation changed")
+            return apps_store.recovery_steps(root, locked)
+
+        rollback = a.name == "rollback"
+        result = (env_ops.rollback if rollback else env_ops.resume)(root, steps)
+        print(result["phase"], result["detail"])
+        return (
+            0 if rollback and result["phase"] == "ROLLED_BACK" else result["exit_code"]
+        )
     if a.action == "verify-model":
         from core.apps_artifact import verify_model
 

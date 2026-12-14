@@ -594,3 +594,19 @@ def test_T045_conditional_settings(pilot, key, exe, names):
     for name in names:
         assert (restored / name).read_bytes() == name.encode() + b"new"
         assert (old / name).read_bytes() == name.encode()
+
+
+@pytest.mark.parametrize("mode", ["resume", "rollback"])
+def test_T048_apps_only_recovery(pilot, mode):
+    from core import apps_cli
+
+    local(pilot)
+    with pytest.raises(env_ops.SimulatedCrash):
+        install(pilot, crash_after="apps-switch")
+    assert apps_cli.run({"sys_dir": pilot, "args": ["recover", mode]})["exit_code"] == 0
+    assert not env_ops.active_journal(pilot)
+    if mode == "rollback":
+        with pytest.raises(ValueError, match="No active"):
+            store.location(pilot, "pandoc")
+    else:
+        assert store.location(pilot, "pandoc").read_bytes() == b"first"

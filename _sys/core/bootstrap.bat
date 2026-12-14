@@ -46,6 +46,8 @@ if exist "!_JF!" (
     )
 )
 
+if /i "%~1"=="--apps-only" goto :apps_only
+
 :: -- Bootstrap default configuration --
 if not exist "!SYS_DIR!\runtimes.json" copy /y "!SYS_DIR!\defaults\runtimes.json" "!SYS_DIR!\runtimes.json" >nul
 if not exist "!SYS_DIR!\tool-catalog.v1.json" copy /y "!SYS_DIR!\defaults\tool-catalog.v1.json" "!SYS_DIR!\tool-catalog.v1.json" >nul
@@ -218,3 +220,39 @@ REM Remove a half-extracted tree only if this attempt created the directory.
 if "!_PY_DIR_NEW!"=="1" if exist "!PY_DIR!" rmdir /s /q "!PY_DIR!"
 if "%CI%"=="" pause
 exit /b 1
+
+:apps_only
+:: A separate standard-library engine never marks the normal setup complete.
+set "_APPS_OFFLINE=0"
+if /i "%~2"=="--offline" set "_APPS_OFFLINE=1"
+echo Only the pinned embedded Python will be extracted to env\apps-python.
+echo No pip, Git, editor, services or shell registration. Use engram for full setup.
+if "!_APPS_OFFLINE!"=="0" echo A missing archive will be downloaded from the shipped Python URL.
+set "_APPS_CONSENT="
+set /p "_APPS_CONSENT=Prepare the app manager? [y/N] "
+if /i not "!_APPS_CONSENT!"=="y" exit /b 1
+powershell -NoProfile -NonInteractive -Command ^
+    "$ErrorActionPreference='Stop';" ^
+    "$root=[IO.Path]::GetFullPath($env:SYS_DIR);" ^
+    "$pin=(Get-Content -Raw -LiteralPath (Join-Path $root 'defaults\runtimes.json') | ConvertFrom-Json).runtimes.python;" ^
+    "if ($pin.version -notmatch '^3\.[0-9]+\.[0-9]+$' -or $pin.sha256 -notmatch '^[0-9a-f]{64}$' -or $pin.url -notlike 'https://www.python.org/*') { throw 'Missing pinned Python declaration' };" ^
+    "$zip=Join-Path $root ('data\setup-files\python-'+$pin.version+'-embed-amd64.zip');" ^
+    "$target=Join-Path $root 'env\apps-python'; $stage=$target+'.'+[guid]::NewGuid().ToString();" ^
+    "$missing= -not (Test-Path -LiteralPath $zip -PathType Leaf);" ^
+    "if ($missing -and $env:_APPS_OFFLINE -eq '1') { throw ('Offline cache miss. Supply '+$zip) };" ^
+    "$source=$zip; try {" ^
+    "  if ($missing) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($zip)); $source=$zip+'.'+[guid]::NewGuid().ToString(); & curl.exe -fsSL $pin.url -o $source; if ($LASTEXITCODE) { throw 'Python download failed' } };" ^
+    "  $sha=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($source))).Replace('-','');" ^
+    "  if ($sha -ne $pin.sha256) { throw 'Python archive checksum mismatch' };" ^
+    "  if ($missing) { [IO.File]::Move($source,$zip) };" ^
+    "  Add-Type -AssemblyName System.IO.Compression.FileSystem;" ^
+    "  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$stage);" ^
+    "  $version= & (Join-Path $stage 'python.exe') --version;" ^
+    "  if ($LASTEXITCODE -or $version -ne ('Python '+$pin.version)) { throw 'Unexpected Python version' };" ^
+    "  & (Join-Path $stage 'python.exe') -I -S -B -X utf8 (Join-Path $root 'core\dispatcher.py') apps list --json | Out-Null;" ^
+    "  if ($LASTEXITCODE) { throw 'App catalog check failed' };" ^
+    "  [IO.Directory]::Move($stage,$target)" ^
+    "} finally { if ($missing -and [IO.File]::Exists($source)) { [IO.File]::Delete($source) }; if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) } }"
+if errorlevel 1 exit /b 1
+echo App manager is ready. Run engram apps.
+exit /b 0

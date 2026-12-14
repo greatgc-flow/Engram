@@ -5,6 +5,8 @@ setlocal DisableDelayedExpansion
 set "SYS_DIR=%~dp0.."
 set "PY=%SYS_DIR%\env\python\python.exe"
 
+if /i "%~1"=="apps" if not exist "%PY%" if exist "%SYS_DIR%\env\apps-python\python.exe" goto :apps_only
+
 :: If Python is missing, only allow 'install'
 if not exist "%PY%" (
     if /i "%~1"=="install" (
@@ -115,3 +117,7 @@ if exist "%SYS_DIR%\data\backups\env\python\%~1\payload\python.exe" (
     set "_KIND=backup"
 )
 exit /b 0
+
+:apps_only
+"%SYS_DIR%\env\apps-python\python.exe" -I -S -B -X utf8 "%SYS_DIR%\core\dispatcher.py" %*
+exit /b %errorlevel%

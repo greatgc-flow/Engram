@@ -187,3 +187,146 @@ def test_T083_local_model_files(tmp_path):
     }
     (folder / "blobs" / layer["digest"].replace(":", "-")).write_bytes(b"changed")
     assert cli(*args).returncode == 4
+
+
+def test_T029_required_selection(capsys):
+    from core import apps_catalog, apps_cli
+
+    c = apps_catalog.load(ROOT)
+    answers = iter(["/compareplus", "1", "/notepad++", "1", "", ""])
+    assert apps_cli.select(c, lambda prompt: next(answers)) == ["compareplus"]
+    assert "Required by: compareplus" in capsys.readouterr().out
+    answers = iter(
+        ["/compareplus", "1", "/notepad++", "1", "REMOVE", "/pandoc", "1", ""]
+    )
+    assert apps_cli.select(c, lambda prompt: next(answers)) == ["pandoc"]
+
+
+def test_T031_back_from_filter(capsys):
+    from core import apps_catalog, apps_cli
+
+    answers = iter(["/pandoc", "1", "/tesseract", "1", "\x1b", "\x1b"])
+    assert (
+        apps_cli.select(apps_catalog.load(ROOT), lambda prompt: next(answers)) is None
+    )
+    assert "Filter: all | Selected: pandoc, tesseract" in capsys.readouterr().out
+
+
+def test_T039_minimal_boot_path():
+    cmd = (ROOT.parent / "engram.cmd").read_text()
+    assert "engram apps init" in cmd
+    assert "apps-python" in (ROOT / "core/dispatch.bat").read_text()
+    assert "--apps-only" in (ROOT / "core/bootstrap.bat").read_text()
+
+
+def test_T039_windows_offline_init(tmp_path):
+    import hashlib
+    import os
+    import shutil
+    import zipfile
+
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("Windows command launcher")
+    target = tmp_path / "fresh" / "_sys"
+    shutil.copytree(
+        ROOT / "core",
+        target / "core",
+        ignore=shutil.ignore_patterns("__pycache__", "pack-verifier"),
+    )
+    shutil.copytree(ROOT / "defaults", target / "defaults")
+    shutil.copyfile(ROOT / "dispatch.json", target / "dispatch.json")
+    shutil.copyfile(ROOT.parent / "engram.cmd", target.parent / "engram.cmd")
+
+    def launch(*args, answer=""):
+        env = dict(os.environ)
+        env.pop("ENGRAM_SYS_DIR", None)
+        return subprocess.run(
+            ["cmd.exe", "/d", "/c", "engram.cmd", *args],
+            check=False,
+            cwd=target.parent,
+            env=env,
+            input=answer,
+            text=True,
+            capture_output=True,
+            timeout=90,
+            errors="replace",
+        )
+
+    assert launch("apps").returncode == 1
+    assert launch("apps", "init", answer="n\n").returncode != 0
+    assert launch("apps", "init", "--offline", answer="y\n").returncode != 0
+    assert not (target / "env").exists() and not (target / "data").exists()
+    version = ".".join(map(str, sys.version_info[:3]))
+    archive = target / f"data/setup-files/python-{version}-embed-amd64.zip"
+    archive.parent.mkdir(parents=True)
+    base = Path(sys.base_prefix)
+    stem = f"python{sys.version_info.major}{sys.version_info.minor}"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.write(base / "python.exe", "python.exe")
+        for dll in base.glob("*.dll"):
+            z.write(dll, dll.name)
+        z.writestr(stem + "._pth", f"{base / 'Lib'}\n{base / 'DLLs'}\n.\n")
+    cfg = target / "defaults/runtimes.json"
+    doc = json.loads(cfg.read_bytes())
+    doc["runtimes"]["python"].update(
+        version=version, sha256=hashlib.sha256(archive.read_bytes()).hexdigest()
+    )
+    cfg.write_text(json.dumps(doc), encoding="utf-8")
+    result = launch("apps", "init", "--offline", answer="y\n")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    preview = launch("apps", "plan", "--add", "pandoc", "--json")
+    assert preview.returncode == 0, (preview.stdout, preview.stderr)
+    assert json.loads(preview.stdout)["body"]["status"] == "READY"
+    assert [p.name for p in (target / "env").iterdir()] == ["apps-python"]
+    assert not (target / "data/state").exists()
+    assert launch("doctor").returncode == 1
+
+
+def test_T034_read_only_preview(tmp_path):
+    import os
+    import shutil
+
+    import pytest
+
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("Requires unprivileged POSIX directory permissions")
+    root = tmp_path / "_sys"
+    shutil.copytree(
+        ROOT / "core",
+        root / "core",
+        ignore=shutil.ignore_patterns("__pycache__", "pack-verifier"),
+    )
+    shutil.copytree(ROOT / "defaults", root / "defaults")
+    shutil.copyfile(ROOT / "dispatch.json", root / "dispatch.json")
+    paths = list(root.rglob("*")) + [root]
+    try:
+        for path in paths:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        with pytest.raises(PermissionError):
+            (root / "probe").touch()
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                str(root / "core/dispatcher.py"),
+                "apps",
+                "plan",
+                "--add",
+                "pandoc",
+                "--json",
+            ],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        assert json.loads(result.stdout)["body"]["status"] == "READY"
+        assert set(root.rglob("*")) == set(paths) - {root}
+    finally:
+        for path in paths:
+            if path.is_dir():
+                path.chmod(0o755)

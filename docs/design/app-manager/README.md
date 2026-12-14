@@ -1,10 +1,14 @@
 # App Manager pilot
 
-Use this branch in a configured, disposable Windows x64 Engram folder. Production releases and retirement of source repositories are on hold. Track Windows host qualification in [draft PR 199](https://github.com/greatgc-flow/Engram/pull/199). The design score measures preparation for TDD only.
+Use this branch in a disposable Windows x64 Engram folder. Production releases and retirement of source repositories are on hold. Track Windows host qualification in [draft PR 199](https://github.com/greatgc-flow/Engram/pull/199). The design score measures preparation for TDD only.
 
 ## Try the pilot
 
-Start with `engram apps --help`. Help works before setup. The normal launcher requires the existing Engram bootstrap, which can install the full tool set. A minimal bootstrap is still pending. The following steps start with previews.
+Start with `engram apps --help`. Help works before setup. On a fresh Windows x64 folder run `engram apps init`. Read the scope and type `y` to prepare only the pinned embedded Python in `_sys/env/apps-python`. It uses the shipped Python declaration, checks the archive SHA-256 and tests the catalog before publishing. No pip packages, other apps, services or shell integration are installed. A full installation already provides a suitable engine and takes precedence.
+
+For disconnected setup place the matching `python-VERSION-embed-amd64.zip` from the shipped `_sys/defaults/runtimes.json` declaration under `_sys/data/setup-files` and use `engram apps init --offline`. A missing archive or declined prompt leaves the folder untouched. This prepares the picker and file installer only. Existing owner commands such as `engram pack` and `engram python` still require full setup. Run plain `engram` separately if you want that tool set.
+
+The following commands preview the catalog and dependencies.
 
 ```bat
 engram apps list
@@ -15,7 +19,7 @@ engram apps plan --add pk.portable-productivity
 engram apps plan --add pandoc --write-plan pandoc.json
 ```
 
-Use `engram apps` for the keyboard menu or `engram apps --update` for a pin change. Enter a number to toggle an item, `/text` to filter, `n` or `p` to page, `?2` to inspect the second row and `?` to show task names. Toggle a task with `:ocr-ko`, a kit with `:pk.nw` or an alternative group with `:@editor`. Enter previews the plan. Cancel with `q` at selection or decline the confirmation. If a mixed selection cannot run, type `FILES` to request a second preview of independent, directly selected files. No blocked parent implicitly promotes its prerequisites. Type `APPLY` only after reviewing the resulting scope.
+Use `engram apps` for the keyboard menu or `engram apps --update` for a pin change. Enter a number to toggle an item, `/text` to filter, `n` or `p` to page, `?2` to inspect the second row and `?` to show task names. Toggle a task with `:ocr-ko`, a kit with `:pk.nw` or an alternative group with `:@editor`. Rows marked `+` are required by another selection. Toggling a required row lists the selections that depend on it. Press Enter to keep them or type `REMOVE` to deselect them together. Type `back` or send Escape to clear a filter or page without losing edits. Repeat at the top to cancel. Enter previews the plan. Cancel with `q` at selection or decline the confirmation. If a mixed selection cannot run, type `FILES` to request a second preview of independent, directly selected files. No blocked parent implicitly promotes its prerequisites. Type `APPLY` only after reviewing the resulting scope.
 
 For scripted changes, inspect the exported JSON and use `engram apps apply --plan pandoc.json --approve DIGEST`, replacing DIGEST with the reviewed SHA-256. Any change to inputs, host binding, root or registry requires a fresh preview. Query `engram apps path pandoc` and `engram apps check --add pandoc`. Preview `--update`, `--rollback` or `--remove` with `plan --add pandoc` and a new output filename. Update uses the selected **catalog pin**. Existing Engram tools continue to use their own update command.
 
@@ -38,7 +42,7 @@ Close Notepad++ before changing versions. Updates and rollbacks copy current con
 
 Use `engram apps plan --add compareplus --add jsontools --write-plan plugins.json` for the two optional plugins or select either one. Review the editor dependency and the ZIP pins before approving. For a new plugin pin add `--update`. An offline plan needs verified cache entries. The pilot checks the main DLL, x64 PE format and six named exports for the pinned Notepad++ 8.7.5 pairing without loading code. A different editor pin requires new review. After apply, inspect `engram apps path compareplus` or `engram apps path jsontools`. Switching the editor publishes all selected changes together. Roll back the entire group via `engram apps plan --add notepad++ --rollback` when a previous generation exists. An initial installation has no predecessor. Plugin-specific settings in extra files stay in the old folder. Confirm the plugin menus and settings manually before retiring it.
 
-For interrupted file operations use the original machine and root. Use `engram repair --resume` or `engram repair --rollback` according to the recovery prompt. Recovery checks the root and machine name hash on new transactions. Older file transactions still roll back. A renamed machine or moved folder can prevent recovery. This binding is a drift check, not a unique machine identity.
+For interrupted file operations use the original machine and root. Use `engram apps recover resume` or `engram apps recover rollback` for file transactions in either setup. Keep using `engram repair` for other owners. Recovery checks the root and machine name hash on new transactions. Older file transactions still roll back. A renamed machine or moved folder can prevent recovery. This binding is a drift check, not a unique machine identity.
 
 ## Offline pack and model checks
 
@@ -81,14 +85,14 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 54 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 58 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
 | W0 | 61 public source rows → 52 app IDs, 9 overlaps, 18 kit names, 3 multi-variant IDs. See `test_apps_inventory.py`. | Complete deployed override comparison, adoption of old trees and full alias compatibility. |
 | W1 | Deterministic dependency expansion, exact hosts, cycles, choice groups, managed Python presence, offline blockers. See `test_apps_plan.py`. | Per-consumer compatibility, persisted defaults and reverse-dependency protection across owners. |
 | W2 | Numbered selector, mixed selection review, CLI JSON, stale approval and explicit export. See `test_apps_cli.py`. | Native terminal width, accessibility, per-item progress and receipt export. |
-| W3 | Cache and file checks, install, update, detach, rollback, simulated interruption and moved root. See `test_apps_store.py`. | Full 7-Zip on Windows, live plugin compatibility and broader settings preservation, interrupted phases on real volumes, selective bootstrap. |
+| W3 | Minimal offline launcher fixture, cache and file checks, install, update, detach, rollback, simulated interruption and moved root. See `test_apps_store.py`. | Full 7-Zip on Windows, live plugin compatibility and broader settings preservation, interrupted phases on real volumes and clean-host online setup. |
 | W4 | Three standalone installer pins, offline import, status interpretation without launch. See `test_apps_handoff.py`. | Publisher qualification, controlled UI handoff, version reprobe and restart on Windows. |
 | W5 | Standalone builds, existing Lite owner diagnostics, tool parity and offline pair probe. See `test_apps_sources.py` and `packs/contentflow/tests`. | Signed publication, single-writer adoption, native media, Office and local inference checks. |
 | W6 | Old and new release paths, verified Aegis mirror, historical release inventory check. See `test_apps_bridge.py` and `packs/verify_archive.py`. | Source-independent restore drill, retained issue and branch history, client upgrade path and owner approval. |
@@ -109,7 +113,7 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 
 ### Local evidence from 2026-12-13
 
-- 126 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 132 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
 - The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.
 - The file rehearsal used vendor bytes downloaded outside the manager, checked against the catalog and imported into a temporary cache. Offline apply verified paths in a Korean-named directory for 7zr, Notepad++, grepWin, Miller, dasel, Pandoc, Poppler, whisper.cpp, FFmpeg, Graphviz, English and Korean trained data and the base speech model. The initial grepWin entry failed until corrected to the actual x64 filename. No target executable was launched.

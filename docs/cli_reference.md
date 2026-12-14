@@ -482,6 +482,8 @@ See also:
 engram apps - select applications and review a portable change plan
 
 Usage: engram apps [--update]
+       engram apps init [--offline]
+       engram apps recover resume | rollback
        engram apps list [--category NAME] [--json]
        engram apps why ID
        engram apps review-portakit FILE [--json]
@@ -496,7 +498,9 @@ Usage: engram apps [--update]
        engram apps stage-system ID [--from FILE] [--offline]
 
 Description:
-  Pilot for a configured Engram folder. Use the numbered keyboard menu or
+  On Windows, init prepares pinned Python for apps only after confirmation.
+  Use recover for interrupted app file operations. The menu marks required
+  rows with +. Type back to clear a filter or exit. Use the numbered menu or
   preview a selection. Use ? for tasks, :NAME to toggle and ?N to compare.
   FILES previews independent file selections. APPLY confirms the reviewed
   plan in the menu. A plan command never installs anything. Only supported
@@ -536,6 +540,7 @@ Examples:
 
 Exit codes:
   0  Complete or preview ready.
+  1  Initialization declined or failed.
   2  Invalid usage or cancelled input.
   3  Choice, manual action or incomplete check.
   4  Blocked, invalid data or failed action.

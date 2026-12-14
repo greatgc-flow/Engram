@@ -27,17 +27,17 @@ T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus r
 T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,PASS,_sys/tests/unit/test_apps_bridge.py
 T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,PASS,_sys/tests/unit/test_apps_bridge.py
 T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and route and reason with no split glyph,NOT_RUN,
-T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,NOT_RUN,
+T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,PASS,_sys/tests/unit/test_apps_cli.py
 T030,R07,W2,piped stdin or no color,open selector,line/JSON guidance and zero implicit approval,PASS,_sys/tests/unit/test_apps_cli.py
-T031,R07,W2,mixed set with repeated Escape,go back then cancel,"retain edits until cancel, no side effects",NOT_RUN,
+T031,R07,W2,mixed set with repeated Escape,go back then cancel,"retain edits until cancel, no side effects",PASS,_sys/tests/unit/test_apps_cli.py
 T032,R08,W2,catalog or selected binary changes after plan,apply,STALE_PLAN before mutation,PASS,_sys/tests/unit/test_apps_store.py
 T033,R08,W2,different host or root,apply old token,reject and re-plan,PASS,_sys/tests/unit/test_apps_store.py
-T034,R08,W2,read-only filesystem,preview to stdout,no locks downloads or state writes,NOT_RUN,
+T034,R08,W2,read-only filesystem,preview to stdout,no locks downloads or state writes,PASS,_sys/tests/unit/test_apps_cli.py
 T035,R08,W2,no space for staged tree plus rollback,apply,block before download with byte shortfall,PASS,_sys/tests/unit/test_apps_store.py
 T036,R09,W3,existing legacy tool and imported copy,update,one active owner with other copy read-only,NOT_RUN,
 T037,R09,W3,SQLite SHA3 and agy SHA512,validate,use declared algorithm without downgrade,NOT_RUN,
 T038,R09,W3,npm peer integrity unavailable or changed,apply,"no blind install, direct user to reviewed legacy operation",NOT_RUN,
-T039,R09,W3,bootstrap incomplete,open apps,report bootstrap scope before any setup,NOT_RUN,
+T039,R09,W3,bootstrap incomplete,open apps,report bootstrap scope before any setup,PASS,_sys/tests/unit/test_apps_cli.py
 T040,R09,W3,active legacy journal,apply,BUSY or recovery guidance without nested lock,PASS,_sys/tests/unit/test_apps_store.py
 T041,R10,W3,"portable ZIP contains absolute, parent, ADS, device or case collision",extract,reject whole archive with active tree intact,PASS,_sys/tests/unit/test_apps_store.py
 T042,R10,W3,"excess expansion, reparse point or unexpected member",stage,abort and quarantine owned staging only,PASS,_sys/tests/unit/test_apps_store.py
