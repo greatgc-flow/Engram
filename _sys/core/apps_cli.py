@@ -174,9 +174,12 @@ def _load_selection(a):
         setattr(a, name, getattr(a, name) or doc[name])
     a.add = [apps_catalog.valid_id(key) for key in doc["requested"]]
     a.feature = [apps_catalog.valid_id(key) for key in doc["features"]]
+    replacements = {pair.partition("=")[0] for pair in a.choose}
     for item in doc["choices"]:
         if not isinstance(item, dict) or item.keys() != {"group", "selected"}:
             raise ValueError("Invalid profile choice")
+        if item["group"] in replacements:
+            continue
         a.choose.append(
             apps_catalog.valid_id(item["group"])
             + "="
@@ -259,6 +262,30 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.source and a.action in ("plan", "check"):
+        if (
+            len(a.add) != 1
+            or any(
+                v
+                for k, v in vars(a).items()
+                if k not in ("action", "source", "add", "json", "update")
+            )
+            or a.update != (a.action == "plan")
+        ):
+            parser.error(
+                "Use check --add ID --from FILE or plan --update --add ID --from DIR"
+            )
+        if a.action == "check":
+            from core import apps_artifact
+
+            item = apps_catalog.load(root)["items"][a.add[0]]
+            report = apps_artifact.check_owner_file(item, _path(a.source))
+            print(
+                json.dumps(report)
+                if a.json
+                else f"{a.add[0]} {report['algorithm']} {report['status']}"
+            )
+            return 0 if report["status"] == "MATCH" else 4
     if a.action == "check-system":
         from core import apps_handoff
 
@@ -339,7 +366,7 @@ def _main(root, args):
         if a.action != "plan" or a.remove or a.rollback or a.overlay:
             parser.error("Profiles require a public selection plan")
         if a.profile:
-            if a.add or a.choose or a.feature:
+            if a.add or a.feature:
                 parser.error("Use one selection source")
             _load_selection(a)
     if (a.action != "plan" and (a.remove or a.rollback)) or (
@@ -352,10 +379,8 @@ def _main(root, args):
         parser.error(
             "why, path, review-portakit and stage-system require one argument. Other commands use --add"
         )
-    if a.source and a.action != "stage-system":
-        parser.error(
-            "--from requires import, path, cache, verify-model or stage-system"
-        )
+    if a.source and a.action not in ("stage-system", "plan"):
+        parser.error("Unsupported --from input. See engram apps --help")
     if a.action == "review-portakit":
         if any(
             v
@@ -488,7 +513,17 @@ def _main(root, args):
         return 0
     choices = {}
     for pair in a.choose:
-        group, _, val = pair.partition("=")
+        group, separator, val = pair.partition("=")
+        if not separator and a.profile and group in c["choices"] and sys.stdin.isatty():
+            print(
+                group,
+                " / ".join(c["choices"][group]["options"]),
+                "(empty cancels)",
+                file=sys.stderr,
+            )
+            val = input("> " if not a.json else "").strip()
+            if not val:
+                return 0
         if group in choices or not val:
             parser.error("Choose each group once with GROUP=ID")
         choices[group] = val
@@ -499,6 +534,12 @@ def _main(root, args):
     if not a.add and not a.feature:
         parser.error("Choose --add or --feature")
     facts = apps_store.observe(root, c)
+    if a.source:
+        from core import apps_import
+
+        facts["transition"] = apps_import.reviewed_transition(
+            c, _path(a.source), a.add[0]
+        )
     while True:
         request = apps_plan.intent(
             a.add,

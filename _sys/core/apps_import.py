@@ -119,3 +119,26 @@ def cache(root, key, source):
         if env_ops.active_journal(root):
             raise ValueError("Repair pending")
         return artifact.acquire(root, v, offline=True, source=source)
+
+
+def reviewed_transition(c, source, key):
+    """Allow only reviewed changes of owner. Never read or run legacy executables."""
+    rows = apps_catalog.review_portakit(
+        c, _receipt(_plain(source.absolute(), ".portakit-state.json"))
+    )
+    row = next((r for r in rows if r["id"] == key), None)
+    if not row or row["state"] != "REVIEW_VARIANT" or key in c["overrides"]:
+        raise ValueError("Expected a verified PortaKit variant and shipped destination")
+    item = c["items"][key]
+    old = next(v for v in item["variants"] if "portakit" in v["sources"])
+    new = item["variants"][0]
+    if (key, old["pin"], item["owner"], new["pin"]) != (
+        "jq",
+        "1.7.1",
+        "core",
+        "jq-1.8.2",
+    ):
+        raise ValueError(
+            "No approved transition. Review the original owner and layout."
+        )
+    return {key: old["pin"]}

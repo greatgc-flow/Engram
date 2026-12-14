@@ -125,6 +125,11 @@ def resolve(c, request, facts):
         if request["features"] or request["choices"] or len(request["requested"]) != 1:
             raise ValueError("Choose one installed ID")
         key = request["requested"][0]
+        consumers = facts.get("runtimes", {}).get(key, {}).get("consumers", [])
+        if mode == "remove" and consumers:
+            raise ValueError(
+                f"Cannot remove {key}. Registered dependents: " + ", ".join(consumers)
+            )
         if key not in installed or c["items"][key]["owner"] != "file":
             raise ValueError("Not an active file-owned program")
         if mode == "rollback" and key not in facts.get("prior", {}):
@@ -235,6 +240,13 @@ def resolve(c, request, facts):
                     "pack": f"engram pack install {key} --offline --dry-run (use --from PATH for a local ZIP)",
                     "python": "supply the matching managed Python archive",
                 }.get(owner, "offline owner check required")
+            if owner == "peer" and v["format"] == "npm_peer":
+                detail += " / review npm package integrity with the owner before any change. No automatic npm install."
+            if key in facts.get("transition", {}):
+                detail = (
+                    f"PortaKit {facts['transition'][key]} -> {v['pin']}. Keep original files. Review PATH before switching. "
+                    + detail
+                )
             if key in c.get("overrides", {}) and owner in ("core", "peer"):
                 detail += (
                     " / review local override against shipped pin "
@@ -263,6 +275,16 @@ def resolve(c, request, facts):
                 detail = "Review the local guide and lock before installing."
         elif owner == "handoff" and not installer_pin(v):
             detail = "Manual review only. Missing installer identity or digest."
+        elif (
+            owner == "handoff"
+            and request["offline"]
+            and ref not in facts.get("installers", [])
+        ):
+            op, detail, misses = (
+                "block",
+                f"offline cache miss. Use engram apps stage-system {key} --offline --from FILE",
+                True,
+            )
         elif owner == "handoff":
             detail = (
                 "engram apps stage-system "

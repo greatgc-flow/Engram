@@ -336,3 +336,25 @@ def verify_model(stack, folder, role):
         "blobs": len(entries),
         "hardware": "NOT_CHECKED",
     }
+
+
+def check_owner_file(item, path):
+    """Read-only check against an existing owner's declared download digest."""
+    variant = item["variants"][0]
+    algorithm, _, expected = variant["integrity"].partition(":")
+    if (
+        item["owner"] not in ("core", "peer")
+        or algorithm not in ("sha256", "sha3_256", "sha512")
+        or not re.fullmatch("[0-9a-f]+", expected)
+        or len(expected) != 2 * hashlib.new(algorithm).digest_size
+    ):
+        raise ValueError("No supported owner digest. Review with engram update --check")
+    if not path.is_file():
+        raise ValueError("Expected a downloaded file")
+    with path.open("rb") as stream:
+        actual = hashlib.file_digest(stream, algorithm).hexdigest()
+    return {
+        "id": item["id"],
+        "algorithm": algorithm,
+        "status": "MATCH" if actual == expected else "MISMATCH",
+    }

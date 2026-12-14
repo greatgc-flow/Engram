@@ -8,11 +8,12 @@ Usage: engram apps [--update]
        engram apps review-portakit FILE [--json]
        engram apps verify-model ROLE --overlay STACK --from MODELS [--json]
        engram apps plan --add ID [--offline] [--write-plan FILE]
-       engram apps plan --profile FILE [--offline]
+       engram apps plan --profile FILE [--offline] [--choose GROUP[=ID]]
+       engram apps plan --update --add jq --from DIR
        engram apps plan --feature NAME [--choose GROUP=ID]
        engram apps plan --add ID [--update | --rollback | --remove]
        engram apps apply --plan FILE --approve DIGEST
-       engram apps check --add ID
+       engram apps check --add ID [--from FILE]
        engram apps import --from DIR [--dry-run | --save-profile FILE] [--json]
        engram apps cache ID --from FILE
        engram apps path ID [--from DIR]
@@ -29,6 +30,9 @@ Description:
   plan in the menu. A plan command never installs anything. Only supported
   files and pinned Notepad++ plugins can be applied. Close the editor first.
   Import reads legacy tool receipts and can export matching app IDs.
+  Plan with --from compares the reviewed PortaKit jq transition only.
+  Check with --from verifies a core or peer download without installing it.
+  For a saved profile, --choose GROUP prompts for a replacement in a TTY.
   Cache verifies original files for offline plans. Run starts a managed EXE
   in the caller directory. External receipts never authorize execution.
   Review-portakit compares .portakit-state.json pins without adopting files.
@@ -41,7 +45,7 @@ Description:
 Options:
   --add ID           App, pk.profile or @group (repeat, default none).
   --feature NAME     Feature requirements (repeat, default none).
-  --choose GROUP=ID  Bind a provider (default prompt or pending).
+  --choose GROUP[=ID]  Bind a provider (default prompt or pending).
   --category NAME    Filter list (default all).
   --offline          Refuse online payloads (default online allowed).
   --portable-only    Block system/conditional routes (default off).

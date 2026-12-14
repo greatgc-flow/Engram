@@ -735,3 +735,104 @@ def test_offline_cache_import(pilot, tmp_path):
     supplied.write_bytes(b"wrong")
     assert apps_cli.run(ctx)["exit_code"] == 4
     assert store.location(pilot, "pandoc").read_bytes() == b"first"
+
+
+def test_T062_offline_mixed_owners(pilot, monkeypatch):
+    import urllib.request
+
+    from core import apps_artifact
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *a: pytest.fail("network")
+    )
+    c = apps_catalog.load(pilot)
+    request = apps_plan.intent(["pandoc", "tesseract", "jq"], offline=True)
+
+    def reasons():
+        body = apps_plan.resolve(c, request, store.observe(pilot, c))
+        assert body["status"] == "OFFLINE_MISS"
+        return {r["id"]: r["reason"] for r in body["actions"]}
+
+    rows = reasons()
+    assert all("offline cache miss" in rows[k] for k in ("pandoc", "tesseract"))
+    assert "offline owner check" in rows["jq"]
+    v = c["items"]["tesseract"]["variants"][0]
+    v.update(
+        integrity="sha256:" + hashlib.sha256(b"fixture").hexdigest(), exact_bytes=7
+    )
+    path = apps_artifact.cached_path(pilot, v)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fixture")
+    assert "stage-system tesseract --offline" in reasons()["tesseract"]
+
+
+def test_T038_npm_owner_review(pilot):
+    c = apps_catalog.load(pilot)
+    for integrity in ("", "sha512:" + "0" * 128):
+        c["items"]["codex"]["variants"][0]["integrity"] = integrity
+        body = apps_plan.resolve(c, apps_plan.intent(["codex"]), {})
+        row = body["actions"][-1]
+        assert (
+            row["operation"] == "guide"
+            and "npm" in row["reason"]
+            and "engram update --check" in row["reason"]
+        )
+        h = apps_plan.digest(body)
+        with pytest.raises(ValueError, match="pending"):
+            store.apply(pilot, {"body": body, "digest": h}, h)
+
+
+def test_T049_locked_after_switch(pilot, monkeypatch):
+    local(pilot)
+    install(pilot)
+    old = store.location(pilot, "pandoc")
+    local(pilot, b"new", pin="2")
+    verify = store._verify
+
+    def locked(folder, record):
+        if (
+            folder != old.parent
+            and store._state(pilot)["pandoc"]["ref"] == record["ref"]
+        ):
+            raise PermissionError("busy")
+        return verify(folder, record)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_verify", locked)
+        with pytest.raises(ValueError, match="retry"):
+            install(pilot, "update")
+    assert store.location(pilot, "pandoc") == old
+    assert old.read_bytes() == b"first"
+    install(pilot, "update")
+    assert store.location(pilot, "pandoc").read_bytes() == b"new"
+
+
+def test_T051_runtime_consumers(pilot, monkeypatch):
+    c = apps_catalog.load(pilot)
+    (pilot / "python.exe").touch()
+    doc = {
+        "series": {"3.12": {"active_build": "current"}},
+        "builds": {
+            "current": {
+                "version": "3.12.16",
+                "series": "3.12",
+                "executable_rel": "python.exe",
+            },
+            "prior": {"series": "3.12"},
+            "other": {"series": "3.14"},
+        },
+        "environments": {
+            "a": {"owner": "reader", "build_id": "current"},
+            "b": {"owner": "writer", "build_id": "prior"},
+            "c": {"owner": "other", "build_id": "other"},
+        },
+    }
+    monkeypatch.setattr(
+        store.python_registry, "inventory", lambda root: {"registry": doc}
+    )
+    with pytest.raises(ValueError, match="reader, writer") as err:
+        apps_plan.resolve(
+            c, apps_plan.intent(["py312"], operation="remove"), store.observe(pilot, c)
+        )
+    assert "other" not in str(err.value)
+    assert (pilot / "python.exe").exists()

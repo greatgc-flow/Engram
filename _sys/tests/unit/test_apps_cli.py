@@ -352,3 +352,89 @@ def test_portakit_import_excludes_different_pin(tmp_path):
     assert rows["notepad++"]["state"] == "PIN_ONLY"
     assert json.loads(profile.read_bytes())["requested"] == ["notepad++"]
     assert cli("run", "notepad++", "--from", str(old)).returncode == 2
+
+
+def test_T011_portakit_switch_preview(tmp_path):
+    from core import apps_catalog
+
+    c = apps_catalog.load(ROOT)
+    old = c["items"]["jq"]["variants"][1]
+    marker = tmp_path / ".portakit-state.json"
+    state = {
+        "jq": {"version": old["pin"], "dest": "jq", "sha256": old["integrity"][7:]}
+    }
+    marker.write_text(json.dumps(state))
+    args = ["plan", "--from", str(tmp_path), "--add", "jq"]
+    assert cli(*args).returncode == 2
+    result = cli(*args, "--update", "--json")
+    assert result.returncode == 3
+    row = json.loads(result.stdout)["body"]["actions"][0]
+    assert row["operation"] == "guide" and "1.7.1 -> jq-1.8.2" in row["reason"]
+    assert "engram update --check" in row["reason"]
+    assert json.loads(marker.read_text()) == state
+    state["jq"]["sha256"] = "0" * 64
+    marker.write_text(json.dumps(state))
+    assert cli(*args, "--update").returncode == 4
+
+
+def test_T021_profile_switch(tmp_path, monkeypatch, capsys):
+    from core import apps_cli, apps_plan
+
+    old, new = tmp_path / "original.json", tmp_path / "new.json"
+    apps_cli._save_selection(
+        old, apps_plan.intent(["@editor"], choices={"editor": "notepad++"})
+    )
+    original = old.read_bytes()
+    c = apps_cli.apps_catalog.load(ROOT)
+    installed = {
+        k: apps_plan.digest(c["items"][k]["variants"][0])
+        for k in ("vscode", "notepad++")
+    }
+    monkeypatch.setattr(
+        apps_cli.apps_store, "observe", lambda root, c: {"installed": installed.copy()}
+    )
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "vscode")
+    args = [
+        "plan",
+        "--profile",
+        str(old),
+        "--choose",
+        "editor",
+        "--save-profile",
+        str(new),
+        "--json",
+    ]
+    assert apps_cli._main(ROOT, args) == 0
+    actions = json.loads(capsys.readouterr().out)["body"]["actions"]
+    assert [(x["id"], x["operation"]) for x in actions] == [("vscode", "retain")]
+    assert old.read_bytes() == original
+    assert json.loads(new.read_bytes())["choices"] == [
+        {"group": "editor", "selected": "vscode"}
+    ]
+    assert (
+        cli("plan", "--profile", str(new), "--choose", "editor=notepad++").returncode
+        == 0
+    )
+    assert cli("plan", "--profile", str(new), "--choose", "editor=fd").returncode != 0
+
+
+def test_T037_local_owner_digest(tmp_path, monkeypatch, capsys):
+    import hashlib
+
+    from core import apps_catalog, apps_cli
+
+    c = apps_catalog.load(ROOT)
+    monkeypatch.setattr(apps_catalog, "load", lambda root: c)
+    payload = tmp_path / "payload"
+    for key, algo in (("sqlite", "sha3_256"), ("agy", "sha512")):
+        payload.write_bytes(b"fixture")
+        v = c["items"][key]["variants"][0]
+        assert v["integrity"].startswith(algo + ":")
+        v["integrity"] = algo + ":" + hashlib.new(algo, b"fixture").hexdigest()
+        args = ["check", "--add", key, "--from", str(payload), "--json"]
+        assert apps_cli._main(ROOT, args) == 0
+        assert json.loads(capsys.readouterr().out)["algorithm"] == algo
+        payload.write_bytes(b"changed")
+        assert apps_cli._main(ROOT, args) == 4
+        assert json.loads(capsys.readouterr().out)["status"] == "MISMATCH"

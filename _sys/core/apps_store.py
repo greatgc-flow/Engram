@@ -124,9 +124,24 @@ def observe(root, c):
                 key in c["supplement"]
                 and _plain(root, build["executable_rel"]).is_file()
             ):
-                runtimes[key] = {"version": build["version"], "ref": digest(build)}
+                runtimes[key] = {
+                    "version": build["version"],
+                    "ref": digest(build),
+                    "consumers": sorted(
+                        {
+                            env["owner"]
+                            for env in doc.get("environments", {}).values()
+                            if doc["builds"][env["build_id"]]["series"] == series
+                        }
+                    ),
+                }
+    installers = []
     for item in c["items"].values():
         v = item["variants"][0]
+        if item["owner"] == "handoff" and apps_catalog.installer_pin(v):
+            path = artifact.cached_path(root, v)
+            if path.is_file() and path.stat().st_size == v["exact_bytes"]:
+                installers.append(digest(v))
         if item["owner"] in ("file", "addon") and v["integrity"].startswith("sha256:"):
             path = artifact.cached_path(root, v)
             if path.exists():
@@ -143,6 +158,7 @@ def observe(root, c):
         "installed": installed,
         "prior": prior,
         "cached": sorted(cached),
+        "installers": sorted(installers),
         "registry": digest(registry),
         "runtimes": runtimes,
     }
@@ -455,6 +471,10 @@ def apply(root, envelope, approval, *, crash_after=None):
         crash_after=crash_after,
         journal_limit=8 << 20,
     )
+    if report.get("phase") == "ROLLED_BACK":
+        raise ValueError(
+            f"{report['failed_step']} failed. Previous selection restored. Close open apps, review the plan and retry."
+        )
     if report["status"] != "success":
         raise ValueError(report["detail"])
     return report
