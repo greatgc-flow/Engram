@@ -140,6 +140,8 @@ def _path(v):
 
 
 def _print_plan(body):
+    for key, guidance in body["feature_guidance"].items():
+        print("Feature", key, "-", guidance)
     for row in body["actions"]:
         print(row["route"], row["operation"].upper(), row["id"], row["variant"])
         print("  ", row["reason"])

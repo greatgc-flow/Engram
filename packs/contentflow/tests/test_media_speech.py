@@ -28,7 +28,7 @@ class MediaSpeechTests(unittest.TestCase):
         self.text = self.root / "text.txt"
         self.text.write_bytes("한국어 시험".encode())
         self.model = self.root / "model.bin"
-        self.model.write_bytes(b"local test data")
+        self.model.write_bytes(b"lmgg" + bytes(64))
         self.engine = self.root / ("engine.exe" if os.name == "nt" else "engine")
         self.engine.write_bytes(b"engine")
         self.voices = self.root / "espeak-ng-data"
@@ -165,3 +165,20 @@ class MediaSpeechTests(unittest.TestCase):
         self.assertEqual((code, result), (2, None))
         self.assertIn("voice data hash mismatch", error)
         self.assertFalse(self.out.exists())
+
+    def test_T075_reject_missing_voice_directory(self):
+        import shutil
+
+        shutil.rmtree(self.voices)
+        with patch("subprocess.run") as engine:
+            code, result, _ = self.tts("a" * 64)
+            engine.assert_not_called()
+        self.assertEqual((code, result), (2, None))
+
+    def test_T076_reject_wrong_model_before_engine(self):
+        self.model.write_bytes(b"GGUF" + bytes(64))
+        with patch("subprocess.run") as engine:
+            code, result, error = self.stt()
+            engine.assert_not_called()
+        self.assertEqual((code, result), (2, None))
+        self.assertIn("Whisper GGML", error)

@@ -74,6 +74,9 @@ def _stt(args):
     duration = _wave_duration(source, 16000)
     engine = pinned_executable(args.engine)
     _, model = pinned(args.model, _MAX_MODEL)
+    # whisper.cpp convert-pt-to-ggml.py writes 0x67676d6c before the model dimensions.
+    if not model.startswith(b"lmgg"):
+        raise ValueError("expected a Whisper GGML model for whisper.cpp")
     with TemporaryDirectory(prefix="contentflow-stt-") as scratch:
         root = Path(scratch)
         (root / "source.wav").write_bytes(source)

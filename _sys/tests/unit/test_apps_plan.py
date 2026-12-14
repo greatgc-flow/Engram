@@ -228,3 +228,23 @@ def test_T081_cpu_option(c):
         and "CPU" in row["reason"]
         and "--feature local-existing" in row["reason"]
     )
+
+
+def test_T074_T077_T078_feature_guidance(c, capsys):
+    from core import apps_cli
+
+    request = plan.intent(
+        ["render-external"], features=["ocr-ko", "compare-visio", "compare-word"]
+    )
+    facts = {"installed": {"ffmpeg": plan.digest(c["items"]["ffmpeg"]["variants"][0])}}
+    body = plan.resolve(c, request, facts)
+    assert (
+        next(a for a in body["actions"] if a["id"] == "ffmpeg")["operation"] == "retain"
+    )
+    apps_cli._print_plan(body)
+    preview = capsys.readouterr().out
+    assert "ffmpeg" in preview and "no Windows production claim" in preview
+    assert "existing inspection" in preview and "identical PDF SHA-256" in preview
+    assert "Word desktop COM" in preview and "Visio desktop COM" in preview
+    assert "plain text" in preview
+    assert body["feature_guidance"]["render-external"] in preview

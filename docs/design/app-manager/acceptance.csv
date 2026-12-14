@@ -71,11 +71,11 @@ T069,R14,W5,old contentflow tools root and new managed root,import,bind read-onl
 T070,R14,W5,AI pack only,install,"no workflow pack, model or server fetched",PASS,_sys/tests/unit/test_pack_first_install.py
 T071,R14,W5,pack source absent after cutover,offline install,use current signed manifest and verified cache or fail safely,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T072,R15,W5,OCR Korean with English only,resolve,add tessdata-kor without silently changing language,PASS,_sys/tests/unit/test_apps_plan.py
-T073,R15,W5,inspection for different PDF or missing page,run preflight,block OCR only,NOT_RUN,
-T074,R15,W5,MarkItDown GC lacks inspection option,check,offer valid existing same-file inspection,NOT_RUN,
-T075,R15,W5,eSpeak binary without voice directory,verify TTS,block until tree digest validated,NOT_RUN,
-T076,R15,W5,wrong WAV sample rate or model family,check transcription,reject unsupported inputs,NOT_RUN,
-T077,R15,W5,ffmpeg present,preview,no claim of Windows production rendering,NOT_RUN,
+T073,R15,W5,inspection for different PDF or missing page,run preflight,block OCR only,PASS,packs/contentflow/tests/test_media_ocr.py
+T074,R15,W5,MarkItDown GC lacks inspection option,check,offer valid existing same-file inspection,PASS,_sys/tests/unit/test_apps_plan.py
+T075,R15,W5,eSpeak binary without voice directory,verify TTS,block until tree digest validated,PASS,packs/contentflow/tests/test_media_speech.py
+T076,R15,W5,wrong WAV sample rate or model family,check transcription,reject unsupported inputs,PASS,packs/contentflow/tests/test_media_speech.py
+T077,R15,W5,ffmpeg present,preview,no claim of Windows production rendering,PASS,_sys/tests/unit/test_apps_plan.py
 T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own proof, Visio blocked, text remains available",NOT_RUN,
 T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,PASS,packs/contentflow/tests/test_ai_ollama.py
 T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",PASS,packs/contentflow/tests/test_ai_ollama.py

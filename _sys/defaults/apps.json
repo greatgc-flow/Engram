@@ -480,7 +480,7 @@
     },
     "inspection": {
       "route": "I",
-      "guard": "Complete inspection tied to identical PDF SHA-256 and chosen page"
+      "guard": "If MarkItDown GC cannot inspect, supply a complete existing inspection tied to the identical PDF SHA-256 and chosen page"
     },
     "voice": {
       "route": "I",
@@ -822,28 +822,28 @@
         "winmerge",
         "excel"
       ],
-      "guard": "Matching bundled unpacker plus desktop application and synthetic test"
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
     },
     "compare-word": {
       "needs": [
         "winmerge",
         "word"
       ],
-      "guard": "Matching bundled unpacker plus desktop application and synthetic test"
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
     },
     "compare-powerpoint": {
       "needs": [
         "winmerge",
         "powerpoint"
       ],
-      "guard": "Matching bundled unpacker plus desktop application and synthetic test"
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
     },
     "compare-visio": {
       "needs": [
         "winmerge",
         "visio"
       ],
-      "guard": "Matching bundled unpacker plus desktop application and synthetic test"
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
     }
   },
   "profiles": {

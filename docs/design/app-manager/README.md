@@ -21,6 +21,8 @@ engram apps plan --add pandoc --write-plan pandoc.json
 
 Use `engram apps` for the keyboard menu or `engram apps --update` for a pin change. Enter a number to toggle an item, `/text` to filter, `n` or `p` to page, `?2` to inspect the second row and `?` to show task names. Toggle a task with `:ocr-ko`, a kit with `:pk.nw` or an alternative group with `:@editor`. Rows marked `+` are required by another selection. Toggling a required row lists the selections that depend on it. Press Enter to keep them or type `REMOVE` to deselect them together. Type `back` or send Escape to clear a filter or page without losing edits. Repeat at the top to cancel. Enter previews the plan. Cancel with `q` at selection or decline the confirmation. If a mixed selection cannot run, type `FILES` to request a second preview of independent, directly selected files. No blocked parent implicitly promotes its prerequisites. Type `APPLY` only after reviewing the resulting scope.
 
+The preview and exported `feature_guidance` show requirements for explicitly selected features. Regenerate old plans before approval. For OCR, supply a complete inspection matching the PDF hash if the inspection command is unavailable. The speech adapter checks 16 kHz audio and the whisper.cpp GGML file signature before invoking the engine. The signature screens out other formats such as GGUF. It does not validate model weights or prove transcription quality. Office comparisons still require separate live checks per application.
+
 For scripted changes, inspect the exported JSON and use `engram apps apply --plan pandoc.json --approve DIGEST`, replacing DIGEST with the reviewed SHA-256. Any change to inputs, host binding, root or registry requires a fresh preview. Query `engram apps path pandoc` and `engram apps check --add pandoc`. Preview `--update`, `--rollback` or `--remove` with `plan --add pandoc` and a new output filename. Update uses the selected **catalog pin**. Existing Engram tools continue to use their own update command.
 
 | Route | Behavior in this branch |
@@ -106,7 +108,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 66 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 71 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -134,7 +136,7 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 
 ### Local evidence through 2026-12-14
 
-- 142 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 124 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 143 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 126 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
 - The original ContentFlow installer created a Korean OCR data receipt. Import, profile export, verified local cache and offline activation reproduced 1,677,415 bytes in a separate slot without changing the source files or timestamps.
 - The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.

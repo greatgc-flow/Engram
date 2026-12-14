@@ -331,6 +331,11 @@ def resolve(c, request, facts):
         "catalog_sha256": digest(c),
         "facts_sha256": digest(facts),
         "policy_sha256": digest("apps-pilot-1"),
+        "feature_guidance": {
+            key: c["features"][key]["guard"]
+            for key in sorted(set(request["features"] + request["requested"]))
+            if key in c["features"] and c["features"][key].get("guard")
+        },
         "actions": actions,
         "status": status,
     }
