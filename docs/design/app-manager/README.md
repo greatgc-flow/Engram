@@ -102,6 +102,19 @@ python -B packs/contentflow/tools/verify_pack_release.py ../recovered/releases/a
 engram apps review-portakit D:\Tools\.portakit-state.json --json
 ```
 
+For just the reviewed public pack files, choose a new destination and run the following from the Engram development checkout.
+
+```bat
+python -I -B packs/restore_sources.py --releases-only ..\rescue
+python -I -B packs/verify_archive.py ..\rescue\releases
+engram pack install contentflow --verify-only --from ..\rescue\releases\contentflow-v0.2.1\contentflow-0.2.1.zip
+engram pack install ai --verify-only --from ..\rescue\releases\ai-v0.1.0\ai-0.1.0.zip
+```
+
+Use the ZIP matching the client's signed catalog. The sequence 3 example above verifies only. Review runtime prerequisites separately. Recovery rejects additions or changes outside the independent [20-file inventory](../../../packs/releases.json) before publishing the directory. T094 covers this exporter only. It is not a general release approval or inspection of private archives.
+
+On Linux, the acquisition functions from main `1df915ac` and the branch at `7d9d077` were exercised against both original ZIPs. Main rejected replacement Engram URLs and the branch accepted them. With an empty cache and an unavailable source simulated at download, main failed. Explicit local supply and subsequent cache reuse succeeded for both clients. The branch's offline mode requested a local file without downloading. The catalog signature was checked separately using system OpenSSL. This rehearsal did not install the packs, sign a new catalog or demonstrate a rollout to existing clients. Keep both source URLs available.
+
 The read-only comparison checks receipt versions, destinations and archive digests. It does not inspect live binaries or adopt directories. Code 0 means matching pins, 3 requires separate variant review and 4 means unknown or unverified entries. A synthetic receipt derived from all 20 original tool rows produced 17 matching pins and three differences. Review fd MSVC versus GNU, jq 1.7.1 versus jq-1.8.2 and the yq ZIP entry yq_windows_amd64.exe versus the standalone yq.exe. No switch occurs.
 
 | Snapshot | Recovery evidence | Remaining dependency |
@@ -114,7 +127,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 78 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 81 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -142,7 +155,7 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 
 ### Local evidence through 2026-12-14
 
-- 150 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 126 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 154 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 126 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
 - The original ContentFlow installer created a Korean OCR data receipt. Import, profile export, verified local cache and offline activation reproduced 1,677,415 bytes in a separate slot without changing the source files or timestamps.
 - The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.

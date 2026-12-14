@@ -9,9 +9,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def restore(dest):
+def restore(dest, *args, script=ROOT / "packs/restore_sources.py"):
     return subprocess.run(
-        [sys.executable, "-I", "-B", str(ROOT / "packs/restore_sources.py"), str(dest)],
+        [sys.executable, "-I", "-B", str(script), str(dest), *args],
         check=False,
         capture_output=True,
         text=True,
@@ -67,3 +67,74 @@ def test_restored_portakit_offline_regressions(tmp_path):
     summary = replay.stderr.decode("utf-8", errors="replace")
     assert replay.returncode == 0, summary[-6000:]
     assert "Ran " in summary and "Ran 0 tests" not in summary and "OK" in summary
+
+
+def test_T093_release_only_rescue(tmp_path, monkeypatch):
+    import json
+
+    from core import pack_artifact, pack_installed
+
+    out = tmp_path / "rescue"
+    result = restore(out, "--releases-only")
+    assert result.returncode == 0, result.stderr
+    assert [entry.name for entry in out.iterdir()] == ["releases"]
+    assert "HOLD" in result.stdout
+    assert sum(p.is_file() for p in out.rglob("*")) == 20
+    host = ROOT / "_sys"
+    catalog = json.loads((host / "defaults/packages/update-catalog.json").read_bytes())
+
+    def unavailable(*args, **kwargs):
+        raise OSError("original source unavailable")
+
+    monkeypatch.setattr(pack_artifact, "download_exact", unavailable)
+    for ref in catalog["releases"]:
+        release = pack_installed._release(host, ref)
+        root = tmp_path / ref["package_id"]
+        root.mkdir()
+        with pytest.raises(ValueError, match="download failed"):
+            pack_artifact.ensure_artifact(root, release)
+        monkeypatch.setattr(
+            pack_artifact,
+            "download_exact",
+            lambda *a, **kw: pytest.fail("offline network"),
+        )
+        with pytest.raises(ValueError, match="--from"):
+            pack_artifact.ensure_artifact(root, release, offline=True)
+        source = out / "releases" / release.source_url.split("/download/")[1]
+        target = pack_artifact.ensure_artifact(
+            root, release, source=source, offline=True
+        )
+        assert target.read_bytes() == source.read_bytes()
+        assert pack_artifact.ensure_artifact(root, release, offline=True) == target
+        monkeypatch.setattr(pack_artifact, "download_exact", unavailable)
+
+
+@pytest.mark.parametrize("extra", ["private-pr.json", "unapproved.gguf"])
+def test_T094_reject_unlisted_export(tmp_path, extra):
+    import hashlib
+    import json
+    import shutil
+    import zipfile
+
+    packs = tmp_path / "packs"
+    recovery = packs / "recovery"
+    recovery.mkdir(parents=True)
+    for name in (
+        "restore_sources.py",
+        "releases.json",
+        "recovery/releases.json",
+        "recovery/releases.zip",
+    ):
+        shutil.copyfile(ROOT / "packs" / name, packs / name)
+    archive = recovery / "releases.zip"
+    index = recovery / "releases.json"
+    doc = json.loads(index.read_bytes())
+    with zipfile.ZipFile(archive, "a") as z:
+        z.writestr(extra, b"fixture")
+    doc["files"][extra] = {"sha256": hashlib.sha256(b"fixture").hexdigest(), "bytes": 7}
+    doc["archive_sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    index.write_text(json.dumps(doc))
+    out = tmp_path / "blocked"
+    result = restore(out, "--releases-only", script=packs / "restore_sources.py")
+    assert result.returncode != 0 and "Unapproved release inventory" in result.stderr
+    assert not out.exists() and archive.exists()

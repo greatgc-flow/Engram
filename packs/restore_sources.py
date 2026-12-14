@@ -42,6 +42,18 @@ def _tree(entries):
 def _restore(name, dest):
     manifest = json.loads((ARCHIVE / (name + ".json")).read_bytes())
     expected = manifest["files"]
+    if name == "releases":
+        inventory = json.loads((ARCHIVE.parent / "releases.json").read_bytes())
+        approved = {
+            group["tag"] + "/" + asset["name"]: {
+                "bytes": asset["size"],
+                "sha256": asset["digest"].removeprefix("sha256:"),
+            }
+            for group in inventory
+            for asset in group["assets"]
+        }
+        if len(approved) != 20 or approved != expected:
+            raise ValueError("Unapproved release inventory")
     objects = {}
     with (ARCHIVE / (name + ".zip")).open("rb") as source:
         if (
@@ -82,19 +94,29 @@ def _restore(name, dest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    dest = parser.parse_args().destination.absolute()
+    parser.add_argument(
+        "--releases-only",
+        action="store_true",
+        help="restore only the 20 reviewed public release files",
+    )
+    args = parser.parse_args()
+    dest = args.destination.absolute()
     if dest.exists() or dest.is_symlink():
         parser.error("Choose a new destination")
     with TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp) / "snapshot"
-        for name in (*TREES, "releases"):
+        names = ("releases",) if args.releases_only else (*TREES, "releases")
+        for name in names:
             _restore(name, stage)
         if dest.exists() or dest.is_symlink():
             raise FileExistsError(dest)
         stage.rename(dest)
-    print(
-        "MATCH public source trees and release export. Repository retirement remains on hold."
+    scope = (
+        "release export only"
+        if args.releases_only
+        else "public source trees and release export"
     )
+    print(f"MATCH {scope}. HOLD repository retirement.")
 
 
 if __name__ == "__main__":

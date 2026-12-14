@@ -88,10 +88,10 @@ T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and al
 T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,NOT_RUN,
 T088,R17,W6,profile with user paths or tokens,export,serialize IDs and options only,PASS,_sys/tests/unit/test_apps_cli.py
 T089,R17,W6,system install queued while offline,apply portable subset,only explicitly independent subset proceeds,PASS,_sys/tests/unit/test_apps_store.py
-T090,R18,W6,old URL policy with Engram release URL,check fixtures,reject until bridge validator ships,NOT_RUN,
+T090,R18,W6,old URL policy with Engram release URL,check fixtures,reject until bridge validator ships,PASS,_sys/tests/unit/test_apps_bridge.py
 T091,R18,W6,new URL outside exact allowed repository,validate,reject even after bridge release,PASS,_sys/tests/unit/test_apps_bridge.py
 T092,R18,W6,Aegis raw URL unavailable,test migration,verify replacement ZIP and matching digest,PASS,_sys/tests/unit/test_apps_sources.py
-T093,R18,W6,legacy-only client with missing source,rehearse,block deletion pending upgrade or offline rescue,NOT_RUN,
-T094,R18,W6,private PR or unapproved model file in public export,release review,block publication and retain private archive,NOT_RUN,
+T093,R18,W6,legacy-only client with missing source,rehearse,block deletion pending upgrade or offline rescue,PASS,_sys/tests/unit/test_apps_recovery.py
+T094,R18,W6,private PR or unapproved model file in public export,release review,block publication and retain private archive,PASS,_sys/tests/unit/test_apps_recovery.py
 T095,R18,W6,"missing issue, tag, release sidecar or restore evidence",retire,HOLD and keep repository,NOT_RUN,
 T096,R18,W6,all gates satisfied without owner permission,retire,remain archived candidate only,NOT_RUN,

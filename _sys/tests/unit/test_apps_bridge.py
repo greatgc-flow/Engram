@@ -109,3 +109,18 @@ python_build = "private"
     c = apps_catalog.load(ROOT, path)
     p = apps_plan.resolve(c, apps_plan.intent(["manual-js"]), {})
     assert p["status"] == "MANUAL_REQUIRED" and "lock" in p["actions"][-1]["reason"]
+
+
+def test_T090_old_client_requires_bridge(monkeypatch):
+    from core import pack_update_catalog as policy
+
+    with monkeypatch.context() as old:
+        old.setattr(
+            policy,
+            "_SOURCE_PREFIXES",
+            ("/greatgc-flow/ContentFlow/releases/download/",),
+        )
+        policy.validate_source_url(BASE + "ContentFlow" + TAIL)
+        with pytest.raises(ValueError):
+            policy.validate_source_url(BASE + "Engram" + TAIL)
+    policy.validate_source_url(BASE + "Engram" + TAIL)
