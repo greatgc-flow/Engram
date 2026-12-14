@@ -63,13 +63,13 @@ T061,R12,W4,external product selected for removal,apply,detach binding only,NOT_
 T062,R13,W4,offline missing artifacts across owners,plan,list all misses without any network attempt,NOT_RUN,
 T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,PASS,_sys/tests/unit/test_apps_store.py
 T064,R13,W4,redirect outside admitted path or HTTPS,fetch,reject before body is used,NOT_RUN,
-T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed without changing installed state,NOT_RUN,
-T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,NOT_RUN,
-T067,R14,W5,contentflow 0.2.0 to 0.2.1,review,delegate compatible patch to signed owner,NOT_RUN,
-T068,R14,W5,contentflow 0.1.0,update,MIGRATION_REQUIRED with verify-only and data recovery steps,NOT_RUN,
+T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed without changing installed state,PASS,_sys/tests/unit/test_pack_catalog_seq2.py
+T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
+T067,R14,W5,contentflow 0.2.0 to 0.2.1,review,delegate compatible patch to signed owner,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
+T068,R14,W5,contentflow 0.1.0,update,MIGRATION_REQUIRED with verify-only and data recovery steps,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T069,R14,W5,old contentflow tools root and new managed root,import,bind read-only until single-writer cutover,NOT_RUN,
-T070,R14,W5,AI pack only,install,"no workflow pack, model or server fetched",NOT_RUN,
-T071,R14,W5,pack source absent after cutover,offline install,use current signed manifest and verified cache or fail safely,NOT_RUN,
+T070,R14,W5,AI pack only,install,"no workflow pack, model or server fetched",PASS,_sys/tests/unit/test_pack_first_install.py
+T071,R14,W5,pack source absent after cutover,offline install,use current signed manifest and verified cache or fail safely,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T072,R15,W5,OCR Korean with English only,resolve,add tessdata-kor without silently changing language,PASS,_sys/tests/unit/test_apps_plan.py
 T073,R15,W5,inspection for different PDF or missing page,run preflight,block OCR only,NOT_RUN,
 T074,R15,W5,MarkItDown GC lacks inspection option,check,offer valid existing same-file inspection,NOT_RUN,

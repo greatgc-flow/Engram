@@ -22,6 +22,7 @@ def _parser():
             "apply",
             "path",
             "review-portakit",
+            "verify-model",
             "stage-system",
         ],
     )
@@ -148,6 +149,22 @@ def _load_selection(a):
 def _main(root, args):
     parser = _parser()
     a = parser.parse_args(args)
+    if a.action == "verify-model":
+        from core.apps_artifact import verify_model
+
+        if not (a.name and a.overlay and a.source) or any(
+            v
+            for k, v in vars(a).items()
+            if k not in ("action", "name", "overlay", "source", "json", "offline")
+        ):
+            parser.error("Use verify-model ROLE --overlay STACK --from MODELS")
+        report = verify_model(_path(a.overlay), _path(a.source), a.name)
+        print(
+            json.dumps(report)
+            if a.json
+            else f"Verified {report['blobs']} model blobs. Recheck CPU, memory and GPU before use."
+        )
+        return 0
     if a.profile or a.save_profile:
         if a.action != "plan" or a.remove or a.rollback or a.overlay:
             parser.error("Profiles require a public selection plan")

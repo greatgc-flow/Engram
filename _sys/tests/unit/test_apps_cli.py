@@ -142,3 +142,48 @@ def test_T002_unmapped_receipt(tmp_path):
         and "unknown-app" in result.stdout
         and "private" not in result.stdout
     )
+
+
+def test_T083_local_model_files(tmp_path):
+    from hashlib import sha256
+
+    folder = tmp_path / "models"
+    manifest = folder / "manifests/registry.ollama.ai/library/demo/small"
+    manifest.parent.mkdir(parents=True)
+    (folder / "blobs").mkdir()
+
+    def blob(data):
+        digest = sha256(data).hexdigest()
+        (folder / "blobs" / ("sha256-" + digest)).write_bytes(data)
+        return {"digest": "sha256:" + digest, "size": len(data)}
+
+    layer = blob(b"weights")
+    manifest.write_bytes(
+        json.dumps(
+            {"schemaVersion": 2, "config": blob(b"config"), "layers": [layer]}
+        ).encode()
+    )
+    stack = tmp_path / "stack.toml"
+    stack.write_text(
+        'schema=1\n[models]\nprimary="demo:small"\nprimary_digest="'
+        + sha256(manifest.read_bytes()).hexdigest()
+        + '"\n'
+    )
+    args = (
+        "verify-model",
+        "primary",
+        "--overlay",
+        str(stack),
+        "--from",
+        str(folder),
+        "--json",
+    )
+    result = cli(*args)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "status": "FILES_VERIFIED",
+        "blobs": 2,
+        "hardware": "NOT_CHECKED",
+    }
+    (folder / "blobs" / layer["digest"].replace(":", "-")).write_bytes(b"changed")
+    assert cli(*args).returncode == 4

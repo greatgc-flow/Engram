@@ -193,3 +193,62 @@ def test_update_downloads_only_after_confirmation(update_root, installed_pack, m
     assert result["status"] == "success", result
     assert calls == [URL] and archive.read_bytes() == raw and not archive.with_suffix(".zip.partial").exists()
     assert json.loads(pack.index.read_bytes())["entries"][0]["release_manifest_sha256"] == patch["manifest_sha256"]
+
+
+def test_T071_T093_offline_rescue(update_root, online_release, monkeypatch):
+    release, source = online_release
+    monkeypatch.setattr(pack_install, "_managed_python", lambda root, package: root / "python.exe")
+    monkeypatch.setattr(pack_install, "build_venv", lambda *args: None)
+    monkeypatch.setattr(network_download.urllib.request, "build_opener",
+                        lambda *args: pytest.fail("offline install tried to fetch a pack"))
+
+    def install(*args):
+        return pack_cli.run({"sys_dir": update_root, "args": ["install", "contentflow", "--offline", *args]})
+
+    for flag in ("--dry-run", "--yes"):
+        result = install(flag)
+        assert result["exit_code"] == 1 and "--from PATH" in result["detail"]
+        assert not (update_root / "ContentFlow").exists()
+    archive = cache_path(update_root, release)
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.write_bytes(b"damaged")
+    assert install("--yes")["exit_code"] == 1
+    assert install("--from", str(source), "--yes")["exit_code"] == 0
+    assert archive.read_bytes() == source.read_bytes()
+    source.unlink()
+    assert pack_cli.run({"sys_dir": update_root, "args": ["remove", "contentflow", "--yes"]})["exit_code"] == 0
+    assert install("--yes")["exit_code"] == 0
+
+
+@pytest.mark.parametrize("installed_pack,expected", [("0.2.0", "PATCH_CANDIDATE"), ("0.1.0", "MIGRATION_REQUIRED")],
+                         indirect=["installed_pack"])
+def test_T067_T068_signed_app_review(update_root, installed_pack, expected):
+    from pathlib import Path
+    from core import apps_catalog, apps_plan, apps_store
+
+    pack = installed_pack
+    reference, _ = pack.release("0.2.1")
+    pack.write_catalog(pack.base | {"releases": [reference]}, policy={"installed_manifests": [pack.current]})
+    facts = apps_store.pack_findings(update_root, True)
+    c = apps_catalog.load(Path(__file__).resolve().parents[2])
+    body = apps_plan.resolve(c, apps_plan.intent(["contentflow"], offline=True, operation="update"), {"packs": facts})
+    row = body["actions"][-1]
+    assert expected in row["reason"] and "0.2.1" in row["reason"]
+    if expected == "PATCH_CANDIDATE":
+        assert "engram update --check --offline" in row["reason"]
+    else:
+        assert row["operation"] == "block"
+        assert "--verify-only" in row["reason"] and "engram pack remove contentflow" in row["reason"]
+        assert "back up" in row["reason"]
+    assert pack.index.read_bytes() == wire(pack.installed)
+
+
+def test_T066_offline_cache_needs_pinned_python(update_root, online_release):
+    release, source = online_release
+    archive = cache_path(update_root, release)
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(source.read_bytes())
+    result = pack_cli.run({"sys_dir": update_root, "args": ["install", "contentflow", "--offline", "--dry-run"]})
+    assert result["exit_code"] == 1 and "pinned" in result["detail"]
+    assert "python-archives" in result["detail"] and "3.12" in result["detail"]
+    assert not (update_root / "ContentFlow").exists()

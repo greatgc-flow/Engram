@@ -1,7 +1,7 @@
 engram pack - list, install or remove managed app packs
 
 Usage: engram pack list [--json]
-       engram pack install NAME [--from PATH] [--yes] [--dry-run]
+       engram pack install NAME [--from PATH] [--offline] [--yes] [--dry-run]
        engram pack install NAME --verify-only --from PATH
        engram pack remove NAME [--yes] [--dry-run]
 
@@ -26,6 +26,7 @@ Description:
 Options:
   NAME            Pack name (contentflow or ai)
   --from PATH     Approved local ZIP for offline install (default: none)
+  --offline       Use only verified cache or --from PATH (default: off)
   --verify-only   Verify the supplied ZIP against the signed catalog and
                   check the Lite archive structure without installing.
                   Requires --from PATH (default: off).

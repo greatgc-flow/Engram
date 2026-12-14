@@ -473,5 +473,10 @@ def pack_findings(root, offline):
         root, catalog, allow_download=not offline
     )
     return {
-        row.package: {"state": row.state, "installed": row.installed} for row in rows
+        row.package: {
+            "state": row.state,
+            "installed": row.installed,
+            "candidate": row.candidate,
+        }
+        for row in rows
     }

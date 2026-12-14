@@ -40,6 +40,23 @@ Use `engram apps plan --add compareplus --add jsontools --write-plan plugins.jso
 
 For interrupted file operations use the original machine and root. Use `engram repair --resume` or `engram repair --rollback` according to the recovery prompt. Recovery checks the root and machine name hash on new transactions. Older file transactions still roll back. A renamed machine or moved folder can prevent recovery. This binding is a drift check, not a unique machine identity.
 
+## Offline pack and model checks
+
+Use a configured Engram folder and a current signed catalog. Preview before installing.
+
+```bat
+engram pack install contentflow --offline --dry-run
+engram pack install ai --offline --dry-run
+engram apps check --add contentflow --offline
+engram apps verify-model primary --overlay D:\Config\stack.toml --from D:\Models
+```
+
+The offline pack command uses a verified cached ZIP or an explicit `--from PATH`. A missing pack or Python archive stops the operation. Supply the named Python archive in the indicated cache if a compatible managed interpreter is missing. The pack command previews the actual prerequisites. Remove `--dry-run` to confirm installation. A signed catalog with a stale sequence or expired trust cannot authorize installation.
+
+For the current ContentFlow Lite release use the restored `releases/contentflow-v0.2.1/contentflow-0.2.1.zip` if the old download is unavailable. A compatible 0.2.0 installation follows the signed update owner. For 0.1.0, back up the data and use `engram pack install contentflow --verify-only --from PATH` with the approved ZIP. Only after successful verification close the app, run `engram pack remove contentflow`, then `engram pack install contentflow --offline --from PATH`. Inspect retained data. Keep the backup. This procedure requires a client with the corresponding commands.
+
+The model check reads the primary or light tag and its manifest SHA-256 from the local stack. Point `--from` to the Ollama directory containing manifests and blobs. The command checks the configuration and each referenced layer locally without starting a service. Recheck hardware and inference separately after moving a model. T083 remains open for hardware qualification.
+
 ## Migration rehearsal · 2026-12-14
 
 Reconstruct the original public trees and four releases outside the working checkout. Use a new destination under an existing parent. This command reads the branch's [recovery archives](../../../packs/recovery) and requires no network, Git executable or installed application. Recovery tooling is intentionally excluded from the end-user distribution.
@@ -64,7 +81,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 48 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 54 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -92,7 +109,7 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 
 ### Local evidence from 2026-12-13
 
-- 125 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 126 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
 - The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.
 - The file rehearsal used vendor bytes downloaded outside the manager, checked against the catalog and imported into a temporary cache. Offline apply verified paths in a Korean-named directory for 7zr, Notepad++, grepWin, Miller, dasel, Pandoc, Poppler, whisper.cpp, FFmpeg, Graphviz, English and Korean trained data and the base speech model. The initial grepWin entry failed until corrected to the actual x64 filename. No target executable was launched.

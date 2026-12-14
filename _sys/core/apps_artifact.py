@@ -287,3 +287,52 @@ def verify_plugin(path):
         required.discard(data[at : at + 64].split(b"\0", 1)[0])
     if required:
         raise invalid
+
+
+def verify_model(stack, folder, role):
+    """Check an operator-pinned local Ollama model without contacting a server."""
+    import json
+    import tomllib
+
+    from core.apps_catalog import valid_id
+
+    with stack.open("rb") as stream:
+        doc = tomllib.load(stream)
+    if doc.get("schema") != 1 or role not in ("primary", "light"):
+        raise ValueError("Choose primary or light from a schema 1 stack")
+    models = doc["models"]
+    name, tag = models[role].split(":")
+    path = _plain(
+        folder, f"manifests/registry.ollama.ai/library/{valid_id(name)}/{valid_id(tag)}"
+    )
+    with path.open("rb") as stream:
+        raw = stream.read((1 << 20) + 1)
+    if (
+        len(raw) > 1 << 20
+        or hashlib.sha256(raw).hexdigest() != models[role + "_digest"]
+    ):
+        raise ValueError("Model manifest differs from the selected pin")
+    manifest = json.loads(raw)
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schemaVersion") != 2
+        or not manifest.get("layers")
+    ):
+        raise ValueError("Expected a local model manifest with layers")
+    entries = [manifest["config"], *manifest["layers"]]
+    for item in entries:
+        digest = sha({"integrity": item["digest"]})
+        blob = _plain(folder, "blobs/sha256-" + digest)
+        if (
+            not blob.is_file()
+            or blob.stat().st_size != item["size"]
+            or hashed(blob) != digest
+        ):
+            raise ValueError(
+                "Missing or changed model blob. Restore the pinned library before use."
+            )
+    return {
+        "status": "FILES_VERIFIED",
+        "blobs": len(entries),
+        "hardware": "NOT_CHECKED",
+    }

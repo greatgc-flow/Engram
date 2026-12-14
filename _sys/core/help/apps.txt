@@ -4,6 +4,7 @@ Usage: engram apps [--update]
        engram apps list [--category NAME] [--json]
        engram apps why ID
        engram apps review-portakit FILE [--json]
+       engram apps verify-model ROLE --overlay STACK --from MODELS [--json]
        engram apps plan --add ID [--offline] [--write-plan FILE]
        engram apps plan --profile FILE [--offline]
        engram apps plan --feature NAME [--choose GROUP=ID]
@@ -20,6 +21,8 @@ Description:
   plan in the menu. A plan command never installs anything. Only supported
   files and pinned Notepad++ plugins can be applied. Close the editor first.
   Review-portakit compares .portakit-state.json pins without adopting files.
+  Verify-model checks primary or light in a local model folder against
+  a stack TOML. Check hardware separately before starting a server.
   Stage-system only saves hash-checked bytes. Verify publisher manually.
   Remove detaches the active pointer and keeps files. Use path for the
   verified entry point. Read docs/design/app-manager before piloting.
@@ -41,7 +44,7 @@ Options:
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).
   -h, --help, /?     Show this help (default: off).
-  --from FILE        Supply an installer file (default cache or HTTPS).
+  --from PATH        Installer file or model folder (default none).
   --json             Machine-readable output (default text).
 
 Examples:

@@ -194,6 +194,8 @@ def resolve(c, request, facts):
             finding = facts["packs"][key]
             state = finding["state"]
             detail = state + " " + finding["installed"]
+            if finding.get("candidate"):
+                detail += " -> " + finding["candidate"]
             if state == "CURRENT":
                 op = "retain"
             elif state in ("PATCH_CANDIDATE", "PROGRAM_CHANGED"):
@@ -203,16 +205,16 @@ def resolve(c, request, facts):
             elif state == "MIGRATION_REQUIRED":
                 op = "block"
                 detail += (
-                    " / retain data, engram pack install "
-                    + key
-                    + " --verify-only --from PATH then follow the signed migration instructions"
+                    f" / back up data. Run engram pack install {key} --verify-only --from PATH"
+                    f" before removal. On success close the app, run engram pack remove {key}"
+                    f" and engram pack install {key} --offline --from PATH. Check retained data."
                 )
             elif state in ("ABSENT", "DATA_RETAINED"):
                 detail += (
                     " / engram pack install "
                     + key
                     + " --dry-run"
-                    + (" --from PATH" if request["offline"] else "")
+                    + (" --offline" if request["offline"] else "")
                 )
             else:
                 op = "block"
@@ -228,7 +230,7 @@ def resolve(c, request, facts):
                 )
             if request["offline"]:
                 detail = {
-                    "pack": "verify a cached signed ZIP with the pack owner",
+                    "pack": f"engram pack install {key} --offline --dry-run (use --from PATH for a local ZIP)",
                     "python": "supply the matching managed Python archive",
                 }.get(owner, "offline owner check required")
             if key in c.get("overrides", {}) and owner in ("core", "peer"):
