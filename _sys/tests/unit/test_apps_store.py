@@ -454,3 +454,88 @@ def test_T034_readonly_preview(pilot, monkeypatch, capsys):
     assert apps_cli._main(pilot, ["plan", "--add", "pandoc"]) == 0
     assert "READY" in capsys.readouterr().out
     assert not (pilot / "data").exists()
+
+
+def plugin_image(version=b"v1"):
+    import struct
+
+    data = bytearray(1024)
+    data[:2] = b"MZ"
+    data[60] = 64
+    data[64:70] = b"PE\0\0d\x86"
+    data[70] = 1
+    data[84] = 240
+    data[87:90] = b"\x20\x0b\x02"
+    struct.pack_into("<I", data, 196, 16)
+    struct.pack_into("<II", data, 200, 4096, 400)
+    struct.pack_into("<III", data, 340, 4096, 512, 512)
+    struct.pack_into("<IIII", data, 536, 6, 0, 4160, 0)
+    for i, name in enumerate(
+        [
+            b"setInfo",
+            b"getName",
+            b"getFuncsArray",
+            b"beNotified",
+            b"messageProc",
+            b"isUnicode",
+        ]
+    ):
+        struct.pack_into("<I", data, 576 + i * 4, 4224 + i * 32)
+        data[640 + i * 32 : 640 + i * 32 + len(name)] = name
+    return bytes(data) + version
+
+
+def plugin_plan(root, files, op="install"):
+    import json
+
+    path = root / "defaults/apps.json"
+    c = apps_catalog.read(path)
+    v = next(x for x in c["records"] if x["id"] == "compareplus")
+    data = packed(files)
+    h = hashlib.sha256(data).hexdigest()
+    v.update(integrity="sha256:" + h, max_bytes=8192)
+    path.write_text(json.dumps(c))
+    (root / "data/setup-files/apps" / h).write_bytes(data)
+    catalog = apps_catalog.load(root)
+    body = apps_plan.resolve(
+        catalog,
+        apps_plan.intent(["compareplus"], offline=True, operation=op),
+        store.observe(root, catalog),
+    )
+    assert body["status"] == "READY"
+    return {"body": body, "digest": apps_plan.digest(body)}
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        [("other.dll", plugin_image())],
+        [("ComparePlus.dll", plugin_image().replace(b"isUnicode", b"badExport"))],
+        [("ComparePlus.dll", plugin_image().replace(b"d\x86", b"L\x01"))],
+    ],
+)
+def test_T046_reject_unsupported_plugin(pilot, files):
+    old = editor(pilot, "8.7.5")
+    plan = plugin_plan(pilot, files)
+    with pytest.raises(ValueError, match="plugin"):
+        store.apply(pilot, plan, plan["digest"])
+    assert store.location(pilot, "notepad++").parent == old
+
+
+def test_T046_plugin_update_and_editor_rollback(pilot):
+    old = editor(pilot, "8.7.5")
+    (old / "session.xml").write_bytes(b"mine")
+    dll = "ComparePlus.dll"
+    first = [(dll, plugin_image()), ("libs/extra", b"first")]
+    plan = plugin_plan(pilot, first)
+    store.apply(pilot, plan, plan["digest"])
+    assert store.location(pilot, "compareplus").read_bytes() == plugin_image()
+    assert plugin_plan(pilot, first)["body"]["actions"][-1]["operation"] == "retain"
+    plan = plugin_plan(pilot, [(dll, plugin_image(b"2"))], "update")
+    store.apply(pilot, plan, plan["digest"])
+    current = store.location(pilot, "compareplus")
+    assert not (current.parent / "libs/extra").exists()
+    assert current.read_bytes() == plugin_image(b"2")
+    restored = editor(pilot, operation="rollback")
+    assert (restored / "session.xml").read_bytes() == b"mine"
+    assert store.location(pilot, "compareplus").read_bytes() == plugin_image()

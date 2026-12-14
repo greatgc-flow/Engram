@@ -499,7 +499,7 @@ Description:
   preview a selection. Use ? for tasks, :NAME to toggle and ?N to compare.
   FILES previews independent file selections. APPLY confirms the reviewed
   plan in the menu. A plan command never installs anything. Only supported
-  file-owned items can be applied. Use existing owners for packs and core.
+  files and pinned Notepad++ plugins can be applied. Close the editor first.
   Review-portakit compares .portakit-state.json pins without adopting files.
   Stage-system only saves hash-checked bytes. Verify publisher manually.
   Remove detaches the active pointer and keeps files. Use path for the

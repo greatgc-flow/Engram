@@ -85,6 +85,13 @@ def _verify(folder, record):
 def location(root, key):
     if env_ops.active_journal(root):
         raise ValueError("Repair pending")
+    if key in apps_plan.PLUGINS:
+        host = _state(root).get(EDITOR)
+        if host and key in host.get("addons", {}):
+            folder = _directory(root, EDITOR, host)
+            _verify(folder, host)
+            return _entry(folder, host["addons"][key])
+        raise ValueError("No active plugin")
     row = _state(root).get(key)
     if not row:
         raise ValueError("No active file-owned installation")
@@ -97,6 +104,9 @@ def observe(root, c):
     for key, row in registry.items():
         _verify(_directory(root, key, row), row)
         installed[key] = row["ref"]
+        if key == EDITOR and row["ref"] == digest(c["items"][EDITOR]["variants"][0]):
+            for plugin, addon in row.get("addons", {}).items():
+                installed[plugin] = addon["ref"]
         if row.get("previous"):
             prior[key] = row["previous"]["ref"]
     runtimes = {}
@@ -112,7 +122,7 @@ def observe(root, c):
                 runtimes[key] = {"version": build["version"], "ref": digest(build)}
     for item in c["items"].values():
         v = item["variants"][0]
-        if item["owner"] == "file" and v["integrity"].startswith("sha256:"):
+        if item["owner"] in ("file", "addon") and v["integrity"].startswith("sha256:"):
             path = artifact.cached_path(root, v)
             if path.exists():
                 artifact.verify(path, v)
@@ -142,21 +152,45 @@ def _untracked(folder, row):
             raise ValueError("Review untracked user files before changing generations")
 
 
-def _editor_rollback(root, row, current, settings):
+def _editor_copy(root, row, current, settings, plugin=None):
     source = _directory(root, EDITOR, row)
     _verify(source, row)
     target = _folder(root, EDITOR, secrets.token_hex(32))
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         new = Path(tmp) / "new"
         new.mkdir()
-        for member in row["members"]:
+        members = dict(row["members"])
+        addons = dict(row.get("addons", {}))
+        if plugin:
+            key, v, offline = plugin
+            dll = apps_plan.PLUGINS[key]
+            prefix = "plugins/" + dll[:-4] + "/"
+            if key in addons:
+                members = {k: h for k, h in members.items() if not k.startswith(prefix)}
+            if any(k.casefold().startswith(prefix.casefold()) for k in members):
+                raise ValueError("Vendor plugin collision")
+            payload = artifact.acquire(root, v, offline)
+            dest = new / prefix
+            dest.mkdir(parents=True)
+            artifact.extract(payload, dest, dict(v, format="zip"))
+            artifact.verify_plugin(dest / dll)
+            addons[key] = {"ref": digest(v), "entry": prefix + dll}
+        for member in members:
             if member not in SETTINGS:
                 dest = _plain(new, member)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(_plain(source, member), dest)
+        if plugin:
+            members.update(
+                {
+                    p.relative_to(new).as_posix(): artifact.hashed(p)
+                    for p in (new / prefix).rglob("*")
+                    if p.is_file()
+                }
+            )
         _carry(current, new, settings)
         new.rename(target)
-    restored = dict(row, generation=target.name)
+    restored = dict(row, generation=target.name, members=members, addons=addons)
     _verify(target, restored)
     return restored
 
@@ -318,6 +352,20 @@ def apply(root, envelope, approval, *, crash_after=None):
             key, op = action["id"], action["operation"]
             if op == "retain":
                 continue
+            if action["owner"] == "addon" and op in ("install", "update"):
+                host = after[EDITOR]
+                folder = _directory(root, EDITOR, host)
+                _untracked(folder, host)
+                v = c["items"][key]["variants"][0]
+                row = _editor_copy(
+                    root, host, folder, _settings(folder), (key, v, request["offline"])
+                )
+                if EDITOR in before:
+                    row["previous"] = {
+                        k: v for k, v in before[EDITOR].items() if k != "previous"
+                    }
+                after[EDITOR] = row
+                continue
             if action["owner"] != "file":
                 raise ValueError("Action owned by another adapter")
             if key in before:
@@ -328,7 +376,7 @@ def apply(root, envelope, approval, *, crash_after=None):
             if op == "rollback":
                 row = dict(before[key]["previous"])
                 if key == EDITOR:
-                    row = _editor_rollback(
+                    row = _editor_copy(
                         root,
                         row,
                         _directory(root, key, before[key]),

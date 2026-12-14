@@ -109,6 +109,9 @@ def _graph(c, request, installed):
     return edges, reasons, sorted(pending)
 
 
+PLUGINS = {"compareplus": "ComparePlus.dll", "jsontools": "JsonTools.dll"}
+
+
 def limit(v):
     return v.get("max_bytes", 128 * 1024 * 1024)
 
@@ -156,13 +159,20 @@ def resolve(c, request, facts):
                 + runtime["version"]
                 + " registered, verify package compatibility"
             )
+        elif owner == "addon" and (
+            key not in PLUGINS
+            or needs != ["notepad++"]
+            or v.get("requiredFile") != PLUGINS[key]
+            or v.get("format") != "plugin-zip"
+            or c["items"]["notepad++"]["variants"][0]["pin"] != "8.7.5"
+        ):
+            op, detail = "block", "review plugin and editor compatibility"
         elif installed.get(key) == ref:
             op = "retain"
         elif (
-            owner == "file"
-            and v["format"] in ("zip", "exe", "file", "sfx7z")
-            and route in ("P", "D")
-        ):
+            owner == "addon"
+            or (owner == "file" and v["format"] in ("zip", "exe", "file", "sfx7z"))
+        ) and route in ("P", "D"):
             if not re.fullmatch("sha256:[0-9a-f]{64}", v["integrity"]) or not v.get(
                 "bins"
             ):
@@ -253,6 +263,8 @@ def resolve(c, request, facts):
             detail = item.get("guard") or "manual review required"
         if key == "notepad++" and op in ("rollback", "update"):
             detail += " / close the editor first. Carry settings and retain extra plugins in the previous directory for review."
+        if owner == "addon" and op in ("install", "update"):
+            detail = "close Notepad++ first. Switch the editor and selected plugin together. Roll back via notepad++."
         work = op in ("install", "update", "stage")
         actions.append(
             {

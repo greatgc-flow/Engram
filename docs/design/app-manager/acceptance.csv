@@ -44,7 +44,7 @@ T042,R10,W3,"excess expansion, reparse point or unexpected member",stage,abort a
 T043,R10,W3,7zr hash drift,stage SFX,refuse before extraction and never execute SFX,PASS,_sys/tests/unit/test_apps_store.py
 T044,R10,W3,Notepad++ user settings and vendor plugin collision,upgrade,"preserve settings, vendor binary wins, extra plugin quarantined for compatibility review",PASS,_sys/tests/unit/test_apps_store.py
 T045,R10,W3,"WinMerge settings, Everything bookmarks and VS Code data",upgrade,preserve all declared mutable files and verify hashes,NOT_RUN,
-T046,R10,W3,missing plugin ABI or main DLL,install add-on,keep previous host working,NOT_RUN,
+T046,R10,W3,missing plugin ABI or main DLL,install add-on,keep previous host working,PASS,_sys/tests/unit/test_apps_store.py
 T047,R11,W3,same content verified twice,reapply,second run zero downloads and activations,PASS,_sys/tests/unit/test_apps_store.py
 T048,R11,W3,interruption before and after pointer swap,resume,deterministic old or verified new generation once,PASS,_sys/tests/unit/test_apps_store.py
 T049,R11,W3,failed smoke or locked exe,update,"old active retained, report retry and no force kill",NOT_RUN,

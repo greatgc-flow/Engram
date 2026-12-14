@@ -225,3 +225,65 @@ def unpack_7zip(archive, folder, v, exe, extractor):
                 seen[rel.casefold()] = target.stat().st_size
     if seen != files:
         raise ValueError("7zr output differs from manifest")
+
+
+def verify_plugin(path):
+    """Inspect the x64 DLL export names without loading vendor code."""
+    import struct
+
+    invalid = ValueError("Missing or incompatible x64 plugin DLL")
+    if not path.is_file() or path.stat().st_size > 64 << 20:
+        raise invalid
+    data = path.read_bytes()
+
+    def number(offset, size=4):
+        if offset + size > len(data):
+            raise invalid
+        return int.from_bytes(data[offset : offset + size], "little")
+
+    pe = number(60)
+    if (
+        data[:2] != b"MZ"
+        or data[pe : pe + 6] != b"PE\0\0d\x86"
+        or not number(pe + 22, 2) & 0x2000
+        or number(pe + 24, 2) != 0x20B
+        or number(pe + 20, 2) < 120
+        or not number(pe + 132)
+    ):
+        raise invalid
+    table = pe + 24 + number(pe + 20, 2)
+    count = number(pe + 6, 2)
+    if count > 96 or table + count * 40 > len(data):
+        raise invalid
+    sections = [
+        struct.unpack_from("<III", data, table + i * 40 + 12) for i in range(count)
+    ]
+
+    def offset(rva, length):
+        for start, size, pos in sections:
+            if (
+                start <= rva
+                and rva + length <= start + size
+                and pos + rva - start + length <= len(data)
+            ):
+                return pos + rva - start
+        raise invalid
+
+    export = offset(number(pe + 136), 40)
+    count = number(export + 24)
+    if not 6 <= count <= 4096:
+        raise invalid
+    names = offset(number(export + 32), 4 * count)
+    required = {
+        b"setInfo",
+        b"getName",
+        b"getFuncsArray",
+        b"beNotified",
+        b"messageProc",
+        b"isUnicode",
+    }
+    for i in range(count):
+        at = offset(number(names + 4 * i), 1)
+        required.discard(data[at : at + 64].split(b"\0", 1)[0])
+    if required:
+        raise invalid

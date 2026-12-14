@@ -201,3 +201,11 @@ def test_T024_pack_pair_existing_runtimes(c):
         for row in p["actions"]
         if row["owner"] == "python"
     ] == [("py312", "retain")]
+
+
+def test_T046_editor_change_needs_new_plugin_review(c):
+    c["items"]["notepad++"]["variants"][0]["pin"] = "9.0.0"
+    for key in ("compareplus", "jsontools"):
+        result = resolve(c, key)
+        assert result["status"] == "BLOCKED"
+        assert "compatibility" in result["actions"][-1]["reason"]
