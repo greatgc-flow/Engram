@@ -145,12 +145,12 @@ def resolve(c, request, facts):
         )
         op, detail = "guide", ""
         cached = ref in facts.get("cached", [])
-        if mode in ("remove", "rollback"):
+        if mode != "remove" and request["portable_only"] and route in ("S", "C", "H"):
+            op, detail = "block", "host binding excluded"
+        elif mode in ("remove", "rollback"):
             op = mode
             ref = installed[key] if mode == "remove" else facts["prior"][key]
             detail = "keep all generations and user files"
-        elif request["portable_only"] and route in ("S", "C", "H"):
-            op, detail = "block", "host binding excluded"
         elif owner == "python" and key in facts.get("runtimes", {}):
             runtime = facts["runtimes"][key]
             op, ref = "retain", runtime["ref"]
@@ -172,7 +172,14 @@ def resolve(c, request, facts):
         elif (
             owner == "addon"
             or (owner == "file" and v["format"] in ("zip", "exe", "file", "sfx7z"))
-        ) and route in ("P", "D"):
+        ) and (
+            route in ("P", "D")
+            or (
+                route == "C"
+                and key in ("winmerge", "everything")
+                and key in request["requested"]
+            )
+        ):
             if not re.fullmatch("sha256:[0-9a-f]{64}", v["integrity"]) or not v.get(
                 "bins"
             ):
@@ -263,6 +270,8 @@ def resolve(c, request, facts):
             detail = item.get("guard") or "manual review required"
         if key == "notepad++" and op in ("rollback", "update"):
             detail += " / close the editor first. Carry settings and retain extra plugins in the previous directory for review."
+        if route == "C" and op in ("install", "update", "rollback"):
+            detail = "close the app first. Files only. Check host writes and INI mode before launch. No service or Office setup."
         if owner == "addon" and op in ("install", "update"):
             detail = "close Notepad++ first. Switch the editor and selected plugin together. Roll back via notepad++."
         work = op in ("install", "update", "stage")

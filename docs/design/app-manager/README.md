@@ -23,7 +23,7 @@ For scripted changes, inspect the exported JSON and use `engram apps apply --pla
 |---|---|
 | P, D | File-owned programs and data use a digest cache, per-generation files under `_sys/data/apps/programs`, and a journaled pointer in `_sys/data/state/apps/active.json`. Detach retains files. Changed program files and unknown extra files stop a switch for review. The Notepad++ policy below handles its settings and plugins. A hash match does not certify runtime portability. |
 | S | `engram apps stage-system tesseract` downloads into a separate installer area. For a reviewed local input use `engram apps stage-system espeak-ng --offline --from espeak-ng.msi`. Exact byte length and SHA-256 are required. Check the publisher and version in Windows before running the file manually. Unknown mirrors require explicit local import. No launch or elevation by Engram. |
-| C, H, I, M | Check host requirements, operator steps and optional capabilities. Conditional file owners and add-ons stay review-only. For Python and Node projects see the [manual guide](OPERATOR.md#human-managed-package-guide). |
+| C, H, I, M | Check host requirements, operator steps and optional capabilities. Explicit WinMerge and Everything file selections are supported with host warnings. Other conditional selections require review. For Python and Node projects see the [manual guide](OPERATOR.md#human-managed-package-guide). |
 | Existing owners | Use the command printed in the preview for core tools, peer CLIs, managed Python and signed packs. Explicit pack checks and update previews consult the shipped verifier when a pack registry exists. A current registered runtime still needs package-specific validation. |
 
 Offline plans report missing file payloads. Reuse only verified caches. Avoid running legacy online commands when offline. An interrupted file swap requires the existing repair flow. Preserve any changed user files and both generations until recovery has been checked. For local-only additions, `engram apps list --overlay FILE --json` reads a schema 1 design catalog. New entries are restricted to guidance. Keep overlays and their exports outside tracked paths.
@@ -31,6 +31,8 @@ Offline plans report missing file payloads. Reuse only verified caches. Avoid ru
 ## Moving selections and preserving state
 
 Use `engram apps plan --add @editor --choose editor=notepad++ --save-profile editor.json` and then `engram apps plan --profile editor.json --offline` at the destination. A selection carries requested IDs, features, choices and portable/offline switches. Unknown fields, operator overlays and destructive actions are rejected. Rebuild and approve a plan on the destination.
+
+For `engram apps plan --add winmerge --add everything`, close both programs first. These conditional ZIPs require explicit IDs. Kit previews alone do not activate them. Strict portable mode excludes both. Verify INI mode and host writes before launch. Engram does not install Office or start an indexing service. WinMerge.ini, Everything.ini, Bookmarks.csv and Filters.csv are copied and hash-checked on update and rollback. Extra MergePlugins stay in the previous directory. New WinMerge releases must contain all four bundled Office scripts. Unknown files including index data outside these rules stop the change for manual review. VS Code retains its existing core owner, which can add a missing update.mode setting while preserving existing preferences.
 
 Close Notepad++ before changing versions. Updates and rollbacks copy current config.xml, session.xml and shortcuts.xml into a fresh program directory. Extra plugin files stay in the previous directory for manual compatibility review. An editor upgrade starts with the vendor plugins. Rolling back reconstructs the prior program files and carries the latest settings. The existing launcher does not close programs or guarantee live-write consistency. Keep old directories until reviewed.
 
@@ -62,7 +64,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 47 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 48 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -90,7 +92,8 @@ For Windows shells without glob expansion use `python -m pytest _sys/tests/unit 
 
 ### Local evidence from 2026-12-13
 
-- 123 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- 125 app tests passed on Linux with synthetic fixtures, including interrupted switches, offline subset approval, settings and plugin preservation, malformed installer metadata and profile round trips. The Windows-specific host suite is tracked separately in PR 199. The standalone suite had 121 passes and two skips for a pinned Linux FFmpeg binary and a Windows process tree.
+- The conditional file rehearsal verified 328 WinMerge files including four bundled scripts and two Everything files. Both selections reapplied offline without changes. Runtime containment remains unverified.
 - A separate offline rehearsal with the three pinned vendor ZIPs verified 215 editor files, 271 with both plugins, unchanged reapply and 215 after rollback. No DLL was loaded.
 - The file rehearsal used vendor bytes downloaded outside the manager, checked against the catalog and imported into a temporary cache. Offline apply verified paths in a Korean-named directory for 7zr, Notepad++, grepWin, Miller, dasel, Pandoc, Poppler, whisper.cpp, FFmpeg, Graphviz, English and Korean trained data and the base speech model. The initial grepWin entry failed until corrected to the actual x64 filename. No target executable was launched.
 - Offline installer staging verified eSpeak NG (12,765,862 bytes), Tesseract (26,573,224) and LibreOffice (376,311,808). The catalog records the WinGet manifest blob IDs. Native signer checks, online redirect behavior and desktop installation remain unqualified.

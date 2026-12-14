@@ -539,3 +539,58 @@ def test_T046_plugin_update_and_editor_rollback(pilot):
     restored = editor(pilot, operation="rollback")
     assert (restored / "session.xml").read_bytes() == b"mine"
     assert store.location(pilot, "compareplus").read_bytes() == plugin_image()
+
+
+@pytest.mark.parametrize(
+    "key,exe,names",
+    [
+        ("winmerge", "WinMergeU.exe", ["WinMerge.ini"]),
+        (
+            "everything",
+            "everything.exe",
+            ["Everything.ini", "Bookmarks.csv", "Filters.csv"],
+        ),
+    ],
+)
+def test_T045_conditional_settings(pilot, key, exe, names):
+    import json
+
+    def change(op, pin=None):
+        if pin:
+            path = pilot / "defaults/apps.json"
+            catalog = apps_catalog.read(path)
+            row = next(x for x in catalog["records"] if x["id"] == key)
+            files = [(exe, pin.encode()), (names[0], b"vendor")]
+            for name in row.get("bundled", []):
+                files.append(("MergePlugins/" + name, b"script"))
+            if key == "winmerge":
+                files = [("WinMerge/" + name, data) for name, data in files]
+            data = packed(files)
+            h = hashlib.sha256(data).hexdigest()
+            row.update(pin=pin, integrity="sha256:" + h, max_bytes=8192)
+            path.write_text(json.dumps(catalog))
+            cache = pilot / "data/setup-files/apps" / h
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_bytes(data)
+        c = apps_catalog.load(pilot)
+        facts = store.observe(pilot, c)
+        strict = apps_plan.intent([key], portable_only=True, offline=True, operation=op)
+        assert apps_plan.resolve(c, strict, facts)["status"] == "BLOCKED"
+        body = apps_plan.resolve(c, dict(strict, portable_only=False), facts)
+        assert body["status"] == "READY"
+        h = apps_plan.digest(body)
+        store.apply(pilot, {"body": body, "digest": h}, h)
+        return store.location(pilot, key).parent
+
+    old = change("install", "1")
+    for name in names:
+        (old / name).write_bytes(name.encode())
+    new = change("update", "2")
+    for name in names:
+        assert (new / name).read_bytes() == name.encode()
+        (new / name).write_bytes(name.encode() + b"new")
+    restored = change("rollback")
+    assert (restored / exe).read_bytes() == b"1"
+    for name in names:
+        assert (restored / name).read_bytes() == name.encode() + b"new"
+        assert (old / name).read_bytes() == name.encode()

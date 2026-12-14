@@ -35,7 +35,12 @@ def _folder(root, key, ref):
 
 
 EDITOR = "notepad++"
-SETTINGS = {"config.xml", "session.xml", "shortcuts.xml"}
+SETTINGS = {
+    EDITOR: {"config.xml", "session.xml", "shortcuts.xml"},
+    "winmerge": {"WinMerge.ini"},
+    "everything": {"Everything.ini", "Bookmarks.csv", "Filters.csv"},
+}
+EXTRAS = {EDITOR: "plugins/", "winmerge": "mergeplugins/"}
 
 
 def _directory(root, key, row):
@@ -44,7 +49,7 @@ def _directory(root, key, row):
 
 def _settings(folder):
     result = {}
-    for name in SETTINGS:
+    for name in SETTINGS[folder.parent.name]:
         path = _plain(folder, name)
         if path.exists():
             if not path.is_file():
@@ -72,7 +77,7 @@ def _verify(folder, record):
     if not folder.is_dir():
         raise ValueError("Missing generation")
     for name, expected in record["members"].items():
-        if folder.parent.name == EDITOR and name in SETTINGS:
+        if name in SETTINGS.get(folder.parent.name, ()):
             continue
         target = _entry(folder, {"entry": name})
         if not target.is_file() or artifact.hashed(target) != expected:
@@ -128,9 +133,11 @@ def observe(root, c):
                 artifact.verify(path, v)
                 cached.append(digest(v))
     return {
-        "editor_settings": _settings(_directory(root, EDITOR, registry[EDITOR]))
-        if EDITOR in registry
-        else {},
+        "app_settings": {
+            key: _settings(_directory(root, key, row))
+            for key, row in registry.items()
+            if key in SETTINGS
+        },
         "root": digest(str(root.resolve())),
         "host": digest(platform.node()),
         "installed": installed,
@@ -145,17 +152,19 @@ def _untracked(folder, row):
     for path in folder.rglob("*"):
         relative = path.relative_to(folder).as_posix()
         if _plain(folder, relative).is_file() and relative not in row["members"]:
-            if folder.parent.name == EDITOR and (
-                relative in SETTINGS or relative.casefold().startswith("plugins/")
+            key = folder.parent.name
+            if relative in SETTINGS.get(key, ()) or (
+                key in EXTRAS and relative.casefold().startswith(EXTRAS[key])
             ):
                 continue
             raise ValueError("Review untracked user files before changing generations")
 
 
-def _editor_copy(root, row, current, settings, plugin=None):
-    source = _directory(root, EDITOR, row)
+def _copy_generation(root, row, current, settings, plugin=None):
+    app = current.parent.name
+    source = _directory(root, app, row)
     _verify(source, row)
-    target = _folder(root, EDITOR, secrets.token_hex(32))
+    target = _folder(root, app, secrets.token_hex(32))
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         new = Path(tmp) / "new"
         new.mkdir()
@@ -176,7 +185,7 @@ def _editor_copy(root, row, current, settings, plugin=None):
             artifact.verify_plugin(dest / dll)
             addons[key] = {"ref": digest(v), "entry": prefix + dll}
         for member in members:
-            if member not in SETTINGS:
+            if member not in SETTINGS[app]:
                 dest = _plain(new, member)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(_plain(source, member), dest)
@@ -197,7 +206,7 @@ def _editor_copy(root, row, current, settings, plugin=None):
 
 def _stage(root, key, v, offline, after, catalog, settings):
     ref = digest(v)
-    target = _folder(root, key, secrets.token_hex(32) if key == EDITOR else ref)
+    target = _folder(root, key, secrets.token_hex(32) if key in SETTINGS else ref)
     payload = artifact.acquire(root, v, offline)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -211,6 +220,10 @@ def _stage(root, key, v, offline, after, catalog, settings):
             )
         else:
             artifact.extract(payload, folder, v)
+            if key == "winmerge" and (folder / "WinMerge").is_dir():
+                if len(list(folder.iterdir())) != 1:
+                    raise ValueError("Review changed WinMerge wrapper")
+                folder = folder / "WinMerge"
         members = {
             p.relative_to(folder).as_posix(): artifact.hashed(p)
             for p in folder.rglob("*")
@@ -228,9 +241,17 @@ def _stage(root, key, v, offline, after, catalog, settings):
                 raise ValueError("Missing or ambiguous program file " + name)
             bins.append(hits[0])
         row = {"ref": ref, "pin": v["pin"], "entry": bins[0], "members": members}
-        if key == EDITOR:
-            if row["entry"].casefold() != "notepad++.exe":
-                raise ValueError("Review changed editor layout")
+        if key in SETTINGS:
+            if (
+                "/" in row["entry"]
+                or set(v.get("preserveOnUpdate", ())) != SETTINGS[key]
+            ):
+                raise ValueError("Review changed settings layout")
+            if key == "winmerge" and (
+                len(v.get("bundled", ())) != 4
+                or any("MergePlugins/" + name not in members for name in v["bundled"])
+            ):
+                raise ValueError("Missing bundled WinMerge script")
             row["generation"] = target.name
             if key in after:
                 _carry(_directory(root, key, after[key]), folder, settings)
@@ -267,12 +288,16 @@ def _steps(root, preflight=True):
     def switch(ctx):
         if preflight:
             check(ctx)
-            if _state(root) == ctx.intent["before"] and "settings" in ctx.intent:
-                row = ctx.intent["before"][EDITOR]
-                if _settings(_directory(root, EDITOR, row)) != ctx.intent["settings"]:
-                    raise Stale(
-                        "Editor settings changed. Close the editor and review again."
-                    )
+            if _state(root) == ctx.intent["before"]:
+                expected = ctx.intent.get("app_settings", {})
+                if "settings" in ctx.intent:
+                    expected = {EDITOR: ctx.intent["settings"]}
+                for key, hashes in expected.items():
+                    row = ctx.intent["before"][key]
+                    if _settings(_directory(root, key, row)) != hashes:
+                        raise Stale(
+                            "Settings changed. Close the application and review again."
+                        )
         _publish(root, ctx.intent["before"], ctx.intent["after"])
 
     def undo(ctx):
@@ -357,7 +382,7 @@ def apply(root, envelope, approval, *, crash_after=None):
                 folder = _directory(root, EDITOR, host)
                 _untracked(folder, host)
                 v = c["items"][key]["variants"][0]
-                row = _editor_copy(
+                row = _copy_generation(
                     root, host, folder, _settings(folder), (key, v, request["offline"])
                 )
                 if EDITOR in before:
@@ -375,12 +400,12 @@ def apply(root, envelope, approval, *, crash_after=None):
                 continue
             if op == "rollback":
                 row = dict(before[key]["previous"])
-                if key == EDITOR:
-                    row = _editor_copy(
+                if key in SETTINGS:
+                    row = _copy_generation(
                         root,
                         row,
                         _directory(root, key, before[key]),
-                        facts["editor_settings"],
+                        facts["app_settings"].get(key, {}),
                     )
                 else:
                     _verify(_directory(root, key, row), row)
@@ -394,7 +419,7 @@ def apply(root, envelope, approval, *, crash_after=None):
                     body["intent"]["offline"],
                     after,
                     c,
-                    facts["editor_settings"],
+                    facts["app_settings"].get(key, {}),
                 )
             else:
                 raise ValueError("Unsupported file action")
@@ -408,8 +433,11 @@ def apply(root, envelope, approval, *, crash_after=None):
             "after": after,
             "binding": digest([str(root.resolve()), platform.node()]),
         }
-        if EDITOR in before and before[EDITOR] != after.get(EDITOR):
-            intent["settings"] = facts["editor_settings"]
+        intent["app_settings"] = {
+            key: hashes
+            for key, hashes in facts["app_settings"].items()
+            if before[key] != after.get(key)
+        }
         return intent
 
     if env_ops.active_journal(root):
