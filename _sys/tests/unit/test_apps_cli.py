@@ -462,3 +462,13 @@ def test_T018_picker_shows_resolved_provider(capsys):
                                choices={"editor": "notepad++"})
     assert selected == ["@editor"]
     assert "Required by: @editor" in capsys.readouterr().out
+
+
+def test_manual_exit_is_an_exclusive_public_option():
+    from core import apps_cli, cli_help
+
+    flags = {flag for action in apps_cli._parser()._actions for flag in action.option_strings}
+    assert flags | {"-h", "--help"} == cli_help.option_names("apps")
+    for args in (["list"], ["detach-system", "espeak-ng"],
+                 ["system-result", "espeak-ng", "--from", "file"]):
+        assert cli(*args, "--exit-code", "0").returncode == 2

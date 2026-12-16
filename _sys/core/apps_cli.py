@@ -28,12 +28,17 @@ def _parser():
             "verify-model",
             "stage-system",
             "check-system",
+            "system-result",
+            "detach-system",
+            "import-settings",
         ],
     )
     p.add_argument("name", nargs="?")
     for opt in ("add", "feature", "choose"):
         p.add_argument("--" + opt, action="append", default=[])
-    p.add_argument("--from", dest="source")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--from", dest="source")
+    source.add_argument("--exit-code", type=int)
     p.add_argument("--dry-run", action="store_true")
     mode = p.add_mutually_exclusive_group()
     for opt in ("update", "rollback", "remove"):
@@ -268,36 +273,33 @@ def _import(root, a, parser):
 
 def _main(root, args):
     parser = _parser()
-    if args[:1] == ["import-settings"]:
-        command = cli_help.CliParser("apps")
-        command.add_argument("key")
-        command.add_argument("--from", dest="source", required=True)
-        command.add_argument("--approve")
-        opts = command.parse_args(args[1:])
-        report = apps_store.import_settings(root, opts.key, _path(opts.source), opts.approve)
-        print(json.dumps(report))
-        return 0
-    if args[:1] in (["system-result"], ["detach-system"]):
-        from core import apps_handoff
-
-        detach = args[0] == "detach-system"
-        command = cli_help.CliParser("apps")
-        command.add_argument("key")
-        if not detach:
-            mode = command.add_mutually_exclusive_group()
-            mode.add_argument("--from", dest="source")
-            mode.add_argument("--exit-code", type=int)
-        opts = command.parse_args(args[1:])
-        report = apps_handoff.system_result(
-            root, opts.key, detach=detach,
-            code=getattr(opts, "exit_code", None),
-            source=_path(opts.source) if not detach and opts.source else None,
-        )
-        print(json.dumps(report))
-        return 0 if report["status"] in ("EXTERNAL", "DETACHED") else 9
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.exit_code is not None and a.action != "system-result":
+        parser.error("--exit-code requires system-result")
+    if a.action in ("system-result", "detach-system", "import-settings"):
+        allowed = {"action", "name"}
+        if a.action == "import-settings":
+            allowed.update(("source", "approve"))
+            if not a.source:
+                parser.error("Use import-settings ID --from DIR [--approve DIGEST]")
+        elif a.action == "system-result":
+            allowed.update(("source", "exit_code"))
+        if not a.name or any(v for k, v in vars(a).items() if k not in allowed):
+            parser.error("Expected one ID and only the documented options")
+        if a.action == "import-settings":
+            report = apps_store.import_settings(root, a.name, _path(a.source), a.approve)
+            print(json.dumps(report))
+            return 0
+        from core import apps_handoff
+
+        report = apps_handoff.system_result(
+            root, a.name, detach=a.action == "detach-system",
+            code=a.exit_code, source=_path(a.source) if a.source else None,
+        )
+        print(json.dumps(report))
+        return 0 if report["status"] in ("EXTERNAL", "DETACHED") else 9
     if a.source and a.action in ("plan", "check"):
         if (
             len(a.add) != 1

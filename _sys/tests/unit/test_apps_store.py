@@ -17,7 +17,10 @@ def packed(files):
         for name, value in files:
             # The Windows ZIP writer normalizes backslashes. Preserve the actual
             # invalid wire name in both headers instead of testing a valid path.
-            z.writestr("a|b" if name == "a\\b" else name, value)
+            wire = "a|b" if name == "a\\b" else name
+            if isinstance(wire, str):
+                wire = zipfile.ZipInfo(wire, (2020, 1, 1, 0, 0, 0))
+            z.writestr(wire, value)
     raw = stream.getvalue()
     if any(name == "a\\b" for name, _ in files):
         assert raw.count(b"a|b") == 2
@@ -897,3 +900,8 @@ def test_T052_settings_import_then_update_and_move(pilot, tmp_path, capsys):
     assert (folder / "config.xml").read_bytes() == b"changed"
     assert (folder / "session.xml").read_bytes() == b"active"
     assert not (folder / "unknown.dll").exists()
+
+
+def test_pinned_zip_fixture_does_not_embed_wall_clock():
+    with zipfile.ZipFile(io.BytesIO(packed([("file", b"same")]))) as z:
+        assert z.getinfo("file").date_time == (2020, 1, 1, 0, 0, 0)
