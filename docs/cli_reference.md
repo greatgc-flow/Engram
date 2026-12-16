@@ -48,7 +48,8 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | List, install or remove app packs | `engram pack --help` |
 | Run media processing when ContentFlow is installed | `contentflow media --help` in an Engram terminal |
 | Check a provider when the Local AI app is installed | `engram-ai --help` in an Engram terminal |
-| Update only some tools | `engram update --only claude,codex,agy --yes` |
+| Update only some tools | `engram update --only nodejs,vscode --yes` |
+| Update a peer CLI (claude, codex, agy; never updated by `engram update`) | Edit its pin in `_sys\tool-catalog.v1.json`, then `python _sys\core\provisioner.py ensure-peer-cli NAME` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
 | Fix a broken Python/venv, launchers or manifest | `engram repair`, then `engram repair --apply` |
