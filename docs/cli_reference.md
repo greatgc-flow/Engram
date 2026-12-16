@@ -496,6 +496,7 @@ Usage: engram apps [--update]
        engram apps apply --plan FILE --approve DIGEST
        engram apps check --add ID [--from FILE]
        engram apps import --from DIR [--dry-run | --save-profile FILE] [--json]
+       engram apps import-settings ID --from DIR [--approve DIGEST]
        engram apps cache ID --from FILE
        engram apps path ID [--from DIR]
        engram apps run ID [-- ARG ...]

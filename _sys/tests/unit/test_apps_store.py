@@ -862,3 +862,38 @@ def test_T086_copy_cannot_replay_approval(pilot):
         store.apply(pilot, approved, approved["digest"])
     assert not (pilot / store.STATE).exists()
     assert install(pilot)["status"] == "success"
+
+
+def test_T052_settings_import_then_update_and_move(pilot, tmp_path, capsys):
+    import json
+    from core import apps_cli
+
+    old = editor(pilot, "1")
+    (old / "session.xml").write_bytes(b"active")
+    legacy = tmp_path / "이전" / "notepad++"
+    legacy.mkdir(parents=True)
+    (legacy / "config.xml").write_bytes(b"user")
+    (legacy / "unknown.dll").write_bytes(b"external")
+    args = ["import-settings", "notepad++", "--from", str(legacy)]
+
+    def review():
+        assert apps_cli._main(pilot, args) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["replace"] == ["config.xml"]
+        return report["digest"]
+
+    approval = review()
+    assert (old / "config.xml").read_bytes() == b"factory"
+    (legacy / "config.xml").write_bytes(b"changed")
+    with pytest.raises(store.Stale):
+        apps_cli._main(pilot, args + ["--approve", approval])
+    assert apps_cli._main(pilot, args + ["--approve", review()]) == 0
+    assert (old / "config.xml").read_bytes() == b"factory"
+    assert (legacy / "config.xml").read_bytes() == b"changed"
+    new = editor(pilot, "2", "update")
+    moved = pilot.rename(pilot.with_name("새 폴더"))
+    folder = store.location(moved, "notepad++").parent
+    assert folder.name == new.name
+    assert (folder / "config.xml").read_bytes() == b"changed"
+    assert (folder / "session.xml").read_bytes() == b"active"
+    assert not (folder / "unknown.dll").exists()

@@ -252,6 +252,11 @@ def resolve(c, request, facts):
                     " / review local override against shipped pin "
                     + c["overrides"][key]["shipped_pin"]
                 )
+        elif key in facts.get("office", {}):
+            if facts["office"][key] is True:
+                detail = "COM registered. Still require " + item["guard"]
+            else:
+                op, detail = "block", "COM registration unconfirmed. Use plain text."
         elif owner == "guide":
             if "nodejs" in needs:
                 detail = "Manual npm project. Require a reviewed package-lock.json before npm ci. No global changes."

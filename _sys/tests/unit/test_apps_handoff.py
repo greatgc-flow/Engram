@@ -223,6 +223,10 @@ def test_T057_T058_T059_T061_manual_record(tmp_path, monkeypatch, capsys, code, 
         assert run(*cmd) == (9, "UNCONFIRMED")
     external = tmp_path / "espeak-ng.exe"
     assert run(*cmd, "--from", str(external)) == (9, "UNCONFIRMED")
+    assert apps_cli._main(root, ["plan", "--feature", "tts", "--json"]) == 3
+    body = json.loads(capsys.readouterr().out)["body"]
+    assert body["status"] == "MANUAL_REQUIRED"
+    assert next(a for a in body["actions"] if a["id"] == "espeak-ng")["operation"] == "guide"
     external.write_bytes(b"keep")
     monkeypatch.setattr(handoff, "check_system", lambda *args: {"status": "EXTERNAL"})
     assert run(*cmd, "--from", str(external)) == (0, "EXTERNAL")

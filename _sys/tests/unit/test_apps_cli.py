@@ -180,11 +180,11 @@ def test_T083_local_model_files(tmp_path):
     )
     result = cli(*args)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
-        "status": "FILES_VERIFIED",
-        "blobs": 2,
-        "hardware": "NOT_CHECKED",
-    }
+    report = json.loads(result.stdout)
+    assert report["status"] == "FILES_VERIFIED" and report["blobs"] == 2
+    assert report["hardware"]["logical_cpus"] >= 1
+    assert report["hardware"]["gpu_inference"] == "NOT_RUN"
+    assert report["hardware"]["blob_bytes"] == len(b"weightsconfig")
     (folder / "blobs" / layer["digest"].replace(":", "-")).write_bytes(b"changed")
     assert cli(*args).returncode == 4
 
@@ -452,3 +452,13 @@ def test_T028_korean_terminal(capsys):
     assert any("[x] P notepad++" in s and "편집기" in s and "..." in s for s in screen)
     for line in screen:
         assert sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in line) < 80
+
+
+def test_T018_picker_shows_resolved_provider(capsys):
+    from core import apps_catalog, apps_cli
+
+    answers = iter([":@editor", "/notepad++", "1", "", ""])
+    selected = apps_cli.select(apps_catalog.load(ROOT), lambda _: next(answers),
+                               choices={"editor": "notepad++"})
+    assert selected == ["@editor"]
+    assert "Required by: @editor" in capsys.readouterr().out

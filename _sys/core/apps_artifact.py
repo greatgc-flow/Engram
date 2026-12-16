@@ -306,6 +306,35 @@ def verify_plugin(path):
         raise invalid
 
 
+def _model_host(size):
+    """Re-evaluate the destination host without starting the model service."""
+    available = None
+    if os.name == "nt":
+        import ctypes
+
+        class Memory(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
+                        ("total", ctypes.c_uint64), ("available", ctypes.c_uint64),
+                        ("remaining", ctypes.c_uint64 * 5)]
+
+        info = Memory()
+        info.length = ctypes.sizeof(info)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+            available = info.available
+    elif hasattr(os, "sysconf"):
+        try:
+            available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (ValueError, OSError):
+            pass
+    return {
+        "logical_cpus": os.cpu_count(),
+        "available_ram": available,
+        "blob_bytes": size,
+        "memory_review": "LOW" if available is not None and available < size else "REVIEW",
+        "gpu_inference": "NOT_RUN",
+    }
+
+
 def verify_model(stack, folder, role):
     """Check an operator-pinned local Ollama model without contacting a server."""
     import json
@@ -351,7 +380,7 @@ def verify_model(stack, folder, role):
     return {
         "status": "FILES_VERIFIED",
         "blobs": len(entries),
-        "hardware": "NOT_CHECKED",
+        "hardware": _model_host(sum(item["size"] for item in entries)),
     }
 
 

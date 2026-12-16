@@ -167,3 +167,21 @@ def system_result(root, key, *, code=None, source=None, detach=False):
             staged.write_text(json.dumps(receipt), encoding="utf-8")
             os.replace(staged, path)
     return report
+
+
+OFFICE = {"word", "visio", "excel", "powerpoint"}
+
+
+def office_registered(key):
+    """A COM registration is a prerequisite only. Do not activate Office."""
+    if os.name != "nt":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, key + r".Application\CLSID") as k:
+            return bool(winreg.QueryValueEx(k, None)[0])
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None

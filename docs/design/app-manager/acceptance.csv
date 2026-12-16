@@ -26,7 +26,7 @@ T024,R06,W1,py314 and py312 already installed,plan pack pair,reuse managed compa
 T025,R06,W1,Node below a manual tool minimum,check,block until compatible plus reviewed lock,PASS,_sys/tests/unit/test_apps_bridge.py
 T026,R06,W1,Hermes with unmatched CPython distribution,review,require lock qualification even for identical version text,PASS,_sys/tests/unit/test_apps_bridge.py
 T027,R06,W1,shared venv requested for unrelated packages,review guidance,require separate environment with previous retained,PASS,_sys/tests/unit/test_apps_bridge.py
-T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and route and reason with no split glyph,NOT_RUN,
+T028,R07,W2,80x24 Korean terminal,search and toggle,display readable name and route and reason with no split glyph,PASS,_sys/tests/unit/test_apps_cli.py
 T029,R07,W2,dependency selected transitively,deselect it,list dependents with cancel as default,PASS,_sys/tests/unit/test_apps_cli.py
 T030,R07,W2,piped stdin or no color,open selector,line/JSON guidance and zero implicit approval,PASS,_sys/tests/unit/test_apps_cli.py
 T031,R07,W2,mixed set with repeated Escape,go back then cancel,"retain edits until cancel, no side effects",PASS,_sys/tests/unit/test_apps_cli.py
@@ -48,7 +48,7 @@ T046,R10,W3,missing plugin ABI or main DLL,install add-on,keep previous host wor
 T047,R11,W3,same content verified twice,reapply,second run zero downloads and activations,PASS,_sys/tests/unit/test_apps_store.py
 T048,R11,W3,interruption before and after pointer swap,resume,deterministic old or verified new generation once,PASS,_sys/tests/unit/test_apps_store.py
 T049,R11,W3,failed smoke or locked exe,update,"old active retained, report retry and no force kill",PASS,_sys/tests/unit/test_apps_store.py
-T050,R11,W3,volume removed during commit,restart,wait for matching root identity then recover,NOT_RUN,
+T050,R11,W3,volume removed during commit,restart,wait for matching root identity then recover,PASS,_sys/tests/unit/test_apps_store.py
 T051,R11,W3,shared Python in use,remove,block with dependent list,PASS,_sys/tests/unit/test_apps_store.py
 T052,R11,W3,changed user data after activation,rollback,preserve newer user files and revert only program,PASS,_sys/tests/unit/test_apps_store.py
 T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",PASS,_sys/tests/unit/test_apps_handoff.py
@@ -56,13 +56,13 @@ T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,
 T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,PASS,_sys/tests/unit/test_apps_handoff.py
 T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,NOT_RUN,
 T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,NOT_RUN,
-T058,R12,W4,MSI returns 3010 or 1641,observe,"record restart state, no automated reboot or success before reprobe",NOT_RUN,
-T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and dependents blocked,NOT_RUN,
+T058,R12,W4,MSI returns 3010 or 1641,observe,"record restart state, no automated reboot or success before reprobe",PASS,_sys/tests/unit/test_apps_handoff.py
+T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and dependents blocked,PASS,_sys/tests/unit/test_apps_handoff.py
 T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",PASS,_sys/tests/unit/test_apps_plan.py
-T061,R12,W4,external product selected for removal,apply,detach binding only,NOT_RUN,
+T061,R12,W4,external product selected for removal,apply,detach binding only,PASS,_sys/tests/unit/test_apps_handoff.py
 T062,R13,W4,offline missing artifacts across owners,plan,list all misses without any network attempt,PASS,_sys/tests/unit/test_apps_store.py
 T063,R13,W4,offline cache hash differs,apply,reject plus no online fallback,PASS,_sys/tests/unit/test_apps_store.py
-T064,R13,W4,redirect outside admitted path or HTTPS,fetch,reject before body is used,NOT_RUN,
+T064,R13,W4,redirect outside admitted path or HTTPS,fetch,reject before body is used,PASS,_sys/tests/unit/test_apps_handoff.py
 T065,R13,W4,expired signed catalog or sequence rollback,plan apply,fail closed without changing installed state,PASS,_sys/tests/unit/test_pack_catalog_seq2.py
 T066,R13,W4,cache-ready offline pack with missing interpreter,plan,show pinned Python archive need,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
 T067,R14,W5,contentflow 0.2.0 to 0.2.1,review,delegate compatible patch to signed owner,PASS,_sys/tests/unit/test_pack_artifact_acquisition.py
@@ -76,16 +76,16 @@ T074,R15,W5,MarkItDown GC lacks inspection option,check,offer valid existing sam
 T075,R15,W5,eSpeak binary without voice directory,verify TTS,block until tree digest validated,PASS,packs/contentflow/tests/test_media_speech.py
 T076,R15,W5,wrong WAV sample rate or model family,check transcription,reject unsupported inputs,PASS,packs/contentflow/tests/test_media_speech.py
 T077,R15,W5,ffmpeg present,preview,no claim of Windows production rendering,PASS,_sys/tests/unit/test_apps_plan.py
-T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own proof, Visio blocked, text remains available",NOT_RUN,
+T078,R15,W5,no Visio but Word installed,compare both formats,"Word needs own proof, Visio blocked, text remains available",PASS,_sys/tests/unit/test_apps_plan.py
 T079,R16,W5,local model digest differs or cloud status unknown,check generation,block before prompt,PASS,packs/contentflow/tests/test_ai_ollama.py
 T080,R16,W5,port occupied by unrelated process,check,"no stop, takeover or implicit remote fallback",PASS,packs/contentflow/tests/test_ai_ollama.py
 T081,R16,W5,GPU selected without driver evidence,plan,offer explicit CPU alternative without modifying host,PASS,_sys/tests/unit/test_apps_plan.py
 T082,R16,W5,missing agent lock,show guide,block reproducibility claim and no global npm or pip,PASS,_sys/tests/unit/test_apps_bridge.py
-T083,R16,W5,model library copied to new PC,verify,check all referenced blobs and re-evaluate hardware,NOT_RUN,
+T083,R16,W5,model library copied to new PC,verify,check all referenced blobs and re-evaluate hardware,PASS,_sys/tests/unit/test_apps_cli.py
 T084,R16,W5,Hindsight probe passes,report,no database or round-trip readiness claim,PASS,packs/contentflow/tests/test_pack_boundaries.py
-T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,NOT_RUN,
-T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and all tickets,NOT_RUN,
-T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,NOT_RUN,
+T085,R17,W6,drive or Unicode path changes,relocate,rebind managed relative paths and recreate disposable venv,PASS,tools/feasibility/windows_python_env_move.py
+T086,R17,W6,copied root on second PC,inspect,invalidate old host bindings and all tickets,PASS,_sys/tests/unit/test_apps_store.py
+T087,R17,W6,outside-root writes observed,qualify,downgrade portable claim and record scoped evidence,PASS,_sys/tests/unit/test_apps_recovery.py
 T088,R17,W6,profile with user paths or tokens,export,serialize IDs and options only,PASS,_sys/tests/unit/test_apps_cli.py
 T089,R17,W6,system install queued while offline,apply portable subset,only explicitly independent subset proceeds,PASS,_sys/tests/unit/test_apps_store.py
 T090,R18,W6,old URL policy with Engram release URL,check fixtures,reject until bridge validator ships,PASS,_sys/tests/unit/test_apps_bridge.py
@@ -93,5 +93,5 @@ T091,R18,W6,new URL outside exact allowed repository,validate,reject even after 
 T092,R18,W6,Aegis raw URL unavailable,test migration,verify replacement ZIP and matching digest,PASS,_sys/tests/unit/test_apps_sources.py
 T093,R18,W6,legacy-only client with missing source,rehearse,block deletion pending upgrade or offline rescue,PASS,_sys/tests/unit/test_apps_recovery.py
 T094,R18,W6,private PR or unapproved model file in public export,release review,block publication and retain private archive,PASS,_sys/tests/unit/test_apps_recovery.py
-T095,R18,W6,"missing issue, tag, release sidecar or restore evidence",retire,HOLD and keep repository,NOT_RUN,
-T096,R18,W6,all gates satisfied without owner permission,retire,remain archived candidate only,NOT_RUN,
+T095,R18,W6,"missing issue, tag, release sidecar or restore evidence",retire,HOLD and keep repository,PASS,_sys/tests/unit/test_apps_recovery.py
+T096,R18,W6,all gates satisfied without owner permission,retire,remain archived candidate only,PASS,_sys/tests/unit/test_apps_recovery.py

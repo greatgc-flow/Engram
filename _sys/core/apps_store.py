@@ -59,9 +59,9 @@ def _directory(root, key, row):
     return _folder(root, key, row.get("generation", row["ref"]))
 
 
-def _settings(folder):
+def _settings(folder, key=None):
     result = {}
-    for name in SETTINGS[folder.parent.name]:
+    for name in SETTINGS[key or folder.parent.name]:
         path = _plain(folder, name)
         if path.exists():
             if not path.is_file():
@@ -70,8 +70,8 @@ def _settings(folder):
     return result
 
 
-def _carry(source, target, expected):
-    if _settings(source) != expected:
+def _carry(source, target, expected, key=None):
+    if _settings(source, key) != expected:
         raise Stale("Settings changed during review")
     for name, checksum in expected.items():
         dest = _plain(target, name)
@@ -188,7 +188,7 @@ def _untracked(folder, row):
             raise ValueError("Review untracked user files before changing generations")
 
 
-def _copy_generation(root, row, current, settings, plugin=None):
+def _copy_generation(root, row, current, settings, plugin=None, overlay=None):
     app = current.parent.name
     source = _directory(root, app, row)
     _verify(source, row)
@@ -226,6 +226,9 @@ def _copy_generation(root, row, current, settings, plugin=None):
                 }
             )
         _carry(current, new, settings)
+        if overlay:
+            folder, incoming = overlay
+            _carry(folder, new, incoming, app)
         new.rename(target)
     restored = dict(row, generation=target.name, members=members, addons=addons)
     _verify(target, restored)
@@ -473,6 +476,10 @@ def apply(root, envelope, approval, *, crash_after=None):
         if env_ops.active_journal(root) or prepare()["before"] != _state(root):
             raise Stale("State changed")
         return {"status": "unchanged"}
+    return _commit(root, prepare, crash_after)
+
+
+def _commit(root, prepare, crash_after=None):
     _plain(root, "data/state/env-op.journal.jsonl")
     report = env_ops.execute(
         root,
@@ -511,3 +518,42 @@ def pack_findings(root, offline):
         }
         for row in rows
     }
+
+
+def import_settings(root, key, source, approval):
+    """Overlay only named settings on a verified copy of the active generation."""
+    def review():
+        before = _state(root)
+        if key not in SETTINGS or key not in before:
+            raise ValueError("Select an installed app with supported settings")
+        folder = _directory(root, key, before[key])
+        _verify(folder, before[key])
+        _untracked(folder, before[key])
+        current = _settings(folder)
+        incoming = _settings(source, key)
+        if not incoming:
+            raise ValueError("No supported settings in the selected folder")
+        token = digest([key, _root_id(root), platform.node(), before, current, incoming])
+        return before, folder, current, incoming, token
+
+    if approval is None:
+        _, _, current, incoming, token = review()
+        return {
+            "id": key, "digest": token,
+            "replace": sorted(incoming.keys() & current.keys()),
+            "add": sorted(incoming.keys() - current.keys()),
+            "keep": sorted(current.keys() - incoming.keys()),
+        }
+
+    def prepare():
+        before, folder, current, incoming, token = review()
+        if token != approval:
+            raise Stale("Review the settings again")
+        row = _copy_generation(root, before[key], folder, current, overlay=(source, incoming))
+        return {
+            "before": before, "after": before | {key: row},
+            "binding": digest([str(root.resolve()), platform.node()]),
+            "root_id": _root_id(root), "app_settings": {key: current},
+        }
+
+    return _commit(root, prepare)

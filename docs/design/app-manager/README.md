@@ -32,7 +32,11 @@ For scripted changes, inspect the exported JSON and use `engram apps apply --pla
 | C, H, I, M | Check host requirements, operator steps and optional capabilities. Explicit WinMerge and Everything file selections are supported with host warnings. Other conditional selections require review. For Python and Node projects see the [manual guide](OPERATOR.md#human-managed-package-guide). |
 | Existing owners | Use the command printed in the preview for core tools, peer CLIs, managed Python and signed packs. Explicit pack checks and update previews consult the shipped verifier when a pack registry exists. A current registered runtime still needs package-specific validation. |
 
-After manual installation, run `engram apps check-system tesseract --from "C:\Program Files\Tesseract-OCR\tesseract.exe" --json`. This command executes the trusted installed program you specify. Check its publisher first. For espeak-ng select `espeak-ng.exe` and for libreoffice select `soffice.com`. The check requires the catalog version (optional numeric build suffix) plus an OCR language, an available voice and data directory, or conversion help respectively. EXTERNAL applies to this check only. UNCONFIRMED returns 3. No persistent binding, dependent activation, language-specific workflow or document conversion is implied. T059 remains open for dependent enforcement.
+After manual installation, run `engram apps check-system tesseract --from "C:\Program Files\Tesseract-OCR\tesseract.exe" --json`. This command executes the trusted installed program you specify. Check its publisher first. For espeak-ng select `espeak-ng.exe` and for libreoffice select `soffice.com`. The check requires the catalog version (optional numeric build suffix) plus an OCR language, an available voice and data directory, or conversion help respectively. EXTERNAL applies to this check only. UNCONFIRMED returns 3. No persistent binding, dependent activation, language-specific workflow or document conversion is implied.
+
+Use `engram apps system-result espeak-ng --exit-code 3010` to record a manually observed MSI result. Omit the flag to inspect the pending state. Use `--from FILE` instead to recheck the trusted installed program. Exit 9 means pending, cancelled or unconfirmed. Only a fresh successful probe returns EXTERNAL. Reading the receipt later requires recheck. The receipt never satisfies a feature dependency. Run `engram apps detach-system espeak-ng` to remove only that local record. No installer, retry, reboot or OS uninstall is triggered. Keep pip and npm under [manual management](OPERATOR.md#human-managed-package-guide).
+
+Use `engram apps check --feature compare-word --feature compare-visio` for separate COM registration checks. Missing or unknown registration blocks the affected format. A registered application still needs its own licensed document test. Plain text does not require Office.
 
 Offline plans list missing managed payloads and installer cache entries together. Installer previews check the cache path and byte count. Staging checks the full digest. Core, Python and signed packs retain separate owner checks. A failed post-switch check with a clean rollback restores the previous selection. Close open applications and replan before retrying. Removal of shared managed Python reports registered environment owners across retained builds of that series. Reuse only verified caches. Avoid running legacy online commands when offline. An interrupted file swap requires the existing repair flow. Preserve any changed user files and both generations until recovery has been checked. For local-only additions, `engram apps list --overlay FILE --json` reads a schema 1 design catalog. New entries are restricted to guidance. Keep overlays and their exports outside tracked paths.
 
@@ -41,6 +45,15 @@ Offline plans list missing managed payloads and installer cache entries together
 Use `engram apps plan --add @editor --choose editor=notepad++ --save-profile editor.json` and then `engram apps plan --profile editor.json --offline` at the destination. A selection carries requested IDs, features, choices and portable/offline switches. Unknown fields, operator overlays and destructive actions are rejected. Rebuild and approve a plan on the destination.
 
 For `engram apps plan --add winmerge --add everything`, close both programs first. These conditional ZIPs require explicit IDs. Kit previews alone do not activate them. Strict portable mode excludes both. Verify INI mode and host writes before launch. Engram does not install Office or start an indexing service. WinMerge.ini, Everything.ini, Bookmarks.csv and Filters.csv are copied and hash-checked on update and rollback. Extra MergePlugins stay in the previous directory. New WinMerge releases must contain all four bundled Office scripts. Unknown files including index data outside these rules stop the change for manual review. VS Code retains its existing core owner, which can add a missing update.mode setting while preserving existing preferences.
+
+To migrate settings after installing the managed application, close both copies and review the source directory first. Use only trusted configuration. Check absolute paths and any commands in shortcuts. This does not translate paths.
+
+```bat
+engram apps import-settings notepad++ --from "D:\Tools\notepad++"
+engram apps import-settings notepad++ --from "D:\Tools\notepad++" --approve DIGEST
+```
+
+Review the add, replace and keep lists and substitute the preview digest. The same operation supports winmerge and everything. The settings allowlist below applies. The copy excludes unknown files and external plugins. Existing managed settings absent at the source survive. The original and previous folders stay on disk. Back up the current settings separately because program rollback carries the current settings forward.
 
 Close Notepad++ before changing versions. Updates and rollbacks copy current config.xml, session.xml and shortcuts.xml into a fresh program directory. Extra plugin files stay in the previous directory for manual compatibility review. An editor upgrade starts with the vendor plugins. Rolling back reconstructs the prior program files and carries the latest settings. The existing launcher does not close programs or guarantee live-write consistency. Keep old directories until reviewed.
 
@@ -86,7 +99,7 @@ The offline pack command uses a verified cached ZIP or an explicit `--from PATH`
 
 For the current ContentFlow Lite release use the restored `releases/contentflow-v0.2.1/contentflow-0.2.1.zip` if the old download is unavailable. A compatible 0.2.0 installation follows the signed update owner. For 0.1.0, back up the data and use `engram pack install contentflow --verify-only --from PATH` with the approved ZIP. Only after successful verification close the app, run `engram pack remove contentflow`, then `engram pack install contentflow --offline --from PATH`. Inspect retained data. Keep the backup. This procedure requires a client with the corresponding commands.
 
-The model check reads the primary or light tag and its manifest SHA-256 from the local stack. Point `--from` to the Ollama directory containing manifests and blobs. The command checks the configuration and each referenced layer locally without starting a service. Recheck hardware and inference separately after moving a model. T083 remains open for hardware qualification.
+The model check reads the primary or light tag and its manifest SHA-256 from the local stack. Point `--from` to the Ollama directory containing manifests and blobs. The command checks the configuration and each referenced layer locally without starting a service. Recheck hardware and inference separately after moving a model. JSON includes current logical CPU count, available RAM when observable and total referenced bytes. LOW flags immediate memory pressure. Neither a file match nor a RAM estimate certifies inference or GPU placement.
 
 In a development checkout run `python -m engram_ai ollama check-model --stack PATH/stack.toml --role primary` from `packs/ai`. This reads only local service status and inventory over loopback. The server must report cloud features disabled and the selected digest must match. The command never sends a prompt. Tests use a loopback fixture. Hindsight dependency success covers imports and help only. Its CLI report test uses a simulated successful probe. These changes await a signed pack release.
 
@@ -127,7 +140,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 81 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 94 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -138,6 +151,10 @@ The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPE
 | W4 | Three standalone installer pins, offline import, status interpretation and explicit external checks against fixtures. See `test_apps_handoff.py`. | Publisher qualification, controlled UI handoff, live post-install checks and restart on Windows. |
 | W5 | Standalone builds, existing Lite owner diagnostics, tool parity and offline pair probe. See `test_apps_sources.py` and `packs/contentflow/tests`. | Signed publication, single-writer adoption, native media, Office and local inference checks. |
 | W6 | Old and new release paths, verified Aegis mirror, historical release inventory check. See `test_apps_bridge.py` and `packs/verify_archive.py`. | Source-independent restore drill, retained issue and branch history, client upgrade path and owner approval. |
+
+### Scoped evidence on 2026-12-16
+
+The Linux app suite passed 166 tests with two Windows skips. T028 covers Korean cell widths in captured output. T050 simulates changing the mounted directory after a switch. T086 rejects a copied approval, changed host and unrelated manual receipt. T058–059 use reported MSI codes and probes, T061 detaches a receipt, and T064 exercises the redirect handler. T078 uses independent registration fixtures. T083 measures the test host against verified synthetic blobs. T085 combines the Korean app move test with the existing [Windows environment relocation proof](https://github.com/greatgc-flow/Engram/actions/runs/49311444015). T087, T095 and T096 exercise operator evidence packets. No live installer dialog or assisted ticket is available. T056 and T057 remain NOT_RUN.
 
 ## Reproduce the checks
 

@@ -57,10 +57,10 @@ def _alternatives(c, key):
     return {k: v["options"] for k, v in c["choices"].items() if key in v["options"]}
 
 
-def _dependents(c, chosen):
+def _dependents(c, chosen, choices):
     parents = {}
     for key in chosen:
-        graph, _, _ = apps_plan._graph(c, apps_plan.intent([key]), {})
+        graph, _, _ = apps_plan._graph(c, apps_plan.intent([key], choices=choices), {})
         for dep in graph:
             if dep != key:
                 parents.setdefault(dep, set()).add(key)
@@ -79,7 +79,7 @@ def _line(text):
     return text
 
 
-def select(c, ask=input):
+def select(c, ask=input, *, choices=None):
     keys, chosen, query, page = sorted(c["items"]), set(), "", 0
     tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
     while True:
@@ -90,7 +90,7 @@ def select(c, ask=input):
         print("[x] selected  [+] required  |  back clears filter or exits")
         summary = ", ".join(sorted(chosen)) or "none"
         print(_line(f"Filter: {query or 'all'} | Selected: {summary}"))
-        required = _dependents(c, chosen)
+        required = _dependents(c, chosen, choices)
         rows = visible[page : page + 10]
         for n, key in enumerate(rows, 1):
             row = c["items"][key]
@@ -268,6 +268,15 @@ def _import(root, a, parser):
 
 def _main(root, args):
     parser = _parser()
+    if args[:1] == ["import-settings"]:
+        command = cli_help.CliParser("apps")
+        command.add_argument("key")
+        command.add_argument("--from", dest="source", required=True)
+        command.add_argument("--approve")
+        opts = command.parse_args(args[1:])
+        report = apps_store.import_settings(root, opts.key, _path(opts.source), opts.approve)
+        print(json.dumps(report))
+        return 0
     if args[:1] in (["system-result"], ["detach-system"]):
         from core import apps_handoff
 
@@ -555,7 +564,7 @@ def _main(root, args):
             parser.error("Choose each group once with GROUP=ID")
         choices[group] = val
     if a.action is None:
-        a.add = select(c)
+        a.add = select(c, choices=choices)
         if not a.add:
             return 0
     if not a.add and not a.feature:
@@ -594,6 +603,13 @@ def _main(root, args):
                 if not value:
                     return 0
                 choices[group] = value
+    if a.action == "check" and not a.portable_only:
+        from core import apps_handoff
+
+        formats = apps_handoff.OFFICE.intersection(x["id"] for x in body["actions"])
+        if formats:
+            facts["office"] = {k: apps_handoff.office_registered(k) for k in formats}
+            body = apps_plan.resolve(c, request, facts)
     if (a.action == "check" or a.update) and any(
         x["owner"] == "pack" for x in body["actions"]
     ):

@@ -248,3 +248,17 @@ def test_T074_T077_T078_feature_guidance(c, capsys):
     assert "Word desktop COM" in preview and "Visio desktop COM" in preview
     assert "plain text" in preview
     assert body["feature_guidance"]["render-external"] in preview
+
+
+def test_T078_registration_is_per_format(c, monkeypatch, capsys):
+    import json
+    from core import apps_cli, apps_handoff
+
+    monkeypatch.setattr(apps_handoff, "office_registered", lambda key: key == "word")
+    args = ["check", "--feature", "compare-word", "--feature", "compare-visio", "--json"]
+    assert apps_cli._main(ROOT, args) == 3
+    rows = {r["id"]: r for r in json.loads(capsys.readouterr().out)["body"]["actions"]}
+    assert rows["word"]["operation"] == "guide"
+    assert "registered" in rows["word"]["reason"]
+    assert rows["visio"]["operation"] == "block"
+    assert rows["winmerge"]["operation"] != "block"

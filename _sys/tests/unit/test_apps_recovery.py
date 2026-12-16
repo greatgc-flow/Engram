@@ -138,3 +138,39 @@ def test_T094_reject_unlisted_export(tmp_path, extra):
     result = restore(out, "--releases-only", script=packs / "restore_sources.py")
     assert result.returncode != 0 and "Unapproved release inventory" in result.stderr
     assert not out.exists() and archive.exists()
+
+
+def test_T087_T095_T096_migration_evidence(tmp_path):
+    import hashlib
+    import json
+    import runpy
+
+    script = ROOT / "packs/review_migration.py"
+    review = runpy.run_path(str(script))
+    source = "portakit"
+    gates = review["GATES"]
+    receipt = tmp_path / "review.json"
+
+    def check():
+        receipt.write_text(json.dumps(doc))
+        result = subprocess.run([sys.executable, "-I", str(script), str(receipt)],
+                                capture_output=True, text=True, check=True)
+        return json.loads(result.stdout)
+
+    doc = {"source": source, "revision": "a" * 40, "evidence": {}, "outside_writes": ["profile"]}
+    assert check()["portable"] == "CONDITIONAL"
+    assert check()["retirement"] == "HOLD"
+    for key in gates:
+        raw = json.dumps({"source": source, "revision": doc["revision"], "gate": key,
+                          "result": "PASS", "reference": "fixture"}).encode()
+        (tmp_path / key).write_bytes(raw)
+        doc["evidence"][key] = hashlib.sha256(raw).hexdigest()
+    assert check()["retirement"] == "ARCHIVE_CANDIDATE"
+    for key in ("issues", "tags", "sidecars", "restore"):
+        proof = tmp_path / key
+        raw = proof.read_bytes()
+        proof.unlink()
+        assert check()["missing"] == [key]
+        proof.write_bytes(b"changed")
+        assert check()["retirement"] == "HOLD"
+        proof.write_bytes(raw)

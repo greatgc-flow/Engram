@@ -64,3 +64,15 @@ For footprint certification compare scoped pre/post observations for install, ru
 ## 3. Measurable completion
 
 No missing admitted ID, unknown owner, silent host write, implicit network fallback, unreviewed external install, orphaned critical issue, or unrecoverable active generation. Require all relevant acceptance cases plus existing Engram regressions and imported adapter suites to pass with traceable receipts before making matching support claims. A passing design audit is enough to begin RED only.
+
+## 4. Review checkpoint on 2026-12-16
+
+Scoped implementation coverage is 94/96 (97.9%). This measures the acceptance matrix only. It does not measure production readiness or authorize retirement. See the [scope of each rehearsal](README.md#scoped-evidence-on-2026-12-16). Retain manual distribution management and the separate installer cache.
+
+| Source | Decision | Independent evidence still needed |
+|---|---|---|
+| ContentFlow at 01bd1395 | HOLD | Head matches the restored tree manifest. Both signed source URLs still require the original repository. Complete the client bridge, history preservation and deployable restore proof. |
+| PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
+| Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
+
+For a local completeness check run `python -I packs/review_migration.py PATH/packet.json` separately per source. Keep the directory outside Git. Supply source, revision (full commit), outside_writes (redacted observed scopes) and evidence (gate name to SHA-256). Each sibling file named for a gate in GATES must contain JSON with matching source, revision, gate, result PASS and a nonempty reference to the independently reviewed evidence. Missing or changed receipts yield HOLD. An observed outside write downgrades portability to CONDITIONAL. Empty observations leave portability UNVERIFIED. The tool checks packet consistency only. Review the underlying evidence independently. Even a complete packet can only yield ARCHIVE_CANDIDATE. It never grants approval or performs a repository action.
