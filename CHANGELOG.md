@@ -4,6 +4,14 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
+## [Unreleased]
+
+### Changed
+
+- Peer CLIs (claude, codex, agy) are no longer auto-discovered or self-updated by `engram update`. `engram update --check` lists them under "Not checked", each marked "(manual)". Update them by hand: edit the pin in `_sys/tool-catalog.v1.json`, then run `python _sys/core/provisioner.py ensure-peer-cli NAME`. For claude and codex, edit `version` and `source.url`. For agy, edit `version`, `source.url` and `digest.value` together. An automatic codex bump had silently broken PeerHub replies.
+- Existing installs: if a peer entry in `_sys/tool-catalog.v1.json` still equals the saved defaults base, the next declaration merge adopts the manual policy. If the entry was changed locally, it keeps its old policy. The common case is a pin bumped by an earlier automatic update. Then edit these three keys by hand: claude `source.discovery_provider` = `"manual"`, codex `source.discovery_provider` = `"manual"`, agy `update.mechanism` = `"manual"`.
+- The policy switch alone does not reinstall a peer CLI. `ensure-peer-cli` treats an install as current when only `source.discovery_provider` or the `update` mechanism changed. A changed `version` or `source.url` still reinstalls.
+
 ## [3.13.2] - 2026-12-03
 
 ### Changed

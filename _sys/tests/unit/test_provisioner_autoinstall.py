@@ -410,6 +410,104 @@ class TestEnsurePeerCliNpm:
         assert (npm_global / "claude.cmd").exists()
         assert not (npm_global / "cc.cmd").exists()
 
+    @staticmethod
+    def _policy_entry(provider: str, version: str = "2.1.206",
+                      url: str = "https://registry.npmjs.org/claude-code-2.1.206.tgz") -> dict:
+        return {
+            "tool_id": "claude",
+            "enabled": True,
+            "aliases": ["claude", "cc", "ca"],
+            "version": version,
+            "source": {
+                "url": url,
+                "archive_type": "npm_peer",
+                "discovery_provider": provider,
+                "discovery_id": "@anthropic-ai/claude-code",
+            },
+            "install": {"mechanism": "npm_peer", "bin": "claude.cmd", "install_subdir": "tools/claude"},
+        }
+
+    def _install_with_npm_policy_manifest(self, tmp_path, current_entry: dict) -> Path:
+        sys_dir = _make_sys_dir(tmp_path, catalog_tools=[current_entry])
+        self._setup_npm_env(sys_dir)
+        npm_global = sys_dir / "env" / "nodejs" / "npm-global"
+        npm_global.mkdir(parents=True)
+        (npm_global / "claude.cmd").write_text("@echo off\n", encoding="utf-8")
+        manifest_dir = sys_dir / "tools" / "claude"
+        manifest_dir.mkdir(parents=True)
+        old_hash = pv._canon_hash(self._policy_entry("npm"))
+        (manifest_dir / ".install_manifest.json").write_text(
+            json.dumps({"declared_version": "2.1.206", "source_config_hash": old_hash}),
+            encoding="utf-8",
+        )
+        return sys_dir
+
+    def test_npm_peer_policy_switch_to_manual_stays_current(self, monkeypatch, tmp_path):
+        """Switching discovery_provider npm -> manual must not reinstall the same pin."""
+        sys_dir = self._install_with_npm_policy_manifest(tmp_path, self._policy_entry("manual"))
+
+        def fail_if_called(*args, **kwargs):
+            raise AssertionError("policy-only change must not invoke npm")
+
+        monkeypatch.setattr(pv.subprocess, "run", fail_if_called)
+        res = pv.ensure_peer_cli("claude", sys_dir=sys_dir)
+        assert res["status"] == "already_current"
+
+    def test_npm_peer_policy_switch_with_new_version_or_url_reinstalls(self, monkeypatch, tmp_path):
+        for idx, entry in enumerate((
+            self._policy_entry("manual", version="2.1.300"),
+            self._policy_entry("manual", url="https://registry.npmjs.org/other.tgz"),
+        )):
+            sys_dir = self._install_with_npm_policy_manifest(tmp_path / str(idx), entry)
+            calls = []
+
+            class FakeCompleted:
+                def __init__(self, stdout):
+                    self.stdout = stdout
+
+            def fake_run(argv, **kwargs):
+                calls.append(argv)
+                return FakeCompleted('"sha512-fake"' if "view" in argv else "")
+
+            monkeypatch.setattr(pv.subprocess, "run", fake_run)
+            res = pv.ensure_peer_cli("claude", sys_dir=sys_dir)
+            assert res["status"] == "success", entry
+            assert any("install" in c for c in calls), entry
+            manifest = json.loads((sys_dir / "tools" / "claude" / ".install_manifest.json").read_text(encoding="utf-8"))
+            assert manifest["source_config_hash"] == pv._canon_hash(entry)
+
+    def test_npm_peer_non_string_manifest_hash_reinstalls(self, monkeypatch, tmp_path):
+        """A malformed (unhashable) source_config_hash is a mismatch, not a TypeError."""
+        entry = self._policy_entry("manual")
+        sys_dir = self._install_with_npm_policy_manifest(tmp_path, entry)
+        manifest_path = sys_dir / "tools" / "claude" / ".install_manifest.json"
+        manifest_path.write_text(json.dumps({"declared_version": "2.1.206", "source_config_hash": ["x"]}),
+                                 encoding="utf-8")
+        calls = []
+
+        class FakeCompleted:
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return FakeCompleted('"sha512-fake"' if "view" in argv else "")
+
+        monkeypatch.setattr(pv.subprocess, "run", fake_run)
+        res = pv.ensure_peer_cli("claude", sys_dir=sys_dir)
+        assert res["status"] == "success"
+        assert any("install" in c for c in calls)
+
+    def test_policy_variant_hashes_cover_update_block(self):
+        base = {"tool_id": "agy", "version": "1", "source": {"discovery_provider": "manual"},
+                "update": {"mechanism": "manual", "bin": "agy.exe"}}
+        hashes = pv._policy_variant_hashes(base)
+        no_update = {k: v for k, v in base.items() if k != "update"}
+        assert pv._canon_hash(no_update) in hashes
+        assert pv._canon_hash({**base, "update": {"mechanism": "self_update", "bin": "agy.exe"}}) in hashes
+        assert pv._canon_hash({**base, "source": {"discovery_provider": "npm"}}) in hashes
+        assert pv._canon_hash({**base, "version": "2"}) not in hashes
+
     def test_npm_peer_without_nodejs_errors(self, tmp_path):
         sys_dir = _make_sys_dir(
             tmp_path,

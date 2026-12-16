@@ -373,6 +373,36 @@ def _canon_hash(obj: dict) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
+def _policy_variant_hashes(entry: dict) -> set[str]:
+    """Hashes of `entry` under every update-policy variant (discovery_provider
+    npm/manual; update block absent or mechanism self_update/manual).
+
+    Update policy says who may bump the pin, not what is installed, so a
+    manifest written under another policy for the same pin stays current."""
+    hashes = {_canon_hash(entry)}
+    source = entry.get("source")
+    providers = [None]
+    if isinstance(source, dict) and "discovery_provider" in source:
+        providers = ["npm", "manual"]
+    update = entry.get("update")
+    update_variants = [update]
+    if isinstance(update, dict):
+        update_variants = [None]
+        for mech in ("self_update", "manual"):
+            update_variants.append({**update, "mechanism": mech})
+    for provider in providers:
+        for upd in update_variants:
+            variant = dict(entry)
+            if provider is not None:
+                variant["source"] = {**source, "discovery_provider": provider}
+            if upd is None:
+                variant.pop("update", None)
+            else:
+                variant["update"] = upd
+            hashes.add(_canon_hash(variant))
+    return hashes
+
+
 
 # GitHub release assets 302 to a time-limited signed URL on GitHub's own
 # release-asset CDN - a different host, but still GitHub's, not a third
@@ -1214,7 +1244,8 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 old_version = manifest.get("declared_version")
                 if (not force and old_version == declared_version
-                        and manifest.get("source_config_hash") == _canon_hash(tool_entry)
+                        and isinstance(manifest.get("source_config_hash"), str)
+                        and manifest["source_config_hash"] in _policy_variant_hashes(tool_entry)
                         and peer_cmd.exists()):
                     return {"status": "already_current", "detail": "Version matches manifest"}
             except (OSError, json.JSONDecodeError):

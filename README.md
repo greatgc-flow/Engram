@@ -152,14 +152,16 @@ Exit codes and the retired verbs (each prints its replacement and exits 2) are l
 To install or update individual tools or runtimes directly:
 ```bat
 # Single component:
-engram update --only claude
-engram update --only codex
-engram update --only agy
+engram update --only nodejs
 
 # Multiple components using comma-separated names or aliases:
-engram update --only cc,cx,ag
 engram update --only nodejs,vscode
 ```
+
+Peer CLIs (claude, codex, agy) are not updated by `engram update`; `--check` lists them
+under "Not checked (manual)". To update one, edit its pin in `_sys/tool-catalog.v1.json`
+(claude, codex: `version` and `source.url`; agy: `version`, `source.url` and `digest.value`
+together), then run `python _sys/core/provisioner.py ensure-peer-cli NAME`.
 
 ## AI-to-AI collaboration → peerhub
 

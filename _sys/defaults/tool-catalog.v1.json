@@ -12,7 +12,7 @@
             "source": {
                 "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.302.tgz",
                 "archive_type": "npm_peer",
-                "discovery_provider": "npm",
+                "discovery_provider": "manual",
                 "discovery_id": "@anthropic-ai/claude-code"
             },
             "install": {
@@ -42,7 +42,7 @@
             "source": {
                 "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.163.0.tgz",
                 "archive_type": "npm_peer",
-                "discovery_provider": "npm",
+                "discovery_provider": "manual",
                 "discovery_id": "@openai/codex"
             },
             "install": {
@@ -86,7 +86,7 @@
                 "install_subdir": "tools/agy"
             },
             "update": {
-                "mechanism": "self_update",
+                "mechanism": "manual",
                 "bin": "agy.exe",
                 "argv": [
                     "update"
