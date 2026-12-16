@@ -1244,7 +1244,8 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 old_version = manifest.get("declared_version")
                 if (not force and old_version == declared_version
-                        and manifest.get("source_config_hash") in _policy_variant_hashes(tool_entry)
+                        and isinstance(manifest.get("source_config_hash"), str)
+                        and manifest["source_config_hash"] in _policy_variant_hashes(tool_entry)
                         and peer_cmd.exists()):
                     return {"status": "already_current", "detail": "Version matches manifest"}
             except (OSError, json.JSONDecodeError):

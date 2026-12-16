@@ -476,6 +476,28 @@ class TestEnsurePeerCliNpm:
             manifest = json.loads((sys_dir / "tools" / "claude" / ".install_manifest.json").read_text(encoding="utf-8"))
             assert manifest["source_config_hash"] == pv._canon_hash(entry)
 
+    def test_npm_peer_non_string_manifest_hash_reinstalls(self, monkeypatch, tmp_path):
+        """A malformed (unhashable) source_config_hash is a mismatch, not a TypeError."""
+        entry = self._policy_entry("manual")
+        sys_dir = self._install_with_npm_policy_manifest(tmp_path, entry)
+        manifest_path = sys_dir / "tools" / "claude" / ".install_manifest.json"
+        manifest_path.write_text(json.dumps({"declared_version": "2.1.206", "source_config_hash": ["x"]}),
+                                 encoding="utf-8")
+        calls = []
+
+        class FakeCompleted:
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return FakeCompleted('"sha512-fake"' if "view" in argv else "")
+
+        monkeypatch.setattr(pv.subprocess, "run", fake_run)
+        res = pv.ensure_peer_cli("claude", sys_dir=sys_dir)
+        assert res["status"] == "success"
+        assert any("install" in c for c in calls)
+
     def test_policy_variant_hashes_cover_update_block(self):
         base = {"tool_id": "agy", "version": "1", "source": {"discovery_provider": "manual"},
                 "update": {"mechanism": "manual", "bin": "agy.exe"}}
