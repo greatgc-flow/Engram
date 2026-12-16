@@ -23,6 +23,18 @@ class Stale(ValueError):
     exit_code = 5
 
 
+def _root_id(root):
+    info = root.stat()
+    return digest([str(root.resolve()), info.st_dev, info.st_ino])
+
+
+def _matches(root, intent):
+    # Preserve recovery of pre-identity journals.
+    return intent["binding"] == digest([str(root.resolve()), platform.node()]) and (
+        "root_id" not in intent or intent["root_id"] == _root_id(root)
+    )
+
+
 def _state(root):
     path = _plain(root, STATE)
     return apps_catalog.read(path) if path.exists() else {}
@@ -153,7 +165,7 @@ def observe(root, c):
             for key, row in registry.items()
             if key in SETTINGS
         },
-        "root": digest(str(root.resolve())),
+        "root": _root_id(root),
         "host": digest(platform.node()),
         "installed": installed,
         "prior": prior,
@@ -297,7 +309,7 @@ def _publish(root, old, new):
 
 def _steps(root, preflight=True):
     def check(ctx):
-        if ctx.intent["binding"] != digest([str(root.resolve()), platform.node()]):
+        if not _matches(root, ctx.intent):
             raise Stale("Review the original host and root before recovery")
         probe(ctx)
 
@@ -334,9 +346,7 @@ def recovery_steps(root, active):
     if active["kind"] != KIND:
         raise env_ops.JournalError("Not an app transaction")
     intent = active["intent"]
-    if "binding" in intent and intent["binding"] != digest(
-        [str(root.resolve()), platform.node()]
-    ):
+    if "binding" in intent and not _matches(root, intent):
         raise env_ops.JournalError("Restore the original host and root before recovery")
     return _steps(root, "binding" in intent)
 
@@ -448,6 +458,7 @@ def apply(root, envelope, approval, *, crash_after=None):
             "before": before,
             "after": after,
             "binding": digest([str(root.resolve()), platform.node()]),
+            "root_id": facts["root"],
         }
         intent["app_settings"] = {
             key: hashes

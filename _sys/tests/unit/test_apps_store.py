@@ -836,3 +836,29 @@ def test_T051_runtime_consumers(pilot, monkeypatch):
         )
     assert "other" not in str(err.value)
     assert (pilot / "python.exe").exists()
+
+
+def test_T050_resume_only_on_original_volume(pilot):
+    local(pilot)
+    with pytest.raises(env_ops.SimulatedCrash):
+        install(pilot, crash_after="apps-switch")
+    original = pilot.rename(pilot.with_name("disconnected"))
+    shutil.copytree(original, pilot)
+    with pytest.raises(env_ops.JournalError, match="root"):
+        store.recovery_steps(pilot, env_ops.active_journal(pilot))
+    pilot.rename(pilot.with_name("copy"))
+    original.rename(pilot)
+    result = env_ops.resume(pilot, lambda active: store.recovery_steps(pilot, active))
+    assert result["phase"] == "COMMITTED"
+    assert store.location(pilot, "pandoc").read_bytes() == b"first"
+
+
+def test_T086_copy_cannot_replay_approval(pilot):
+    local(pilot)
+    approved = plan(pilot)
+    original = pilot.rename(pilot.with_name("original"))
+    shutil.copytree(original, pilot)
+    with pytest.raises(store.Stale):
+        store.apply(pilot, approved, approved["digest"])
+    assert not (pilot / store.STATE).exists()
+    assert install(pilot)["status"] == "success"
