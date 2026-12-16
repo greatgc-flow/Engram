@@ -49,6 +49,23 @@ def check_url(url, redirect=False):
 class _Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         check_url(newurl, True)
+        src, dst = urlsplit(req.full_url), urlsplit(newurl)
+        mirrors = {
+            "github.com": {
+                "release-assets.githubusercontent.com": "/github-production-release-asset/",
+                "objects.githubusercontent.com": "/github-production-release-asset/",
+            },
+            "huggingface.co": {
+                "cdn-lfs.huggingface.co": "/",
+                "cas-bridge.xethub.hf.co": "/xet-bridge-us/",
+            },
+            "gitlab.com": {"storage.googleapis.com": "/gitlab-"},
+        }
+        prefix = mirrors.get(src.netloc, {}).get(dst.netloc)
+        if (src.netloc, src.path) != (dst.netloc, dst.path) and not (
+            prefix and dst.path.startswith(prefix)
+        ):
+            raise ValueError("Redirect outside approved app path")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

@@ -67,6 +67,18 @@ def _dependents(c, chosen):
     return parents
 
 
+def _line(text):
+    """Leave the final terminal column free on an 80-column display."""
+    import unicodedata
+
+    cells = 0
+    for i, ch in enumerate(text):
+        cells += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        if cells > 76:
+            return text[:i] + "..."
+    return text
+
+
 def select(c, ask=input):
     keys, chosen, query, page = sorted(c["items"]), set(), "", 0
     tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
@@ -76,18 +88,15 @@ def select(c, ask=input):
         ]
         print("Engram apps | P portable, C conditional, S system, D data, M manual")
         print("[x] selected  [+] required  |  back clears filter or exits")
-        print(
-            "Filter:",
-            query or "all",
-            "| Selected:",
-            ", ".join(sorted(chosen)) or "none",
-        )
+        summary = ", ".join(sorted(chosen)) or "none"
+        print(_line(f"Filter: {query or 'all'} | Selected: {summary}"))
         required = _dependents(c, chosen)
         rows = visible[page : page + 10]
         for n, key in enumerate(rows, 1):
             row = c["items"][key]
             mark = "x" if key in chosen else "+" if key in required else " "
-            print(f"{n:2} [{mark}] {row['route']} {key:22} {row['category']}")
+            reason = "by " + ", ".join(sorted(required[key])) if mark == "+" else row["category"]
+            print(_line(f"{n:2} [{mark}] {row['route']} {key:22} {reason}"))
         cmd = ask(
             "N toggle | ?N compare | ? tasks | /filter | n/p | enter plan | q quit > "
         ).strip()

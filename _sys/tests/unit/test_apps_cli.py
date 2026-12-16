@@ -438,3 +438,17 @@ def test_T037_local_owner_digest(tmp_path, monkeypatch, capsys):
         payload.write_bytes(b"changed")
         assert apps_cli._main(ROOT, args) == 4
         assert json.loads(capsys.readouterr().out)["status"] == "MISMATCH"
+
+
+def test_T028_korean_terminal(capsys):
+    import unicodedata
+    from core import apps_catalog, apps_cli
+
+    c = apps_catalog.load(ROOT)
+    c["items"]["notepad++"]["category"] = "편집기" * 40
+    answers = iter(["/편집", "1", "", "q"])
+    assert apps_cli.select(c, lambda _: next(answers)) == ["notepad++"]
+    screen = capsys.readouterr().out.splitlines()[-4:]
+    assert any("[x] P notepad++" in s and "편집기" in s and "..." in s for s in screen)
+    for line in screen:
+        assert sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in line) < 80

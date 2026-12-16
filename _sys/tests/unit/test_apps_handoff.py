@@ -183,3 +183,17 @@ def test_T055_T059_external(
     exe.touch()
     assert verify(3) == "UNCONFIRMED"
     assert len(calls) == 5
+
+
+def test_T064_redirect_is_scoped_to_source():
+    from urllib.request import Request
+
+    redirect = apps_artifact._Redirect()
+    req = Request("https://github.com/a/b/releases/download/v1/tool.zip")
+    for target in ("https://github.com/other/b/releases/download/v1/tool.zip",
+                   "https://huggingface.co/a/b", "https://storage.googleapis.com/other",
+                   "http://github.com/a/b/releases/download/v1/tool.zip"):
+        with pytest.raises(ValueError):
+            redirect.redirect_request(req, None, 302, "", {}, target)
+    link = "https://release-assets.githubusercontent.com/github-production-release-asset/1/file?sig=x"
+    assert redirect.redirect_request(req, None, 302, "", {}, link).full_url == link
