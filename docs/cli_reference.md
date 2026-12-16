@@ -49,7 +49,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Run media processing when ContentFlow is installed | `contentflow media --help` in an Engram terminal |
 | Check a provider when the Local AI app is installed | `engram-ai --help` in an Engram terminal |
 | Update only some tools | `engram update --only nodejs,vscode --yes` |
-| Update a peer CLI (claude, codex, agy; never updated by `engram update`) | Edit its pin in `_sys\tool-catalog.v1.json`, then `python _sys\core\provisioner.py ensure-peer-cli NAME` |
+| Update a peer CLI (claude, codex, agy; never updated by `engram update`) | Edit its pin in `_sys\tool-catalog.v1.json` (`version` and `source.url`; for agy also `digest.value`), then `python _sys\core\provisioner.py ensure-peer-cli NAME` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
 | Fix a broken Python/venv, launchers or manifest | `engram repair`, then `engram repair --apply` |
@@ -344,7 +344,7 @@ Examples:
   engram update --check
   engram update --check --without-pack
   engram update --check --without-python-versions
-  engram update --only claude,codex,agy --yes
+  engram update --only nodejs,vscode --yes
   engram update --only python --yes
   engram update --only python-versions --offline --check --json
   engram update --only python --to 3.14.8 --yes
@@ -355,6 +355,7 @@ Examples:
 Exit codes:
   0   success or nothing to do; --check completed all requested checks
   1   an apply failed, --check found an unchecked item, or packs are unresolved
+      (manual-only items such as claude, codex and agy still exit 0)
   2   usage error (unknown option or component)
   3   declined at the prompt
   10-14  managed environment codes; 11 is preflight refusal before mutation

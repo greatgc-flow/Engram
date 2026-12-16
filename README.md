@@ -159,8 +159,9 @@ engram update --only nodejs,vscode
 ```
 
 Peer CLIs (claude, codex, agy) are not updated by `engram update`; `--check` lists them
-under "Not checked (manual)". To update one, edit its version pin in
-`_sys/tool-catalog.v1.json`, then run `python _sys/core/provisioner.py ensure-peer-cli NAME`.
+under "Not checked (manual)". To update one, edit its pin in `_sys/tool-catalog.v1.json`
+(claude, codex: `version` and `source.url`; agy: `version`, `source.url` and `digest.value`
+together), then run `python _sys/core/provisioner.py ensure-peer-cli NAME`.
 
 ## AI-to-AI collaboration → peerhub
 
