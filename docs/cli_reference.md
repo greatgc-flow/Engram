@@ -500,6 +500,8 @@ Usage: engram apps [--update]
        engram apps path ID [--from DIR]
        engram apps run ID [-- ARG ...]
        engram apps check-system ID --from FILE [--json]
+       engram apps system-result ID [--exit-code N | --from FILE]
+       engram apps detach-system ID
        engram apps stage-system ID [--from FILE] [--offline]
 
 Description:
@@ -541,6 +543,7 @@ Options:
   --approve DIGEST   Exact plan approval for apply (default none).
   -h, --help, /?     Show this help (default: off).
   --from PATH        Input file, legacy root or model folder (default none).
+  --exit-code N      Record manual installer exit (default none).
   --dry-run          Review import without export (default review only).
   --json             Machine-readable output (default text).
 
@@ -560,6 +563,7 @@ Exit codes:
   4  Blocked, invalid data or failed action.
   5  Stale approval.
   6  Offline cache miss in preview.
+  9  Manual result pending, cancelled or unconfirmed.
 
 See also:
   engram pack, engram python, engram repair

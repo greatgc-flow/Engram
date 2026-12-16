@@ -197,3 +197,36 @@ def test_T064_redirect_is_scoped_to_source():
             redirect.redirect_request(req, None, 302, "", {}, target)
     link = "https://release-assets.githubusercontent.com/github-production-release-asset/1/file?sig=x"
     assert redirect.redirect_request(req, None, 302, "", {}, link).full_url == link
+
+
+@pytest.mark.parametrize("code, status", [(1602, "CANCELLED"), (3010, "REBOOT_PENDING"),
+                                          (1641, "REBOOT_PENDING"), (0, "RECHECK")])
+def test_T057_T058_T059_T061_manual_record(tmp_path, monkeypatch, capsys, code, status):
+    import json
+    import shutil
+    import subprocess
+    from core import apps_cli, apps_store
+
+    root = tmp_path / "_sys"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("launch"))
+
+    def run(*args):
+        result = apps_cli._main(root, list(args))
+        return result, json.loads(capsys.readouterr().out)["status"]
+
+    cmd = ("system-result", "espeak-ng")
+    assert run(*cmd, "--exit-code", str(code)) == (9, status)
+    assert run(*cmd) == (9, status)
+    with monkeypatch.context() as m:
+        m.setattr(apps_store.platform, "node", lambda: "new-host")
+        assert run(*cmd) == (9, "UNCONFIRMED")
+    external = tmp_path / "espeak-ng.exe"
+    assert run(*cmd, "--from", str(external)) == (9, "UNCONFIRMED")
+    external.write_bytes(b"keep")
+    monkeypatch.setattr(handoff, "check_system", lambda *args: {"status": "EXTERNAL"})
+    assert run(*cmd, "--from", str(external)) == (0, "EXTERNAL")
+    assert run(*cmd) == (9, "RECHECK")
+    assert run("detach-system", "espeak-ng") == (0, "DETACHED")
+    assert run(*cmd) == (9, "UNCONFIRMED")
+    assert external.read_bytes() == b"keep"

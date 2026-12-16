@@ -122,3 +122,48 @@ def check_system(key, variant, path):
     if not available:
         return report | {"reason": "Required feature unavailable"}
     return report | {"status": "EXTERNAL", "feature": feature[-1]}
+
+
+def system_result(root, key, *, code=None, source=None, detach=False):
+    """Keep a local manual handoff observation, never an install authorization."""
+    import json
+    import platform
+    from core import apps_store
+    from core.apps_plan import digest
+
+    variant = candidates(apps_catalog.load(root)).get(key)
+    if not variant:
+        raise ValueError("Expected a pinned system product")
+    path = _plain(root, f"data/state/apps/system/{key}.json")
+    binding = digest([apps_store._root_id(root), platform.node(), variant])
+    if not detach and code is None and source is None:
+        saved = apps_catalog.read(path) if path.is_file() else {}
+        status = "UNCONFIRMED"
+        if saved.get("binding") == binding and saved.get("status") in (
+            "RECHECK", "CANCELLED", "REBOOT_PENDING"
+        ):
+            status = saved["status"]
+        return {"id": key, "status": status}
+
+    if source is not None:
+        report = check_system(key, variant, source)
+    elif not detach:
+        kind = urlsplit(variant["origin"]).path.lower().rsplit(".", 1)[-1]
+        report = {"id": key, "status": outcome(kind, code), "reported_exit": code}
+
+    _plain(root, "data/state/env-op.lock")
+    with env_lock.guard(root, env_ops.new_op_id("apps-handoff")):
+        if env_ops.active_journal(root):
+            raise ValueError("Repair pending")
+        if detach:
+            path.unlink(missing_ok=True)
+            return {"id": key, "status": "DETACHED"}
+        receipt = {"binding": binding, "status": report["status"]}
+        if source is not None and report["status"] == "EXTERNAL":
+            receipt.update(status="RECHECK", program=digest(str(source.absolute())))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            staged = Path(tmp) / "receipt"
+            staged.write_text(json.dumps(receipt), encoding="utf-8")
+            os.replace(staged, path)
+    return report

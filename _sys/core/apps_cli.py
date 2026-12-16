@@ -268,6 +268,24 @@ def _import(root, a, parser):
 
 def _main(root, args):
     parser = _parser()
+    if args[:1] in (["system-result"], ["detach-system"]):
+        from core import apps_handoff
+
+        detach = args[0] == "detach-system"
+        command = cli_help.CliParser("apps")
+        command.add_argument("key")
+        if not detach:
+            mode = command.add_mutually_exclusive_group()
+            mode.add_argument("--from", dest="source")
+            mode.add_argument("--exit-code", type=int)
+        opts = command.parse_args(args[1:])
+        report = apps_handoff.system_result(
+            root, opts.key, detach=detach,
+            code=getattr(opts, "exit_code", None),
+            source=_path(opts.source) if not detach and opts.source else None,
+        )
+        print(json.dumps(report))
+        return 0 if report["status"] in ("EXTERNAL", "DETACHED") else 9
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
