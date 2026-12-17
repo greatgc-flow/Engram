@@ -504,6 +504,7 @@ Usage: engram apps [--update]
        engram apps system-result ID [--exit-code N | --from FILE]
        engram apps detach-system ID
        engram apps stage-system ID [--from FILE] [--offline]
+       engram apps review-system ID
 
 Description:
   On Windows, init prepares pinned Python for apps only after confirmation.

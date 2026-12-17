@@ -27,6 +27,7 @@ def _parser():
             "review-portakit",
             "verify-model",
             "stage-system",
+            "review-system",
             "check-system",
             "system-result",
             "detach-system",
@@ -278,7 +279,9 @@ def _main(root, args):
     a = parser.parse_args(args)
     if a.exit_code is not None and a.action != "system-result":
         parser.error("--exit-code requires system-result")
-    if a.action in ("system-result", "detach-system", "import-settings"):
+    if a.action in ("review-system", "system-result", "detach-system", "import-settings"):
+        if a.action == "review-system" and not sys.stdin.isatty():
+            parser.error("Use review-system in an interactive Windows terminal")
         allowed = {"action", "name"}
         if a.action == "import-settings":
             allowed.update(("source", "approve"))
@@ -296,6 +299,7 @@ def _main(root, args):
 
         report = apps_handoff.system_result(
             root, a.name, detach=a.action == "detach-system",
+            review=a.action == "review-system",
             code=a.exit_code, source=_path(a.source) if a.source else None,
         )
         print(json.dumps(report))

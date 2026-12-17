@@ -234,3 +234,91 @@ def test_T057_T058_T059_T061_manual_record(tmp_path, monkeypatch, capsys, code, 
     assert run("detach-system", "espeak-ng") == (0, "DETACHED")
     assert run(*cmd) == (9, "UNCONFIRMED")
     assert external.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("action", ["cancel", "expire", "host", "bytes", "approve"])
+def test_T056_T057_interactive_review(tmp_path, monkeypatch, capsys, action):
+    import json
+    import platform
+    import shutil
+    import sys
+    from core import apps_cli, apps_store
+
+    root = tmp_path / "_sys"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    catalog = root / "defaults/apps.json"
+    doc = apps_catalog.read(catalog)
+    variant = next(v for v in doc["records"] if v["id"] == "espeak-ng")
+    src = tmp_path / "local.msi"
+    src.write_bytes(b"fixture")
+    variant.update(integrity="sha256:" + hashlib.sha256(src.read_bytes()).hexdigest(),
+                   exact_bytes=7)
+    catalog.write_text(json.dumps(doc))
+    key = "espeak-ng"
+    v = handoff.candidates(apps_catalog.load(root))[key]
+    path = handoff.stage(root, key, v, offline=True, source=src)
+    clock = [1]
+    shown = []
+    monkeypatch.setattr(handoff, "_reveal", shown.append)
+    monkeypatch.setattr(handoff, "_clock", lambda: clock[0])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def confirm(message):
+        assert v["integrity"] in message and str(path) in message
+        if action == "expire":
+            clock[0] += 600
+        if action == "host":
+            monkeypatch.setattr(platform, "node", lambda: "other-machine")
+        if action == "bytes":
+            path.write_bytes(b"changed")
+        return action != "cancel"
+
+    closed = []
+    if action == "cancel" and sys.platform == "win32":
+        # Send Cancel only to this test thread's own native review dialog.
+        import ctypes
+        import threading
+        import time
+        from ctypes import wintypes
+
+        user = ctypes.windll.user32
+        thread = threading.get_native_id()
+        title = ctypes.create_unicode_buffer(128)
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cancel(hwnd, _):
+            handle = wintypes.HWND(hwnd)
+            user.GetWindowTextW(handle, title, len(title))
+            if title.value == "Engram installer review":
+                if user.PostMessageW(handle, 0x111, 2, 0):  # WM_COMMAND, IDCANCEL
+                    closed.append(True)
+                    return False
+            return True
+
+        def dismiss():
+            for _ in range(200):
+                user.EnumThreadWindows(thread, cancel, 0)
+                if closed:
+                    return
+                time.sleep(0.05)
+
+        closer = threading.Thread(target=dismiss, daemon=True)
+        closer.start()
+    else:
+        monkeypatch.setattr(handoff, "_confirm", confirm)
+    args = ["review-system", key]
+    if action in ("expire", "host", "bytes"):
+        with pytest.raises((apps_store.Stale, ValueError)):
+            apps_cli._main(root, args)
+    elif action == "approve":
+        assert apps_cli._main(root, args) == 9
+        assert json.loads(capsys.readouterr().out)["status"] == "AWAITING_USER"
+    else:
+        assert apps_cli._main(root, args) == 9
+        if sys.platform == "win32":
+            closer.join(2)
+            assert closed
+        capsys.readouterr()
+        assert apps_cli._main(root, ["system-result", key]) == 9
+        assert json.loads(capsys.readouterr().out)["status"] == "CANCELLED"
+    assert shown == ([path.parent] if action == "approve" else [])

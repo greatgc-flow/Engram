@@ -76,3 +76,7 @@ Scoped implementation coverage is 94/96 (97.9%). This measures the acceptance ma
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
 For a local completeness check run `python -I packs/review_migration.py PATH/packet.json` separately per source. Keep the directory outside Git. Supply source, revision (full commit), outside_writes (redacted observed scopes) and evidence (gate name to SHA-256). Each sibling file named for a gate in GATES must contain JSON with matching source, revision, gate, result PASS and a nonempty reference to the independently reviewed evidence. Missing or changed receipts yield HOLD. An observed outside write downgrades portability to CONDITIONAL. Empty observations leave portability UNVERIFIED. The tool checks packet consistency only. Review the underlying evidence independently. Even a complete packet can only yield ARCHIVE_CANDIDATE. It never grants approval or performs a repository action.
+
+### Manual review on 2026-12-17
+
+The focused suite passed 27 tests on Linux, including simulated cancellation. Windows CI exercises Cancel in the native Engram review dialog. Neither path invokes a vendor installer. Keep assisted launch disabled pending independent publisher admission and a disposable Windows installer trial. Keep repository decisions unchanged.
