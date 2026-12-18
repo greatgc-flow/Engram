@@ -67,7 +67,7 @@ No missing admitted ID, unknown owner, silent host write, implicit network fallb
 
 ## 4. Review checkpoint on 2026-12-16
 
-Scoped implementation coverage is 94/96 (97.9%). This measures the acceptance matrix only. It does not measure production readiness or authorize retirement. See the [scope of each rehearsal](README.md#scoped-evidence-on-2026-12-16). Retain manual distribution management and the separate installer cache.
+The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the acceptance matrix only. It does not measure production readiness or authorize retirement. See the [scope of each rehearsal](README.md#scoped-evidence-on-2026-12-16). Retain manual distribution management and the separate installer cache.
 
 | Source | Decision | Independent evidence still needed |
 |---|---|---|
@@ -84,3 +84,7 @@ The focused suite passed 27 tests on Linux, including simulated cancellation. Wi
 ### Offline checks on 2026-12-18
 
 Linux passed 176 app tests with two Windows skips. T038 exercises reviewed local npm archives, changed bytes and missing or conflicting lock metadata. T062 verifies that an already staged installer survives removal of its download cache and that a same-size replacement fails verification. These checks leave the manual installation boundary and the two assisted UI cases unchanged.
+
+### Installer gate on 2026-12-18
+
+The matrix now has 96/96 scoped passes. See [the Windows evidence and exclusions](README.md#installer-evidence-on-2026-12-18). Reproduce with `python -m pytest _sys/tests/unit/test_apps_handoff.py -k "one_use_review_ticket or windows_installer_cancel"` on Windows. Linux skips the native dialog. Keep production assisted launch gated on reviewed publisher identity, admission and a separate vendor trial. ContentFlow, PortaKit and local operator materials remain on HOLD.

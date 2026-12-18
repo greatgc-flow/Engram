@@ -54,8 +54,8 @@ T052,R11,W3,changed user data after activation,rollback,preserve newer user file
 T053,R12,W4,link with TBD digest or directory URL,stage,"guide only, no guessed filename or execution",PASS,_sys/tests/unit/test_apps_handoff.py
 T054,R12,W4,reviewed exact MSI,stage,cache verified bytes and issue STAGED only,PASS,_sys/tests/unit/test_apps_handoff.py
 T055,R12,W4,manual user installs outside Engram,recheck,mark external after version and feature probe,PASS,_sys/tests/unit/test_apps_handoff.py
-T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,NOT_RUN,
-T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,NOT_RUN,
+T056,R12,W4,"changed bytes, expired consent or wrong host",assist,invalidate ticket and do not launch,PASS,_sys/tests/unit/test_apps_handoff.py
+T057,R12,W4,user cancels Windows dialog,resume,report cancellation and never retry automatically,PASS,_sys/tests/unit/test_apps_handoff.py
 T058,R12,W4,MSI returns 3010 or 1641,observe,"record restart state, no automated reboot or success before reprobe",PASS,_sys/tests/unit/test_apps_handoff.py
 T059,R12,W4,installer returns zero but version absent,probe,unconfirmed and dependents blocked,PASS,_sys/tests/unit/test_apps_handoff.py
 T060,R12,W4,portable-only with system requirement,resolve,"no download or elevation, explain compatible local route",PASS,_sys/tests/unit/test_apps_plan.py

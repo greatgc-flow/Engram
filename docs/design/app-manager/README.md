@@ -149,7 +149,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 94 scoped PASS cases verified by local tests or the mirror download. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. The acceptance matrix records 96 scoped PASS cases from local checks, Windows CI and artifact comparisons. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -163,7 +163,15 @@ The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPE
 
 ### Scoped evidence on 2026-12-16
 
-The Linux app suite passed 168 tests with two Windows skips. Including the pack acquisition and sequence tests yielded 194 passes and three skips. The standalone pack suite passed 126 tests with two skips. Fresh source checkouts matched every restored ContentFlow and PortaKit file. The public parser now includes the manual exit option. Test ZIPs use fixed timestamps so a clock tick cannot change a plugin pin. T028 covers Korean cell widths in captured output. T050 simulates changing the mounted directory after a switch. T086 rejects a copied approval, changed host and unrelated manual receipt. T058–059 use reported MSI codes and probes, T061 detaches a receipt, and T064 exercises the redirect handler. T078 uses independent registration fixtures. T083 measures the test host against verified synthetic blobs. T085 combines the Korean app move test with the existing [Windows environment relocation proof](https://github.com/greatgc-flow/Engram/actions/runs/49311444015). T087, T095 and T096 exercise operator evidence packets. T056 and T057 remain NOT_RUN for assisted installer execution and vendor UI. The manual folder review added on 2026-12-17 tests changed bytes, host, expiry and cancellation separately. Its Windows test dismisses only the review dialog owned by the test thread.
+The Linux app suite passed 168 tests with two Windows skips. Including the pack acquisition and sequence tests yielded 194 passes and three skips. The standalone pack suite passed 126 tests with two skips. Fresh source checkouts matched every restored ContentFlow and PortaKit file. The public parser now includes the manual exit option. Test ZIPs use fixed timestamps so a clock tick cannot change a plugin pin. T028 covers Korean cell widths in captured output. T050 simulates changing the mounted directory after a switch. T086 rejects a copied approval, changed host and unrelated manual receipt. T058–059 use reported MSI codes and probes, T061 detaches a receipt, and T064 exercises the redirect handler. T078 uses independent registration fixtures. T083 measures the test host against verified synthetic blobs. T085 combines the Korean app move test with the existing [Windows environment relocation proof](https://github.com/greatgc-flow/Engram/actions/runs/49311444015). T087, T095 and T096 exercise operator evidence packets. At that checkpoint T056 and T057 were still open. The manual folder review added on 2026-12-17 tests changed bytes, host, expiry and cancellation separately. Its Windows test dismisses only the review dialog owned by the test thread.
+
+### Installer evidence on 2026-12-18
+
+[Windows CI on 32b626b](https://github.com/greatgc-flow/Engram/actions/runs/50281848074/job/155089858033) passed 3,172 tests including 184 app tests. Four tests were skipped and four warnings were reported.
+
+- T056 uses the folder review gate with an instrumented dispatch target. Changed bytes, expiry, a different host, copied root or different operation stop dispatch. Failed checks consume the ticket. The valid control dispatches once.
+- T057 opens a restricted Windows Installer session for a temporary MSI with no payload. The fixture clicks its own Cancel button. Windows Installer returns 1602. Passing that actual code to the manual result command yields CANCELLED on two subsequent reads without a retry.
+- These tests do not qualify vendor packages, automatic exit-code capture, elevation or signer trust. Production review opens only the containing folder. Assisted vendor execution remains disabled.
 
 ## Reproduce the checks
 
