@@ -2,6 +2,7 @@
 
 import ctypes as c
 import os
+import sys
 import threading
 import time
 import uuid
@@ -69,7 +70,7 @@ def build(path):
             f"VALUES ('Review',50,50,160,80,3,'{title}','Cancel','Cancel','Cancel')")
         sql("INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,"
             "`Attributes`,`Text`,`Control_Next`) VALUES "
-            "('Review','Cancel','PushButton',45,30,70,18,3,'Cancel','Cancel')")
+            "('Review','Cancel','PushButton',45,30,70,18,3,'Cancel fixture','Cancel')")
         sql("INSERT INTO `ControlEvent` (`Dialog_`,`Control_`,`Event`,`Argument`,"
             "`Condition`,`Ordering`) VALUES ('Review','Cancel','EndDialog','Exit','1',1)")
         check(msi.MsiDatabaseCommit(db))
@@ -82,27 +83,53 @@ def guid():
 
 
 def cancel(sent):
-    user.FindWindowW.restype = wintypes.HWND
-    for _ in range(200):
-        hwnd = wintypes.HWND(user.FindWindowW(None, title))
+    # MSI can decorate window titles. Restrict interaction to the fixture process
+    # and the unique caption of its only button.
+    callback = c.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    seen = set()
+
+    @callback
+    def inspect(handle, child):
+        hwnd = wintypes.HWND(handle)
         pid = wintypes.DWORD()
-        if hwnd and user.GetWindowThreadProcessId(hwnd, c.byref(pid)) and pid.value == os.getpid():
-            if user.PostMessageW(hwnd, 0x10, 0, 0):  # WM_CLOSE selects Control_Cancel.
+        user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        if pid.value != os.getpid():
+            return True
+        text = c.create_unicode_buffer(256)
+        kind = c.create_unicode_buffer(64)
+        user.GetWindowTextW(hwnd, text, len(text))
+        user.GetClassNameW(hwnd, kind, len(kind))
+        seen.add((kind.value, text.value))
+        if child and text.value == "Cancel fixture" and user.IsWindowEnabled(hwnd):
+            if user.PostMessageW(hwnd, 0xF5, 0, 0):  # BM_CLICK
                 sent.set()
-                return
+                return False
+        if not child:
+            user.EnumChildWindows(hwnd, inspect, 1)
+        return True
+
+    for _ in range(200):
+        user.EnumWindows(inspect, 0)
+        if sent.is_set():
+            return
         time.sleep(0.05)
+    print("Fixture windows:", sorted(seen), file=sys.stderr, flush=True)
+    os._exit(2)
 
 
 if __name__ == "__main__":
     path = Path.cwd() / "dialog.msi"
+    print("Building dialog", file=sys.stderr, flush=True)
     build(path)
     package = c.c_uint()
     msi.MsiSetInternalUI(5, None)
     # MSIOPENPACKAGEFLAGS_IGNOREMACHINESTATE restricts the session to UI-safe actions.
+    print("Opening restricted package", file=sys.stderr, flush=True)
     check(msi.MsiOpenPackageExW(str(path), 1, c.byref(package)))
     try:
         sent = threading.Event()
         threading.Thread(target=cancel, args=(sent,), daemon=True).start()
+        print("Showing dialog", file=sys.stderr, flush=True)
         result = msi.MsiDoActionW(package, "Review")
         if not sent.wait(1):
             raise RuntimeError(f"Dialog not observed, action returned {result}")

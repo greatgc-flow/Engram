@@ -378,10 +378,13 @@ def test_T057_windows_installer_cancel(tmp_path, monkeypatch, capsys):
     root = tmp_path / "_sys"
     shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
     script = Path(__file__).with_name("msi_cancel_fixture.py")
-    result = subprocess.run(
-        [sys.executable, "-I", str(script)], cwd=tmp_path, timeout=30,
-        capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", str(script)], cwd=tmp_path, timeout=30,
+            capture_output=True, text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        pytest.fail(f"MSI dialog timed out: {exc.stderr!r}")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "1602"
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("retry"))
