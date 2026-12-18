@@ -43,6 +43,7 @@ def _parser():
     source.add_argument("--exit-code", type=int)
     p.add_argument("--lock")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--include-plugins", action="store_true")
     mode = p.add_mutually_exclusive_group()
     for opt in ("update", "rollback", "remove"):
         mode.add_argument("--" + opt, action="store_true")
@@ -228,7 +229,7 @@ def _import(root, a, parser):
     if not a.source or any(
         v
         for k, v in vars(a).items()
-        if k not in ("action", "name", "source", "json", "save_profile", "dry_run")
+        if k not in ("action", "name", "source", "json", "save_profile", "dry_run", "include_plugins")
     ):
         parser.error("Use import --from DIR [--dry-run | --save-profile FILE] [--json]")
     if a.action == "path":
@@ -247,6 +248,11 @@ def _import(root, a, parser):
         parser.error("Use --dry-run or --save-profile FILE")
     source = _path(a.source)
     rows = apps_import.inspect(root, source)
+    plugins = {
+        key: state
+        for row in rows if row["selectable"]
+        for key, state in row.get("plugins", {}).items()
+    }
     if a.json:
         print(json.dumps(rows))
     else:
@@ -263,14 +269,22 @@ def _import(root, a, parser):
                 row["owner"],
                 "selectable" if row["selectable"] else "review",
             )
+        for key, state in plugins.items():
+            print("  Plugin", key, state)
+        if "DETECTED" in plugins.values() and not a.include_plugins:
+            print("Use --include-plugins with --save-profile to select detected IDs.")
     if a.save_profile:
         output = _path(a.save_profile)
         if output.resolve().is_relative_to(source.resolve()):
             raise ValueError("Save the selection outside the original tree")
         chosen = [row["id"] for row in rows if row["selectable"]]
+        if a.include_plugins:
+            chosen.extend(key for key, state in plugins.items() if state == "DETECTED")
         if not chosen:
             raise ValueError("No matching file selections")
         _save_selection(output, apps_plan.intent(chosen))
+    if a.include_plugins and "REVIEW" in plugins.values():
+        return 3
     return 3 if any(not row["selectable"] for row in rows) else 0
 
 
@@ -279,6 +293,8 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.include_plugins and not (a.action == "import" and a.save_profile):
+        parser.error("--include-plugins requires import --save-profile FILE")
     if a.lock is not None and not (a.action == "check" and a.source and a.lock):
         parser.error("--lock requires check --add ID --from FILE")
     if a.exit_code is not None and a.action != "system-result":

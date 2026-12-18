@@ -69,6 +69,46 @@ def _scan_cf(source, c, only):
             yield row
 
 
+def _plugin_paths():
+    from core.apps_plan import PLUGINS
+
+    return {f"plugins/{dll[:-4]}/{dll}": key for key, dll in PLUGINS.items()}
+
+
+def _detected_plugins(folder, items, host):
+    """Detect optional selections only. Never import or load legacy binaries."""
+    marker = _plain(folder.parent, ".portakit-plugin-state.json")
+    records = _receipt(marker) if marker.exists() else {}
+    if not isinstance(records, dict):
+        raise ValueError("Invalid plugin receipts")
+    result = {}
+    for relative, key in _plugin_paths().items():
+        legacy_id = "jsontools-npp" if key == "jsontools" else key
+        selector = f"{folder.name}:{legacy_id}"
+        try:
+            path = _plain(folder, relative)
+            if not path.exists() and selector not in records:
+                continue
+            artifact.verify_plugin(path)
+            if selector in records:
+                pin = items[key]["variants"][0]
+                expected = {
+                    "hostSha256": artifact.sha(host),
+                    "sha256": artifact.sha(pin),
+                    "version": pin["pin"],
+                    "dest": relative.rsplit("/", 1)[0],
+                    "requiredFile": path.name,
+                    "fileHashes": {n: artifact.hashed(p) for n, p in _source_files(path.parent)},
+                }
+                if records[selector] != expected:
+                    raise ValueError("Plugin receipt mismatch")
+        except (OSError, ValueError):
+            result[key] = "REVIEW"
+        else:
+            result[key] = "DETECTED"
+    return result
+
+
 def inspect(root, source, only=None):
     c = apps_catalog.load(root)
     source = source.absolute()
@@ -86,6 +126,8 @@ def inspect(root, source, only=None):
                     and _plain(source, key + "/everything.exe").is_file()
                 )
                 row["state"] = "PIN_ONLY" if exists else "CHECK_LAYOUT"
+                if exists and key == apps_store.EDITOR:
+                    row["plugins"] = _detected_plugins(_plain(source, key), c["items"], v)
     else:
         rows = list(_scan_cf(source, c, only))
     if not rows:
@@ -158,15 +200,12 @@ def _source_files(folder, prefix=""):
 
 
 def _compare_files(root, key, folder, managed, contentflow):
-    from core.apps_plan import PLUGINS
-
     target = apps_store._directory(root, key, managed)
     apps_store._verify(target, managed)
     settings = {n.casefold(): n for n in apps_store.SETTINGS.get(key, ())}
-    addons = {
-        f"plugins/{dll[:-4]}/{dll}".casefold(): name
-        for name, dll in PLUGINS.items()
-    } if key == apps_store.EDITOR else {}
+    addons = {}
+    if key == apps_store.EDITOR:
+        addons = {path.casefold(): name for path, name in _plugin_paths().items()}
     counts = dict(MATCH=0, CHANGED=0, MISSING=0, UNTRACKED=0)
     report = {"counts": counts, "settings": {}, "addons": {}}
     members = {name.casefold(): value for name, value in managed["members"].items()}

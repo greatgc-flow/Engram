@@ -495,7 +495,8 @@ Usage: engram apps [--update]
        engram apps plan --add ID [--update | --rollback | --remove]
        engram apps apply --plan FILE --approve DIGEST
        engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
-       engram apps import --from DIR [--dry-run | --save-profile FILE] [--json]
+       engram apps import --from DIR [--dry-run | --save-profile FILE]
+                          [--include-plugins] [--json]
        engram apps compare --from DIR [--json]
        engram apps import-settings ID --from DIR [--approve DIGEST]
        engram apps cache ID --from FILE
@@ -551,6 +552,7 @@ Options:
   --lock FILE        Reviewed npm lock for local peer check (default none).
   --exit-code N      Record manual installer exit (default none).
   --dry-run          Review import without export (default review only).
+  --include-plugins  Save detected PortaKit plugin IDs (default off).
   --json             Machine-readable output (default text).
 
 Examples:

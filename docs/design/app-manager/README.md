@@ -76,6 +76,8 @@ engram apps plan --profile selected.json --write-plan reviewed.json
 engram apps apply --plan reviewed.json --approve DIGEST
 ```
 
+For PortaKit, preview the detected Notepad++ plugins first. To include ComparePlus and JsonTools in the selection, run `engram apps import --from D:\Portable --save-profile selected.json --include-plugins` before planning. Without this flag the editor selection omits plugins. DETECTED means the expected x64 exports are present. Where individual installation records exist, their pins and file hashes must also match. Bundle installs may lack individual records. Detection does not authenticate legacy DLLs. Engram installs catalog packages only. Exit 3 with the flag means review the partial selection before continuing.
+
 After installing the selection, close both copies. Run these checks separately for the two source roots.
 
 ```bat

@@ -92,3 +92,9 @@ The matrix now has 96/96 scoped passes. See [the Windows evidence and exclusions
 ### Installed file comparison on 2026-12-18
 
 Use the [migration comparison](README.md#bring-an-existing-selection-into-engram) after installing and after transferring settings. The focused Linux rehearsal covers ContentFlow program bytes, Notepad++ settings and ComparePlus, extra plugin files, WinMerge scripts and Everything data. Synthetic fixtures preserve the legacy copy. A successful comparison covers only files in recognized source directories. Live launcher behavior, unknown directories, release adoption and private recovery remain independent HOLD criteria.
+
+### PortaKit editor migration on 2026-12-19
+
+The opt-in profile now preserves ComparePlus and JsonTools selections. Run `python -m pytest _sys/tests/unit/test_apps_store.py -k portakit_plugin` for the bundle and individual receipt cases. Changed and missing DLLs failed before receipt checks and now require review. Linux passed 190 app tests with three Windows skips.
+
+A Linux rehearsal restored PortaKit from the recovery pack and called its recommended Notepad++ 8.7.5 install with three pinned vendor archives in a temporary root. A custom config.xml produced 270 matching files and one difference after the offline Engram profile apply. After approved settings import, compare matched all 271 files including both plugins. All 272 original files including the receipt retained their hashes and modification times. The rehearsal bypassed the Windows-only CLI lock and did not run vendor code. Live Windows use and replacement of upstream distribution remain open.

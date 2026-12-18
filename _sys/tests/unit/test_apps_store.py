@@ -488,12 +488,12 @@ def plugin_image(version=b"v1"):
     return bytes(data) + version
 
 
-def plugin_plan(root, files, op="install"):
+def plugin_plan(root, files, op="install", key="compareplus"):
     import json
 
     path = root / "defaults/apps.json"
     c = apps_catalog.read(path)
-    v = next(x for x in c["records"] if x["id"] == "compareplus")
+    v = next(x for x in c["records"] if x["id"] == key)
     data = packed(files)
     h = hashlib.sha256(data).hexdigest()
     v.update(integrity="sha256:" + h, max_bytes=8192)
@@ -502,7 +502,7 @@ def plugin_plan(root, files, op="install"):
     catalog = apps_catalog.load(root)
     body = apps_plan.resolve(
         catalog,
-        apps_plan.intent(["compareplus"], offline=True, operation=op),
+        apps_plan.intent([key], offline=True, operation=op),
         store.observe(root, catalog),
     )
     assert body["status"] == "READY"
@@ -994,3 +994,99 @@ def test_portakit_compare_preserves_source_and_reports_gaps(pilot, tmp_path, cap
     (old / "notepad++.exe").write_bytes(b"8.7.5")
     editor(pilot, "8.7.6", "update")
     assert compare(3)["status"] != "MATCH"
+
+
+@pytest.mark.parametrize("selected_ids", [("compareplus",), ("jsontools",),
+                                          ("compareplus", "jsontools")])
+def test_portakit_plugin_opt_in_roundtrip(pilot, tmp_path, capsys, selected_ids):
+    import json
+    from core import apps_cli
+
+    key = "notepad++"
+    # Prepare the reviewed host and add-on archives in the offline cache.
+    editor(pilot, "8.7.5", preview=True)
+    for addon in selected_ids:
+        dll = apps_plan.PLUGINS[addon]
+        plugin_plan(pilot, [(dll, plugin_image(addon.encode()))], key=addon)
+    v = apps_catalog.load(pilot)["items"][key]["variants"][0]
+    source = tmp_path / "기존"
+    old = source / key
+    for addon in selected_ids:
+        dll = apps_plan.PLUGINS[addon]
+        plugin = old / "plugins" / dll[:-4] / dll
+        plugin.parent.mkdir(parents=True)
+        plugin.write_bytes(plugin_image(b"legacy"))
+    (old / "notepad++.exe").write_bytes(b"legacy")
+    other = old / "plugins/other.dll"
+    other.write_bytes(b"unknown")
+    marker = source / ".portakit-state.json"
+    marker.write_text(json.dumps({key: {"version": v["pin"], "dest": key,
+                                       "sha256": v["integrity"][7:]}}))
+    original = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in source.rglob("*") if p.is_file()}
+
+    def export(name, *options):
+        profile = tmp_path / name
+        args = ["import", "--from", str(source), "--save-profile", str(profile),
+                "--json", *options]
+        assert apps_cli._main(pilot, args) == 0
+        report = json.loads(capsys.readouterr().out)[0]
+        assert report["plugins"] == dict.fromkeys(selected_ids, "DETECTED")
+        assert "legacy" not in profile.read_text() and "other.dll" not in profile.read_text()
+        return profile
+
+    plain = export("plain.json")
+    assert json.loads(plain.read_bytes())["requested"] == [key]
+    selected = export("selected.json", "--include-plugins")
+    assert json.loads(selected.read_bytes())["requested"] == [*selected_ids, key]
+    assert not (pilot / store.STATE).exists()
+    args = ["plan", "--profile", str(selected), "--offline", "--json"]
+    assert apps_cli._main(pilot, args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert [a["id"] for a in plan["body"]["actions"]] == [key, *selected_ids]
+    store.apply(pilot, plan, plan["digest"])
+    for addon in selected_ids:
+        assert store.location(pilot, addon).read_bytes() == plugin_image(addon.encode())
+    assert not (store.location(pilot, key).parent / "plugins/other.dll").exists()
+    assert all((p.stat().st_mtime_ns, p.read_bytes()) == pair for p, pair in original.items())
+
+
+@pytest.mark.parametrize("case", ["incompatible", "changed", "missing", "valid"])
+def test_portakit_plugin_receipt_review(pilot, tmp_path, capsys, case):
+    import json
+    from core import apps_cli
+
+    key = "notepad++"
+    v = apps_catalog.load(pilot)["items"][key]["variants"][0]
+    folder = tmp_path / "legacy"
+    old = folder / key
+    addon = old / "plugins/JsonTools/JsonTools.dll"
+    addon.parent.mkdir(parents=True)
+    if case == "incompatible":
+        addon.write_bytes(b"not a supported plugin")
+    else:
+        pin = apps_catalog.load(pilot)["items"]["jsontools"]["variants"][0]
+        addon.write_bytes(plugin_image(b"legacy"))
+        record = dict(hostSha256=v["integrity"][7:], sha256=pin["integrity"][7:],
+                      version=pin["pin"], dest="plugins/JsonTools", requiredFile=addon.name,
+                      fileHashes={addon.name: hashlib.sha256(addon.read_bytes()).hexdigest()})
+        (folder / ".portakit-plugin-state.json").write_text(json.dumps({
+            "notepad++:jsontools-npp": record
+        }))
+        if case == "changed":
+            addon.write_bytes(plugin_image(b"changed"))
+        elif case == "missing":
+            addon.unlink()
+    (old / "notepad++.exe").write_bytes(b"external")
+    (folder / ".portakit-state.json").write_text(json.dumps({
+        key: {"version": v["pin"], "dest": key, "sha256": v["integrity"][7:]}
+    }))
+    profile = tmp_path / "selection.json"
+    args = ["import", "--from", str(folder), "--include-plugins",
+            "--save-profile", str(profile), "--json"]
+    if case == "valid":
+        assert apps_cli._main(pilot, args) == 0
+        assert json.loads(profile.read_bytes())["requested"] == ["jsontools", key]
+        return
+    assert apps_cli._main(pilot, args) == 3
+    assert json.loads(capsys.readouterr().out)[0]["plugins"] == {"jsontools": "REVIEW"}
+    assert json.loads(profile.read_bytes())["requested"] == [key]
