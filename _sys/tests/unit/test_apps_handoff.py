@@ -1,3 +1,4 @@
+import sys
 import hashlib
 from pathlib import Path
 
@@ -322,3 +323,69 @@ def test_T056_T057_interactive_review(tmp_path, monkeypatch, capsys, action):
         assert apps_cli._main(root, ["system-result", key]) == 9
         assert json.loads(capsys.readouterr().out)["status"] == "CANCELLED"
     assert shown == ([path.parent] if action == "approve" else [])
+
+
+@pytest.mark.parametrize("change", ["bytes", "expiry", "host", "copy", "purpose", "valid"])
+def test_T056_one_use_review_ticket(tmp_path, monkeypatch, change):
+    import platform
+    import shutil
+    from core import apps_store
+
+    root = tmp_path / "_sys"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    key = "espeak-ng"
+    variant = handoff.candidates(apps_catalog.load(root))[key]
+    source = tmp_path / "dummy.msi"
+    source.write_bytes(b"fixture")
+    variant.update(integrity="sha256:" + hashlib.sha256(b"fixture").hexdigest(), exact_bytes=7)
+    path = handoff.stage(root, key, variant, source=source, offline=True)
+    clock = [1]
+    monkeypatch.setattr(handoff, "_clock", lambda: clock[0])
+    ticket = handoff._ReviewTicket(root, key, variant, "assist")
+    launches = []
+
+    def dispatch():
+        action = "reveal" if change == "purpose" else "assist"
+        launches.append(ticket.consume(root, key, variant, action))
+
+    if change == "bytes":
+        path.write_bytes(b"changed")
+    elif change == "expiry":
+        clock[0] += 600
+    elif change == "host":
+        monkeypatch.setattr(platform, "node", lambda: "replacement-host")
+    elif change == "copy":
+        root = shutil.copytree(root, tmp_path / "copy")
+    if change == "valid":
+        dispatch()
+        assert launches == [path]
+    else:
+        with pytest.raises(ValueError):
+            dispatch()
+        assert not launches
+    with pytest.raises(apps_store.Stale, match="consumed"):
+        dispatch()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Installer UI")
+def test_T057_windows_installer_cancel(tmp_path, monkeypatch, capsys):
+    import json
+    import shutil
+    import subprocess
+    import sys
+    from core import apps_cli
+
+    root = tmp_path / "_sys"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    script = Path(__file__).with_name("msi_cancel_fixture.py")
+    result = subprocess.run(
+        [sys.executable, "-I", str(script)], cwd=tmp_path, timeout=30,
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "1602"
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("retry"))
+    args = ["system-result", "espeak-ng"]
+    for extra in (["--exit-code", result.stdout.strip()], [], []):
+        assert apps_cli._main(root, args + extra) == 9
+        assert json.loads(capsys.readouterr().out)["status"] == "CANCELLED"

@@ -1,6 +1,7 @@
 """Download or import a pinned installer for manual review. Never run it."""
 
 import os
+import platform
 import shutil
 import tempfile
 from time import monotonic as _clock
@@ -129,10 +130,39 @@ def check_system(key, variant, path):
     return report | {"status": "EXTERNAL", "feature": feature[-1]}
 
 
+class _ReviewTicket:
+    """A process-local decision for exactly one operation and pinned artifact."""
+
+    @staticmethod
+    def _binding(root, key, variant, purpose):
+        from core import apps_store
+        from core.apps_plan import digest
+
+        return digest([apps_store._root_id(root), platform.node(), os.getpid(),
+                       key, variant, purpose])
+
+    def __init__(self, root, key, variant, purpose):
+        self.binding = self._binding(root, key, variant, purpose)
+        self.deadline = _clock() + 600
+
+    def consume(self, root, key, variant, purpose):
+        from core import apps_store
+
+        binding, self.binding = self.binding, None
+        if binding is None:
+            raise apps_store.Stale("Review already consumed")
+        if self._binding(root, key, variant, purpose) != binding:
+            raise apps_store.Stale("Review context changed")
+        target = _installer_path(root, key, variant)
+        artifact.verify(target, variant)
+        if _clock() >= self.deadline:
+            raise apps_store.Stale("Review expired. Start a new review.")
+        return target
+
+
 def system_result(root, key, *, code=None, source=None, detach=False, review=False):
     """Keep a local manual handoff observation, never an install authorization."""
     import json
-    import platform
     from core import apps_store
     from core.apps_plan import digest
 
@@ -144,7 +174,7 @@ def system_result(root, key, *, code=None, source=None, detach=False, review=Fal
     if review:
         target = _installer_path(root, key, variant)
         artifact.verify(target, variant)
-        deadline = _clock() + 600
+        ticket = _ReviewTicket(root, key, variant, "reveal")
         approved = _confirm(
             f"{key} {variant['pin']} ({variant['exact_bytes']} bytes)\n"
             f"{target}\n{variant['origin']}\n{variant['integrity']}\n\n"
@@ -179,9 +209,7 @@ def system_result(root, key, *, code=None, source=None, detach=False, review=Fal
             if digest([apps_store._root_id(root), platform.node(), current]) != binding:
                 raise apps_store.Stale("Host, root or installer changed. Review again.")
             if approved:
-                artifact.verify(_installer_path(root, key, current), current)
-                if _clock() >= deadline:
-                    raise apps_store.Stale("Review expired. Start a new review.")
+                target = ticket.consume(root, key, current, "reveal")
         receipt = {"binding": binding, "status": report["status"]}
         if source is not None and report["status"] == "EXTERNAL":
             receipt.update(status="RECHECK", program=digest(str(source.absolute())))
