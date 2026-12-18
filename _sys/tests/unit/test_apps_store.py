@@ -588,6 +588,18 @@ def test_T045_conditional_settings(pilot, key, exe, names):
     old = change("install", "1")
     for name in names:
         (old / name).write_bytes(name.encode())
+    from core import apps_import
+
+    source = pilot.parent / "legacy"
+    shutil.copytree(old, source / key)
+    v = apps_catalog.load(pilot)["items"][key]["variants"][0]
+    receipt = {key: {"version": v["pin"], "dest": key, "sha256": v["integrity"][7:]}}
+    (source / ".portakit-state.json").write_text(json.dumps(receipt))
+    report = apps_import.compare(pilot, source)[0]
+    assert report["status"] == "MATCH"
+    assert report["settings"] == dict.fromkeys(names, "MATCH")
+    (source / key / names[-1]).write_bytes(b"edited")
+    assert apps_import.compare(pilot, source)[0]["settings"][names[-1]] == "CHANGED"
     new = change("update", "2")
     for name in names:
         assert (new / name).read_bytes() == name.encode()
@@ -649,6 +661,8 @@ def test_T069_T036_contentflow_import_and_update(pilot, tmp_path, capsys):
     rows = json.loads(capsys.readouterr().out)
     assert rows[0]["state"] == "MATCH" and rows[0]["owner"] == "external"
     assert not (pilot / store.STATE).exists()
+    assert command("compare", "--from", str(old), "--json") == 3
+    assert json.loads(capsys.readouterr().out)[0]["status"] == "NOT_INSTALLED"
     assert command("path", "pandoc", "--from", str(old)) == 0
     assert Path(capsys.readouterr().out.strip()) == binary
     assert command("import", "--from", str(old), "--save-profile", str(profile)) == 0
@@ -659,6 +673,10 @@ def test_T069_T036_contentflow_import_and_update(pilot, tmp_path, capsys):
     capsys.readouterr()
     assert command("import", "--from", str(old), "--json") == 0
     assert json.loads(capsys.readouterr().out)[0]["owner"] == "engram"
+    assert command("compare", "--from", str(old), "--json") == 0
+    assert json.loads(capsys.readouterr().out)[0]["counts"]["MATCH"] == 1
+    assert command("compare", "--from", str(old)) == 0
+    assert "MATCH" in capsys.readouterr().out
     local(pilot, b"upgrade", pin="2")
     install(pilot, "update")
     assert store.location(pilot, "pandoc").read_bytes() == b"upgrade"
@@ -924,3 +942,55 @@ def test_T062_offline_reuses_staged_installer_without_download_cache(pilot, tmp_
     staged.write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest"):
         apps_handoff.stage(pilot, "espeak-ng", v, offline=True)
+
+
+def test_portakit_compare_preserves_source_and_reports_gaps(pilot, tmp_path, capsys):
+    import json
+    from core import apps_cli
+
+    managed = editor(pilot, "8.7.5")
+    key = "notepad++"
+    v = apps_catalog.load(pilot)["items"][key]["variants"][0]
+    source = tmp_path / "이전 설치"
+    old = source / key
+    old.mkdir(parents=True)
+    receipt = {key: {"version": v["pin"], "dest": key, "sha256": v["integrity"][7:]}}
+    (source / ".portakit-state.json").write_text(json.dumps(receipt))
+    (old / "notepad++.exe").write_bytes(b"8.7.5")
+    (old / "config.xml").write_bytes(b"personal")
+    (old / "session.xml").write_bytes(b"private")
+    addon = old / "plugins/ComparePlus/ComparePlus.dll"
+    addon.parent.mkdir(parents=True)
+    addon.write_bytes(plugin_image())
+    extra = old / "plugins/private-name.ini"
+    extra.write_bytes(b"secret")
+    marker = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in old.rglob("*") if p.is_file()}
+
+    def compare(rc):
+        assert apps_cli._main(pilot, ["compare", "--from", str(source), "--json"]) == rc
+        raw = capsys.readouterr().out
+        assert "private" not in raw and "secret" not in raw and str(source) not in raw
+        return json.loads(raw)[0]
+
+    row = compare(3)
+    assert row["settings"] == {"config.xml": "CHANGED", "session.xml": "MISSING"}
+    assert row["addons"] == {"compareplus": "MISSING"}
+    assert row["counts"] == {"MATCH": 1, "CHANGED": 1, "MISSING": 3, "UNTRACKED": 0}
+    token = store.import_settings(pilot, key, old, None)["digest"]
+    store.import_settings(pilot, key, old, token)
+    plan = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])
+    store.apply(pilot, plan, plan["digest"])
+    row = compare(3)
+    assert row["counts"]["MISSING"] == 1 and row["addons"]["compareplus"] == "MATCH"
+    active = store.location(pilot, key).parent
+    shutil.copyfile(extra, active / "plugins" / extra.name)
+    assert compare(3)["counts"]["UNTRACKED"] == 1
+    assert all((p.stat().st_mtime_ns, p.read_bytes()) == pair for p, pair in marker.items())
+    assert (managed / "config.xml").read_bytes() == b"factory"
+    extra.unlink()
+    assert compare(0)["status"] == "MATCH"
+    (old / "notepad++.exe").write_bytes(b"different")
+    assert compare(3)["counts"]["CHANGED"] == 1
+    (old / "notepad++.exe").write_bytes(b"8.7.5")
+    editor(pilot, "8.7.6", "update")
+    assert compare(3)["status"] != "MATCH"

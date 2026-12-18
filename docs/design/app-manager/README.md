@@ -76,6 +76,17 @@ engram apps plan --profile selected.json --write-plan reviewed.json
 engram apps apply --plan reviewed.json --approve DIGEST
 ```
 
+After installing the selection, close both copies. Run these checks separately for the two source roots.
+
+```bat
+engram apps compare --from D:\Portable
+engram apps compare --from D:\ContentFlow\tools --json
+```
+
+Compare reads receipt-backed selections and verifies each managed generation. For every source file under an eligible tool directory it checks the same relative path and SHA-256. It skips the ContentFlow receipt itself. Review the counts for MISSING, CHANGED or UNTRACKED files. An untracked copy lacks a managed inventory entry and is outside the settings allowlist. Only known settings and the two supported Notepad++ plugins get individual labels. Extra filenames and file contents stay out of the report.
+
+For settings differences, preview `engram apps import-settings notepad++ --from D:\Portable\notepad++` or the corresponding application. For missing supported plugins, preview `engram apps plan --add compareplus` or `--add jsontools`. Review other files manually. Rerun compare after applying reviewed changes. Exit 3 indicates outstanding review, including different pins or external owners. Exit 0 covers source files in the reported directories only. It excludes destination-only files, unreceipted tools, registry state and live plugin behavior. Keep the original installation.
+
 Save the profile outside the source folder. Replace DIGEST with the reviewed plan digest. The profile contains matching file IDs and selection options only. It creates no permanent host path binding. ContentFlow MATCH checks the current pin and receipt inventory against local bytes. For ZIPs the receipt cannot authenticate the original archive. PortaKit PIN_ONLY checks the package pin and expected file location. REVIEW_VARIANT and other unresolved rows require manual review. Exit 3 can accompany an exported partial selection. No automatic conversion of fd, jq or yq is performed.
 
 Use `engram apps plan --update --add jq --from D:\Portable` for an explicit comparison of the PortaKit 1.7.1 receipt and the shipped jq-1.8.2 candidate. This is an owner handoff (exit 3). Run `engram update --check` and review the core update separately. Verify the selected executable with `where.exe jq` and `jq --version` before retiring old paths. No PATH change or adoption occurs. The fd ABI and yq layout differences remain manual.

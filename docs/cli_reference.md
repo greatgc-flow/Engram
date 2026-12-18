@@ -496,6 +496,7 @@ Usage: engram apps [--update]
        engram apps apply --plan FILE --approve DIGEST
        engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
        engram apps import --from DIR [--dry-run | --save-profile FILE] [--json]
+       engram apps compare --from DIR [--json]
        engram apps import-settings ID --from DIR [--approve DIGEST]
        engram apps cache ID --from FILE
        engram apps path ID [--from DIR]
@@ -515,6 +516,8 @@ Description:
   plan in the menu. A plan command never installs anything. Only supported
   files and pinned Notepad++ plugins can be applied. Close the editor first.
   Import reads legacy tool receipts and can export matching app IDs.
+  Compare checks source files against verified managed copies. Exit 3
+  means review is needed. Close both copies before comparing.
   Plan with --from compares the reviewed PortaKit jq transition only.
   Check with --from verifies a core or peer download without installing it.
   For a saved profile, --choose GROUP prompts for a replacement in a TTY.

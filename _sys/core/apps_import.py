@@ -142,3 +142,81 @@ def reviewed_transition(c, source, key):
             "No approved transition. Review the original owner and layout."
         )
     return {key: old["pin"]}
+
+
+def _source_files(folder, prefix=""):
+    """Walk only real directories. A link or unreadable subtree must stop review."""
+    for child in sorted(_plain(folder, prefix).iterdir()):
+        name = prefix + child.name
+        path = _plain(folder, name)
+        if path.is_dir():
+            yield from _source_files(folder, name + "/")
+        elif path.is_file():
+            yield name, path
+        else:
+            raise ValueError("Unsupported entry in source tree")
+
+
+def _compare_files(root, key, folder, managed, contentflow):
+    from core.apps_plan import PLUGINS
+
+    target = apps_store._directory(root, key, managed)
+    apps_store._verify(target, managed)
+    settings = {n.casefold(): n for n in apps_store.SETTINGS.get(key, ())}
+    addons = {
+        f"plugins/{dll[:-4]}/{dll}".casefold(): name
+        for name, dll in PLUGINS.items()
+    } if key == apps_store.EDITOR else {}
+    counts = dict(MATCH=0, CHANGED=0, MISSING=0, UNTRACKED=0)
+    report = {"counts": counts, "settings": {}, "addons": {}}
+    members = {name.casefold(): value for name, value in managed["members"].items()}
+    for name, source in _source_files(folder):
+        if contentflow and name == ".contentflow-tool.json":
+            continue
+        normalized = name.casefold()
+        setting = settings.get(normalized)
+        dest = _plain(target, setting or name)
+        if not dest.is_file():
+            state = "MISSING"
+        elif setting:
+            state = "MATCH" if artifact.hashed(source) == artifact.hashed(dest) else "CHANGED"
+        elif normalized not in members:
+            state = "UNTRACKED"
+        else:
+            state = "MATCH" if artifact.hashed(source) == members[normalized] else "CHANGED"
+        counts[state] += 1
+        if setting:
+            report["settings"][setting] = state
+        if normalized in addons:
+            report["addons"][addons[normalized]] = state
+    complete = counts["MATCH"] and counts["MATCH"] == sum(counts.values())
+    return report | {"status": "MATCH" if complete else "REVIEW"}
+
+
+def compare(root, source):
+    """Compare source files to the verified active generation without adopting it."""
+    from core import env_ops
+
+    if env_ops.active_journal(root):
+        raise ValueError("Repair pending")
+    rows = inspect(root, source)
+    active = apps_store._state(root)
+    result = []
+    for row in rows:
+        key = row["id"]
+        report = {"id": key, "status": row["state"]}
+        if row["selectable"]:
+            if key not in active:
+                report["status"] = "NOT_INSTALLED"
+            else:
+                contentflow = row["state"] == "MATCH"
+                folder = _plain(source, key)
+                if contentflow:
+                    folder = _plain(folder, row["legacy"])
+                report.update(_compare_files(root, key, folder, active[key], contentflow))
+        elif row["state"] in ("MATCH", "PIN_ONLY"):
+            report["status"] = "EXTERNAL_OWNER"
+        result.append(report)
+    if env_ops.active_journal(root) or apps_store._state(root) != active:
+        raise ValueError("Managed state changed during comparison. Retry.")
+    return result

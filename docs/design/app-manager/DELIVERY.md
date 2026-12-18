@@ -88,3 +88,7 @@ Linux passed 176 app tests with two Windows skips. T038 exercises reviewed local
 ### Installer gate on 2026-12-18
 
 The matrix now has 96/96 scoped passes. See [the Windows evidence and exclusions](README.md#installer-evidence-on-2026-12-18). Reproduce with `python -m pytest _sys/tests/unit/test_apps_handoff.py -k "one_use_review_ticket or windows_installer_cancel"` on Windows. Linux skips the native dialog. Keep production assisted launch gated on reviewed publisher identity, admission and a separate vendor trial. ContentFlow, PortaKit and local operator materials remain on HOLD.
+
+### Installed file comparison on 2026-12-18
+
+Use the [migration comparison](README.md#bring-an-existing-selection-into-engram) after installing and after transferring settings. The focused Linux rehearsal covers ContentFlow program bytes, Notepad++ settings and ComparePlus, extra plugin files, WinMerge scripts and Everything data. Synthetic fixtures preserve the legacy copy. A successful comparison covers only files in recognized source directories. Live launcher behavior, unknown directories, release adoption and private recovery remain independent HOLD criteria.
