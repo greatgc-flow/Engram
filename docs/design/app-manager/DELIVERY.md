@@ -80,3 +80,7 @@ For a local completeness check run `python -I packs/review_migration.py PATH/pac
 ### Manual review on 2026-12-17
 
 The focused suite passed 27 tests on Linux, including simulated cancellation. Windows CI exercises Cancel in the native Engram review dialog. Neither path invokes a vendor installer. Keep assisted launch disabled pending independent publisher admission and a disposable Windows installer trial. Keep repository decisions unchanged.
+
+### Offline checks on 2026-12-18
+
+Linux passed 176 app tests with two Windows skips. T038 exercises reviewed local npm archives, changed bytes and missing or conflicting lock metadata. T062 verifies that an already staged installer survives removal of its download cache and that a same-size replacement fails verification. These checks leave the manual installation boundary and the two assisted UI cases unchanged.

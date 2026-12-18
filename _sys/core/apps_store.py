@@ -147,10 +147,16 @@ def observe(root, c):
                         }
                     ),
                 }
+    from core import apps_handoff
+
     installers = []
+    staged = []
     for item in c["items"].values():
         v = item["variants"][0]
         if item["owner"] == "handoff" and apps_catalog.installer_pin(v):
+            target = apps_handoff._installer_path(root, item["id"], v)
+            if target.is_file() and target.stat().st_size == v["exact_bytes"]:
+                staged.append(digest(v))
             path = artifact.cached_path(root, v)
             if path.is_file() and path.stat().st_size == v["exact_bytes"]:
                 installers.append(digest(v))
@@ -171,6 +177,7 @@ def observe(root, c):
         "prior": prior,
         "cached": sorted(cached),
         "installers": sorted(installers),
+        "staged_installers": sorted(staged),
         "registry": digest(registry),
         "runtimes": runtimes,
     }

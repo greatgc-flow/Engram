@@ -40,6 +40,7 @@ def _parser():
     source = p.add_mutually_exclusive_group()
     source.add_argument("--from", dest="source")
     source.add_argument("--exit-code", type=int)
+    p.add_argument("--lock")
     p.add_argument("--dry-run", action="store_true")
     mode = p.add_mutually_exclusive_group()
     for opt in ("update", "rollback", "remove"):
@@ -277,6 +278,8 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.lock is not None and not (a.action == "check" and a.source and a.lock):
+        parser.error("--lock requires check --add ID --from FILE")
     if a.exit_code is not None and a.action != "system-result":
         parser.error("--exit-code requires system-result")
     if a.action in ("review-system", "system-result", "detach-system", "import-settings"):
@@ -310,7 +313,8 @@ def _main(root, args):
             or any(
                 v
                 for k, v in vars(a).items()
-                if k not in ("action", "source", "add", "json", "update")
+                if k not in ("action", "source", "add", "json", "update", "lock")
+                and not (a.action == "check" and k == "offline")
             )
             or a.update != (a.action == "plan")
         ):
@@ -321,7 +325,9 @@ def _main(root, args):
             from core import apps_artifact
 
             item = apps_catalog.load(root)["items"][a.add[0]]
-            report = apps_artifact.check_owner_file(item, _path(a.source))
+            report = apps_artifact.check_owner_file(
+                item, _path(a.source), lock=_path(a.lock) if a.lock else None
+            )
             print(
                 json.dumps(report)
                 if a.json

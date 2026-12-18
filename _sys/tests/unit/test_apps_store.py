@@ -905,3 +905,22 @@ def test_T052_settings_import_then_update_and_move(pilot, tmp_path, capsys):
 def test_pinned_zip_fixture_does_not_embed_wall_clock():
     with zipfile.ZipFile(io.BytesIO(packed([("file", b"same")]))) as z:
         assert z.getinfo("file").date_time == (2020, 1, 1, 0, 0, 0)
+
+
+def test_T062_offline_reuses_staged_installer_without_download_cache(pilot, tmp_path):
+    from core import apps_artifact, apps_handoff
+
+    c = apps_catalog.load(pilot)
+    v = c["items"]["espeak-ng"]["variants"][0]
+    source = tmp_path / "fixture.msi"
+    source.write_bytes(b"fixture")
+    v.update(integrity="sha256:" + apps_artifact.hashed(source), exact_bytes=7)
+    staged = apps_handoff.stage(pilot, "espeak-ng", v, source=source, offline=True)
+    apps_artifact.cached_path(pilot, v).unlink()
+    request = apps_plan.intent(["espeak-ng"], offline=True)
+    body = apps_plan.resolve(c, request, store.observe(pilot, c))
+    assert body["status"] == "MANUAL_REQUIRED"
+    assert "review-system espeak-ng" in body["actions"][-1]["reason"]
+    staged.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="digest"):
+        apps_handoff.stage(pilot, "espeak-ng", v, offline=True)

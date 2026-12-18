@@ -472,3 +472,42 @@ def test_manual_exit_is_an_exclusive_public_option():
     for args in (["list"], ["detach-system", "espeak-ng"],
                  ["system-result", "espeak-ng", "--from", "file"]):
         assert cli(*args, "--exit-code", "0").returncode == 2
+
+
+def test_T038_reviewed_npm_tarball(tmp_path):
+    import base64
+    import hashlib
+    from core import apps_catalog
+
+    catalog = apps_catalog.load(ROOT)
+    payload = tmp_path / "package.tgz"
+    lock = tmp_path / "package-lock.json"
+    data = b"local package fixture"
+    sri = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+    for key, name in (("codex", "@openai/codex"), ("claude", "@anthropic-ai/claude-code")):
+        payload.write_bytes(data)
+        v = catalog["items"][key]["variants"][0]
+        entry = {"version": v["pin"], "resolved": v["origin"], "integrity": sri}
+        args = ["check", "--add", key, "--from", str(payload), "--lock", str(lock),
+                "--offline", "--json"]
+        for changes in ({"version": "0"}, {"resolved": "https://example.org/tool"},
+                        {"integrity": ""}, {}):
+            doc = {"lockfileVersion": 3, "packages": {"node_modules/" + name: entry | changes}}
+            lock.write_text(json.dumps(doc))
+            out = cli(*args)
+            assert out.returncode == (4 if changes else 0), out
+        assert json.loads(out.stdout)["status"] == "MATCH"
+        payload.write_bytes(b"changed")
+        out = cli(*args)
+        assert out.returncode == 4 and json.loads(out.stdout)["status"] == "MISMATCH"
+        assert cli("plan", "--add", key, "--lock", str(lock)).returncode == 2
+        assert cli("check", "--add", "agy", "--from", str(payload),
+                   "--lock", str(lock)).returncode == 4
+
+
+def test_T038_manual_peer_update_guides():
+    for key in ("claude", "codex", "agy"):
+        out = cli("plan", "--update", "--add", key, "--offline")
+        assert "Manual update only" in out.stdout
+        assert "engram update --check" not in out.stdout
+        assert ("--lock" in out.stdout) == (key != "agy")

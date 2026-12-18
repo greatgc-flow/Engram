@@ -494,7 +494,7 @@ Usage: engram apps [--update]
        engram apps plan --feature NAME [--choose GROUP=ID]
        engram apps plan --add ID [--update | --rollback | --remove]
        engram apps apply --plan FILE --approve DIGEST
-       engram apps check --add ID [--from FILE]
+       engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
        engram apps import --from DIR [--dry-run | --save-profile FILE] [--json]
        engram apps import-settings ID --from DIR [--approve DIGEST]
        engram apps cache ID --from FILE
@@ -545,6 +545,7 @@ Options:
   --approve DIGEST   Exact plan approval for apply (default none).
   -h, --help, /?     Show this help (default: off).
   --from PATH        Input file, legacy root or model folder (default none).
+  --lock FILE        Reviewed npm lock for local peer check (default none).
   --exit-code N      Record manual installer exit (default none).
   --dry-run          Review import without export (default review only).
   --json             Machine-readable output (default text).

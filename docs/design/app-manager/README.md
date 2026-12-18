@@ -40,7 +40,7 @@ Use `engram apps system-result espeak-ng --exit-code 3010` to record a manually 
 
 Use `engram apps check --feature compare-word --feature compare-visio` for separate COM registration checks. Missing or unknown registration blocks the affected format. A registered application still needs its own licensed document test. Plain text does not require Office.
 
-Offline plans list missing managed payloads and installer cache entries together. Installer previews check the cache path and byte count. Staging checks the full digest. Core, Python and signed packs retain separate owner checks. A failed post-switch check with a clean rollback restores the previous selection. Close open applications and replan before retrying. Removal of shared managed Python reports registered environment owners across retained builds of that series. Reuse only verified caches. Avoid running legacy online commands when offline. An interrupted file swap requires the existing repair flow. Preserve any changed user files and both generations until recovery has been checked. For local-only additions, `engram apps list --overlay FILE --json` reads a schema 1 design catalog. New entries are restricted to guidance. Keep overlays and their exports outside tracked paths.
+Offline plans list missing managed payloads and installer cache entries together. Installer previews check both the staged location and the download cache by path and size. After cache cleanup a staged installer remains available for manual review. Staging and review verify the full digest. A changed staged file stops review. Core, Python and signed packs retain separate owner checks. A failed post-switch check with a clean rollback restores the previous selection. Close open applications and replan before retrying. Removal of shared managed Python reports registered environment owners across retained builds of that series. Reuse only verified caches. Avoid running legacy online commands when offline. An interrupted file swap requires the existing repair flow. Preserve any changed user files and both generations until recovery has been checked. For local-only additions, `engram apps list --overlay FILE --json` reads a schema 1 design catalog. New entries are restricted to guidance. Keep overlays and their exports outside tracked paths.
 
 ## Moving selections and preserving state
 
@@ -80,7 +80,14 @@ Save the profile outside the source folder. Replace DIGEST with the reviewed pla
 
 Use `engram apps plan --update --add jq --from D:\Portable` for an explicit comparison of the PortaKit 1.7.1 receipt and the shipped jq-1.8.2 candidate. This is an owner handoff (exit 3). Run `engram update --check` and review the core update separately. Verify the selected executable with `where.exe jq` and `jq --version` before retiring old paths. No PATH change or adoption occurs. The fd ABI and yq layout differences remain manual.
 
-To check original core or peer downloads, use `engram apps check --add sqlite --from sqlite.zip` or `engram apps check --add agy --from agy.exe`. Verification reads the catalog algorithm and supplied bytes only. A match does not indicate installation. For npm peers, review the owner update and package integrity manually.
+To check original core or peer downloads, use `engram apps check --add sqlite --from sqlite.zip` or `engram apps check --add agy --from agy.exe`. Verification reads the catalog algorithm and supplied bytes only. A match does not indicate installation. Keep Claude, Codex and agy updates manual. Retain the prior installation and settings until the new version passes its own checks. Use the reviewed package-lock.json for the project that supplied the archive.
+
+```bat
+engram apps check --add codex --from codex.tgz --lock package-lock.json --offline
+engram apps check --add claude --from claude.tgz --lock package-lock.json --offline
+```
+
+These read-only commands match the effective catalog package, version and URL to a direct node_modules entry in a version 2 or 3 npm lock. They compare the archive against its SHA-512 integrity. A missing or mismatched pin stops verification. MATCH covers only the supplied file. It cannot establish trust in the lock itself, qualify native dependencies or prove a working install. No npm or pip subprocess runs. Recreate saved plans after upgrading this pilot.
 
 Use `engram apps path pandoc --from D:\ContentFlow\tools` to inspect the matching external entry on demand. Without `--from`, path resolves the active Engram copy. Run `engram apps cache pandoc --from D:\Downloads\pandoc.zip` with the original pinned archive to prepare an offline plan. A raw file tool such as tessdata-kor can use the original data file. The cache command verifies the digest and never activates a program. Replan with `--offline` after populating the cache.
 

@@ -112,6 +112,7 @@ def _host(root, overrides):
             "pin": tool["version"],
             "origin": tool["source"]["url"],
             "aliases": tool["aliases"],
+            "package": tool["source"].get("discovery_id"),
             "enabled": tool["enabled"],
             "format": tool["install"]["mechanism"],
             "integrity": d["algorithm"] + ":" + d["value"] if d else "",

@@ -384,10 +384,42 @@ def verify_model(stack, folder, role):
     }
 
 
-def check_owner_file(item, path):
+def _npm_digest(item, variant, lock):
+    import base64
+    from core.apps_catalog import read
+
+    package = variant.get("package")
+    if item["owner"] != "peer" or variant["format"] != "npm_peer" or not package:
+        raise ValueError("--lock is only for catalog npm peers")
+    if not lock.is_file() or lock.stat().st_size > 16 << 20:
+        raise ValueError("Expected a reviewed package-lock.json under 16 MiB")
+    doc = read(lock)
+    if not isinstance(doc, dict) or doc.get("lockfileVersion") not in (2, 3):
+        raise ValueError("Use npm lockfile version 2 or 3")
+    packages = doc.get("packages")
+    entry = packages.get("node_modules/" + package) if isinstance(packages, dict) else None
+    if (
+        not isinstance(entry, dict) or entry.get("link")
+        or entry.get("version") != variant["pin"]
+        or entry.get("resolved") != variant["origin"]
+        or not isinstance(entry.get("integrity"), str)
+        or not entry["integrity"].startswith("sha512-")
+    ):
+        raise ValueError("Expected the pinned package, version, source and SHA-512 integrity")
+    raw = base64.b64decode(entry["integrity"][7:], validate=True)
+    digest = "sha512:" + raw.hex()
+    if len(raw) != 64 or variant["integrity"] not in ("", digest):
+        raise ValueError("Invalid or conflicting npm integrity")
+    return digest
+
+
+def check_owner_file(item, path, *, lock=None):
     """Read-only check against an existing owner's declared download digest."""
     variant = item["variants"][0]
-    algorithm, _, expected = variant["integrity"].partition(":")
+    integrity = _npm_digest(item, variant, lock) if lock else variant["integrity"]
+    if not integrity and variant["format"] == "npm_peer":
+        raise ValueError("Supply --lock with a reviewed package-lock.json")
+    algorithm, _, expected = integrity.partition(":")
     if (
         item["owner"] not in ("core", "peer")
         or algorithm not in ("sha256", "sha3_256", "sha512")

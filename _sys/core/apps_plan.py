@@ -240,8 +240,11 @@ def resolve(c, request, facts):
                     "pack": f"engram pack install {key} --offline --dry-run (use --from PATH for a local ZIP)",
                     "python": "supply the matching managed Python archive",
                 }.get(owner, "offline owner check required")
-            if owner == "peer" and v["format"] == "npm_peer":
-                detail += " / review npm package integrity with the owner before any change. No automatic npm install."
+            if owner == "peer":
+                detail += f" / Manual update only. Keep the previous copy. Check with engram apps check --add {key} --from FILE"
+                if v["format"] == "npm_peer":
+                    detail += " --lock package-lock.json (reviewed npm lock)"
+                detail += ". Verify the new version before switching."
             if key in facts.get("transition", {}):
                 detail = (
                     f"PortaKit {facts['transition'][key]} -> {v['pin']}. Keep original files. Review PATH before switching. "
@@ -280,6 +283,11 @@ def resolve(c, request, facts):
                 detail = "Review the local guide and lock before installing."
         elif owner == "handoff" and not installer_pin(v):
             detail = "Manual review only. Missing installer identity or digest."
+        elif owner == "handoff" and ref in facts.get("staged_installers", []):
+            detail = (
+                f"Staged file present. Verify with engram apps review-system {key}. "
+                f"After manual installation use engram apps check-system {key} --from FILE"
+            )
         elif (
             owner == "handoff"
             and request["offline"]
