@@ -1,5 +1,7 @@
 """Prove that the public primary snapshots can be restored without legacy remotes."""
 
+import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -28,9 +30,13 @@ def test_T093_offline_sources_and_legacy_payloads(tmp_path):
     assert (out / "portakit/assets/aegis/Aegis-4.1.0-ps2.zip").read_bytes() == (
         ROOT / "packs/aegis/Aegis-4.1.0-ps2.zip"
     ).read_bytes()
-    assert (out / "ContentFlow/contentflow/tools.json").read_bytes() == (
-        ROOT / "packs/contentflow/contentflow/tools.json"
-    ).read_bytes()
+    # Preserve historical bytes independently from updated development pins.
+    name = "contentflow/tools.json"
+    manifest = json.loads((ROOT / "packs/recovery/ContentFlow.json").read_bytes())
+    raw = (out / "ContentFlow" / name).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == manifest["files"][name]["sha256"]
+    current = json.loads((ROOT / "packs/contentflow" / name).read_bytes())
+    assert {x["id"] for x in json.loads(raw)} == {x["id"] for x in current}
     assert restore(out).returncode != 0
 
 

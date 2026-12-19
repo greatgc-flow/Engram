@@ -13,8 +13,29 @@ import pytest
 from core import apps_artifact, apps_catalog, apps_plan, apps_store
 
 
-def _install(root, cache=None):
+def _legacy_catalog(root, recovered):
+    """Qualify the original pins before switching to the current catalog."""
+    tools = apps_catalog.read(recovered / "portakit/catalog.json")["tools"]
+    editor = next(x for x in tools if x["id"] == "notepad++")
+    docs = apps_catalog.read(recovered / "ContentFlow/contentflow/tools.json")
+    pandoc = next(x for x in docs if x["id"] == "pandoc")
+    old = {x["id"]: x for x in (editor, *editor["recommended"]["plugins"], pandoc)}
+    config = root / "defaults/apps.json"
+    doc = apps_catalog.read(config)
+    for item in doc["records"]:
+        if item["id"] in old:
+            source = old[item["id"]]
+            item.update(pin=source["version"], origin=source["url"],
+                        integrity="sha256:" + source["sha256"])
+            if item["id"] == "pandoc":
+                item["bins"] = source["bins"]
+    config.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _install(root, cache=None, recovered=None):
     shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    if recovered:
+        _legacy_catalog(root, recovered)
     catalog = apps_catalog.load(root)
     keys = ["notepad++", "compareplus", "jsontools", "pandoc"]
     for key in keys:
@@ -41,8 +62,6 @@ def _migrate(root, work):
     from core import apps_import
 
     recovered = work / "recovered"
-    restore = Path(__file__).resolve().parents[3] / "packs/restore_sources.py"
-    subprocess.run([sys.executable, "-I", "-B", restore, recovered], check=True, timeout=60)
     legacy = work / "legacy"
     pk, cf = legacy / "portable", legacy / "tools"
     catalog = apps_catalog.load(root)
@@ -79,9 +98,9 @@ sys.exit(portakit.main(['install', 'notepad++', '--recommended', '--root', sys.a
     assert before == _snapshot(legacy)
 
 
-def _switch(root, operation):
+def _switch(root, operation, keys=("notepad++",)):
     catalog = apps_catalog.load(root)
-    request = apps_plan.intent(["notepad++"], operation=operation, offline=True)
+    request = apps_plan.intent(keys, operation=operation, offline=True)
     body = apps_plan.resolve(catalog, request, apps_store.observe(root, catalog))
     assert body["status"] == "READY"
     assert body["actions"][0]["operation"] == operation
@@ -90,30 +109,28 @@ def _switch(root, operation):
     return apps_store.location(root, "notepad++")
 
 
-def _cycle(root, paths, archive=None):
+def _cycle(root, paths, cache=None):
     """Change only the disposable catalog. Leave the shipping editor pin intact."""
     original = paths["notepad++"]
     baseline = apps_artifact.hashed(original)
     config = root / "defaults/apps.json"
-    doc = apps_catalog.read(config)
-    item = next(row for row in doc["records"] if row["id"] == "notepad++")
-    item.update(
-        pin="8.8.9",
-        origin="https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/"
-               "v8.8.9/npp.8.8.9.portable.x64.zip",
-        integrity="sha256:4db7d6ae535eb6315e1005137344664cab341555ada9b073644bdea53070e628",
-    )
-    apps_artifact.acquire(root, item, offline=archive is not None, source=archive)
-    config.write_text(json.dumps(doc), encoding="utf-8")
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "defaults/apps.json", config)
+    catalog = apps_catalog.load(root)
+    for key in paths:
+        item = catalog["items"][key]["variants"][0]
+        source = cache / apps_artifact.sha(item) if cache else None
+        apps_artifact.acquire(root, item, offline=bool(cache), source=source)
     before = apps_store._settings(original.parent)
     assert "config.xml" in before and "stylers.xml" in before
-    updated = _switch(root, "update")
+    updated = _switch(root, "update", paths)
     assert apps_artifact.hashed(updated) != baseline
     assert apps_store._settings(updated.parent) == before
-    for key in ("compareplus", "jsontools"):
-        assert not (updated.parent / paths[key].relative_to(original.parent)).exists()
+    current = {key: apps_store.location(root, key) for key in paths}
+    assert apps_artifact.hashed(current["jsontools"]) != apps_artifact.hashed(paths["jsontools"])
     if sys.platform == "win32":
-        _exercise_editor({"notepad++": updated})
+        version = subprocess.check_output([current["pandoc"], "--version"], cwd=root, timeout=20)
+        assert version.splitlines()[0] == b"pandoc 3.15"
+        _exercise_editor(current)
     # A user edit made on the newer build must win over the previous generation.
     with (updated.parent / "stylers.xml").open("ab") as stream:
         stream.write(b"\n<!-- rollback preference -->\n")
@@ -196,7 +213,10 @@ def test_windows_vendor_launch():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()
         root = work / "이관 test" / "_sys"
-        keys = list(_install(root))
+        recovered = work / "recovered"
+        restore = Path(__file__).resolve().parents[3] / "packs/restore_sources.py"
+        subprocess.run([sys.executable, "-I", "-B", restore, recovered], check=True, timeout=60)
+        keys = list(_install(root, recovered=recovered))
         _migrate(root, work)
         moved = root.rename(work / "이동 moved")
         paths = {key: apps_store.location(moved, key) for key in keys}

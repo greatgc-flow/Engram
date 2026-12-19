@@ -999,9 +999,9 @@
     {
       "id": "notepad++",
       "source": "portakit",
-      "pin": "8.7.5",
-      "origin": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.5/npp.8.7.5.portable.x64.zip",
-      "integrity": "sha256:63e57c907ba20e3a29753810945b42528beff1c029c2f0723a2882458994ed8e",
+      "pin": "8.9.9.1",
+      "origin": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip",
+      "integrity": "sha256:cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779",
       "format": "zip",
       "preserveOnUpdate": [
         "config.xml",
@@ -1035,9 +1035,9 @@
     {
       "id": "jsontools",
       "source": "portakit",
-      "pin": "8.5",
-      "origin": "https://github.com/molsonkiko/JsonToolsNppPlugin/releases/download/v8.5/Release_x64.zip",
-      "integrity": "sha256:2b430c399e3624ba02d4d9634cd4c307535cb10eafd5b478f630de866414e32a",
+      "pin": "8.6",
+      "origin": "https://github.com/molsonkiko/JsonToolsNppPlugin/releases/download/v8.6/Release_x64.zip",
+      "integrity": "sha256:5a1aafb53df2435bc776d44006d46f79006b83f7f2e567b92e47299538e24ce8",
       "format": "plugin-zip",
       "requiredFile": "JsonTools.dll",
       "bins": [
@@ -1047,9 +1047,9 @@
     {
       "id": "winmerge",
       "source": "portakit",
-      "pin": "2.16.46",
-      "origin": "https://github.com/WinMerge/winmerge/releases/download/v2.16.46/winmerge-2.16.46-x64-exe.zip",
-      "integrity": "sha256:0cf5ceaca5d4de1e7e3b97481d9310a71bca75c2209d07d20ba412f9bc03f44a",
+      "pin": "2.16.60.2",
+      "origin": "https://github.com/WinMerge/winmerge/releases/download/v2.16.60.2/winmerge-2.16.60.2-x64-exe.zip",
+      "integrity": "sha256:efffb5e08fa0e4fa8035ea57dac811a2d23927063baa6e63998fa8b621b27934",
       "format": "zip",
       "preserveOnUpdate": [
         "WinMerge.ini"
@@ -1081,9 +1081,9 @@
     {
       "id": "ripgrep",
       "source": "portakit",
-      "pin": "15.2.0",
-      "origin": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-      "integrity": "sha256:71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
+      "pin": "16.0.0",
+      "origin": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
       "format": "zip",
       "bins": [
         "rg.exe"
@@ -1092,9 +1092,9 @@
     {
       "id": "fd",
       "source": "portakit",
-      "pin": "10.5.0",
-      "origin": "https://github.com/sharkdp/fd/releases/download/v10.5.0/fd-v10.5.0-x86_64-pc-windows-msvc.zip",
-      "integrity": "sha256:a227701b8551c35a9931d9f6da75503cf86d88e182d71fb849a70864c5d57cd7",
+      "pin": "10.5.2",
+      "origin": "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6",
       "format": "zip",
       "bins": [
         "fd.exe"
@@ -1103,9 +1103,9 @@
     {
       "id": "fzf",
       "source": "portakit",
-      "pin": "0.74.5",
-      "origin": "https://github.com/junegunn/fzf/releases/download/v0.74.5/fzf-0.74.5-windows_amd64.zip",
-      "integrity": "sha256:01f854ec8b9b47c99a7d78023638f7d2056cfb0af56b72dabd112032eed3993e",
+      "pin": "0.76.0",
+      "origin": "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-windows_amd64.zip",
+      "integrity": "sha256:5d6a8aa923a912ca29e06e954387f7fae12db33e65d8b3600e370c2657763c42",
       "format": "zip",
       "bins": [
         "fzf.exe"
@@ -1114,9 +1114,9 @@
     {
       "id": "bat",
       "source": "portakit",
-      "pin": "0.26.1",
-      "origin": "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-pc-windows-msvc.zip",
-      "integrity": "sha256:0f729b4b6f5f28d395c641eacc2e9ff68d0096b85aa0eec344aa62425144b69b",
+      "pin": "0.27.0",
+      "origin": "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:3c0b0a9765bd4679de82a1f2772c522025eea5a1de5f7b97c6fa119c25721b1b",
       "format": "zip",
       "bins": [
         "bat.exe"
@@ -1136,9 +1136,9 @@
     {
       "id": "yq",
       "source": "portakit",
-      "pin": "4.54.1",
-      "origin": "https://github.com/mikefarah/yq/releases/download/v4.54.1/yq_windows_amd64.zip",
-      "integrity": "sha256:c2fb1234e58a3b80e358a0a8baeaf7ec51bfa698bbe40e2fcab0ed37d590c107",
+      "pin": "4.55.1",
+      "origin": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_windows_amd64.zip",
+      "integrity": "sha256:2f83d888e1d1338d45e962b48e9e96c89d38a697d13e9f9c433868f1972e77cd",
       "format": "zip",
       "bins": [
         "yq_windows_amd64.exe"
@@ -1147,9 +1147,9 @@
     {
       "id": "delta",
       "source": "portakit",
-      "pin": "0.20.1",
-      "origin": "https://github.com/dandavison/delta/releases/download/0.20.1/delta-0.20.1-x86_64-pc-windows-msvc.zip",
-      "integrity": "sha256:c9af7484b33f1dbc1312a892fc7d5753a6d3365140a4000d49e575a2de742c25",
+      "pin": "0.25.0",
+      "origin": "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:5f5a533507d1e201eff1653a08201a7abd2b04d7467cbf28531bca7520457dac",
       "format": "zip",
       "bins": [
         "delta.exe"
@@ -1169,9 +1169,9 @@
     {
       "id": "7zr",
       "source": "portakit",
-      "pin": "26.04",
-      "origin": "https://github.com/ip7z/7zip/releases/download/26.04/7zr.exe",
-      "integrity": "sha256:256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282",
+      "pin": "26.06",
+      "origin": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+      "integrity": "sha256:e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc",
       "format": "exe",
       "bins": [
         "7zr.exe"
@@ -1207,9 +1207,9 @@
     {
       "id": "miller",
       "source": "portakit",
-      "pin": "6.22.0",
-      "origin": "https://github.com/johnkerl/miller/releases/download/v6.22.0/miller-6.22.0-windows-amd64.zip",
-      "integrity": "sha256:a8b7f5fe321528d181c771948f631115b9c17a8ebdf1c5809de835349a9dd304",
+      "pin": "6.24.0",
+      "origin": "https://github.com/johnkerl/miller/releases/download/v6.24.0/miller-6.24.0-windows-amd64.zip",
+      "integrity": "sha256:c3f4bfc178b0263dc4cdb4d7da1cf605a16e0ee29b4b0efbce4f459101e5d189",
       "format": "zip",
       "bins": [
         "mlr.exe"
@@ -1218,9 +1218,9 @@
     {
       "id": "dasel",
       "source": "portakit",
-      "pin": "3.11.2",
-      "origin": "https://github.com/TomWright/dasel/releases/download/v3.11.2/dasel_windows_amd64.exe",
-      "integrity": "sha256:7f37a5aba88c702884edca3bcf2ad0a67b3f2533cbfbf1f6bc414e25e2fe1d24",
+      "pin": "3.12.1",
+      "origin": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_windows_amd64.exe",
+      "integrity": "sha256:29d73c87bec630fe3188309f043e022d3a1dcb5e282609a1f5727b57f36f2c5a",
       "format": "exe",
       "bins": [
         "dasel.exe"
@@ -1229,9 +1229,9 @@
     {
       "id": "7zip",
       "source": "portakit",
-      "pin": "26.04",
-      "origin": "https://github.com/ip7z/7zip/releases/download/26.04/7z2604-x64.exe",
-      "integrity": "sha256:d54bf805f9f3704d1e8db2fa3498ae7ef2df0312b40b558e7c71c734430a665d",
+      "pin": "26.06",
+      "origin": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+      "integrity": "sha256:9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
       "format": "sfx7z",
       "bins": [
         "7zFM.exe"
@@ -1396,12 +1396,12 @@
     {
       "id": "pandoc",
       "source": "ContentFlow",
-      "pin": "3.14",
-      "origin": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip",
-      "integrity": "sha256:0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b",
+      "pin": "3.15",
+      "origin": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip",
+      "integrity": "sha256:e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247",
       "format": "zip",
       "bins": [
-        "pandoc-3.14/pandoc.exe"
+        "pandoc-3.15/pandoc.exe"
       ],
       "license": "GPL-2.0-or-later",
       "max_bytes": 67108864
@@ -1409,12 +1409,12 @@
     {
       "id": "graphviz",
       "source": "ContentFlow",
-      "pin": "16.1.2",
-      "origin": "https://gitlab.com/api/v4/projects/4207231/packages/generic/graphviz-releases/16.1.2/windows_10_cmake_Release_Graphviz-16.1.2-win64.zip",
-      "integrity": "sha256:0924501672e796e05d3b6dd402d518e352ed28e9329dc668f40ce52357aa9f4b",
+      "pin": "16.1.3",
+      "origin": "https://gitlab.com/api/v4/projects/4207231/packages/generic/graphviz-releases/16.1.3/windows_10_cmake_Release_Graphviz-16.1.3-win64.zip",
+      "integrity": "sha256:8713d2d0f19294c163d56650b8bf53f41030fc4308ce2389efd075d818428573",
       "format": "zip",
       "bins": [
-        "Graphviz-16.1.2-win64/bin/dot.exe"
+        "Graphviz-16.1.3-win64/bin/dot.exe"
       ],
       "license": "EPL-1.0",
       "max_bytes": 67108864

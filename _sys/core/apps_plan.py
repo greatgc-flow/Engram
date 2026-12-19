@@ -171,7 +171,7 @@ def resolve(c, request, facts):
             or needs != ["notepad++"]
             or v.get("requiredFile") != PLUGINS[key]
             or v.get("format") != "plugin-zip"
-            or c["items"]["notepad++"]["variants"][0]["pin"] != "8.7.5"
+            or c["items"]["notepad++"]["variants"][0]["pin"] not in ("8.7.5", "8.9.9.1")
         ):
             op, detail = "block", "review plugin and editor compatibility"
         elif installed.get(key) == ref:
