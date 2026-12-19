@@ -511,3 +511,29 @@ def test_T038_manual_peer_update_guides():
         assert "Manual update only" in out.stdout
         assert "engram update --check" not in out.stdout
         assert ("--lock" in out.stdout) == (key != "agy")
+
+
+def test_picker_edits_profile_without_applying_or_overwriting(tmp_path, monkeypatch, capsys):
+    from core import apps_cli, apps_plan
+
+    original = tmp_path / "imported.json"
+    updated = tmp_path / "edited.json"
+    apps_cli._save_selection(original, apps_plan.intent(
+        ["@editor", "compareplus"], choices={"editor": "notepad++"}, portable_only=True
+    ))
+    before = original.read_bytes()
+    answers = iter(["/notepad++", "1", "", "/pandoc", "1", ""])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    args = ["--profile", str(original), "--save-profile", str(updated)]
+    assert apps_cli._main(ROOT, args) == 0
+    output = capsys.readouterr().out
+    assert "Required by: @editor, compareplus" in output
+    assert original.read_bytes() == before
+    assert json.loads(updated.read_bytes()) == dict(
+        json.loads(before), requested=["choose.editor", "compareplus", "pandoc"]
+    )
+    cancelled = tmp_path / "cancelled.json"
+    answers = iter(["q"])
+    assert apps_cli._main(ROOT, [*args[:-1], str(cancelled)]) == 0
+    assert not cancelled.exists()

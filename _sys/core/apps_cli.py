@@ -88,8 +88,10 @@ def _line(text):
     return text
 
 
-def select(c, ask=input, *, choices=None):
+def select(c, ask=input, *, choices=None, initial=()):
     keys, chosen, query, page = sorted(c["items"]), set(), "", 0
+    for key in initial:
+        chosen.add("@" + key[7:] if key.startswith("choose.") else c["aliases"].get(key, key))
     tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
     while True:
         visible = [
@@ -449,7 +451,7 @@ def _main(root, args):
         )
         return 0
     if a.profile or a.save_profile:
-        if a.action != "plan" or a.remove or a.rollback or a.overlay:
+        if a.action not in (None, "plan") or a.remove or a.rollback or a.overlay:
             parser.error("Profiles require a public selection plan")
         if a.profile:
             if a.add or a.feature:
@@ -614,9 +616,13 @@ def _main(root, args):
             parser.error("Choose each group once with GROUP=ID")
         choices[group] = val
     if a.action is None:
-        a.add = select(c, choices=choices)
+        if a.save_profile:
+            print("Save selection only. No packages will be installed.")
+        a.add = select(c, input, choices=choices, initial=[*a.add, *a.feature])
         if not a.add:
             return 0
+        a.feature = [key for key in a.feature if key in a.add]
+        a.add = [key for key in a.add if key not in a.feature]
     if not a.add and not a.feature:
         parser.error("Choose --add or --feature")
     facts = apps_store.observe(root, c)
@@ -668,7 +674,7 @@ def _main(root, args):
         findings = pack_findings(root, a.offline)
         if findings:
             body = apps_plan.resolve(c, request, dict(facts, packs=findings))
-    if a.action is None and not a.overlay and not a.write_plan:
+    if a.action is None and not a.overlay and not a.write_plan and not a.save_profile:
         subset = apps_plan.file_subset(c, body, facts)
         if subset:
             _print_plan(body)
@@ -693,6 +699,7 @@ def _main(root, args):
         _print_plan(body)
     if (
         a.action is None
+        and not a.save_profile
         and body["status"] == "READY"
         and body["actions"]
         and not a.overlay
