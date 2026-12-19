@@ -266,7 +266,7 @@ def _import(root, a, parser):
         for k, v in vars(a).items()
         if k not in ("action", "name", "source", "json", "save_profile", "dry_run", "include_plugins")
     ):
-        parser.error("Use import --from DIR [--dry-run | --save-profile FILE] [--json]")
+        parser.error("Use import --from DIR|KIT.json [--dry-run | --save-profile FILE] [--json]")
     if a.action == "path":
         if not a.name or a.json or a.save_profile or a.dry_run:
             parser.error("Use path ID --from DIR")
@@ -282,7 +282,8 @@ def _import(root, a, parser):
     if a.name or (a.dry_run and a.save_profile):
         parser.error("Use --dry-run or --save-profile FILE")
     source = _path(a.source)
-    rows = apps_import.inspect(root, source)
+    rows = (apps_import.personal_kit(root, source) if source.is_file()
+            else apps_import.inspect(root, source))
     for row in rows:
         row.pop("entry", None)  # Only the explicit path command returns local paths.
     plugins = {
@@ -304,17 +305,21 @@ def _import(root, a, parser):
                 "->",
                 row["candidate"],
                 row["owner"],
-                "selectable" if row["selectable"] else "review",
+                "selectable" if row["selectable"] and (a.include_plugins or not row.get("plugin"))
+                else "review",
             )
         for key, state in plugins.items():
             print("  Plugin", key, state)
-        if "DETECTED" in plugins.values() and not a.include_plugins:
-            print("Use --include-plugins with --save-profile to select detected IDs.")
+        if not a.include_plugins and ("DETECTED" in plugins.values() or any(
+            r.get("plugin") and r["selectable"] for r in rows
+        )):
+            print("Use --include-plugins with --save-profile to select plugin IDs.")
     if a.save_profile:
         output = _path(a.save_profile)
         if output.resolve().is_relative_to(source.resolve()):
             raise ValueError("Save the selection outside the original tree")
-        chosen = [row["id"] for row in rows if row["selectable"]]
+        chosen = [row["id"] for row in rows
+                  if row["selectable"] and (a.include_plugins or not row.get("plugin"))]
         if a.include_plugins:
             chosen.extend(key for key, state in plugins.items() if state == "DETECTED")
         if not chosen:

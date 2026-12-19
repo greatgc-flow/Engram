@@ -301,3 +301,36 @@ def test_windows_portakit_archive_and_compare():
         assert "7zr" not in apps_store.managed_rows(moved)
         _check_portakit_commands(moved, work, "updated")
         assert _snapshot(work / "legacy offline") == before
+
+
+def test_windows_portakit_personal_kit(tmp_path, capsys):
+    """Use a recovered picker model to generate a synthetic kit with every choice."""
+    from core import apps_cli
+
+    _require_disposable_windows()
+    recovered, root = tmp_path / "sources", tmp_path / "_sys"
+    restore = Path(__file__).resolve().parents[3] / "packs/restore_sources.py"
+    subprocess.run([sys.executable, "-I", "-B", restore, recovered], check=True, timeout=60)
+    shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
+    script = """import sys
+sys.path.insert(0, 'scripts')
+import my_toolkit as kit
+pins, _, _, known = kit.inventory()
+data = kit.make_kit('synthetic', list(known), pins, known, plugins=list(kit.plugin_inventory(pins)))
+kit.save_new(data, sys.argv[1])
+kit.read_kit(sys.argv[1], pins, known)
+"""
+    source = tmp_path / "saved kit.json"
+    subprocess.run([sys.executable, "-I", "-B", "-c", script, source],
+                   cwd=recovered / "portakit", check=True, capture_output=True, timeout=60)
+    before = source.read_bytes()
+    profile = tmp_path / "selected.json"
+    assert apps_cli._main(root, ["import", "--from", str(source), "--include-plugins",
+                                "--save-profile", str(profile), "--json"]) == 3
+    rows = json.loads(capsys.readouterr().out)
+    assert len(rows) == 158
+    assert sum(r["state"] == "RESEARCH_ONLY" for r in rows) == 109
+    assert sum(r["state"] == "OS_BUILTIN" for r in rows) == 27
+    expected = set(json.loads(before)["lockedPins"]) | {"compareplus", "jsontools"}
+    assert set(json.loads(profile.read_bytes())["requested"]) == expected
+    assert source.read_bytes() == before and not (root / apps_store.STATE).exists()

@@ -1,7 +1,9 @@
 """Read local receipts for selection. External files stay under their original owner."""
 
+import re
+
 from core import apps_artifact as artifact
-from core import apps_catalog, apps_store
+from core import apps_catalog, apps_plan, apps_store
 from core.python_registry import _plain
 
 
@@ -107,6 +109,79 @@ def _detected_plugins(folder, items, host):
         else:
             result[key] = "DETECTED"
     return result
+
+
+def _kit_row(c, key, pin, state):
+    """A saved choice can propose an ID but never supply a payload or approval."""
+    item = c["items"].get(key)
+    row = {"id": key, "state": state, "legacy": "", "candidate": "",
+           "owner": item["owner"] if item else "external", "selectable": False}
+    if state != "LOCKED":
+        return row
+    if (not isinstance(pin, dict) or not isinstance(pin.get("version"), str)
+            or not re.fullmatch(r"[A-Za-z0-9.+_-]{1,80}", pin["version"])
+            or not isinstance(pin.get("sha256"), str)
+            or not re.fullmatch("[a-fA-F0-9]{64}", pin["sha256"])):
+        raise ValueError("Invalid kit lock")
+    variant = item["variants"][0]
+    same = (pin["version"] == variant["pin"]
+            and "sha256:" + pin["sha256"].lower() == variant["integrity"])
+    row.update(state="SAME_PIN" if same else "PIN_CHANGED", selectable=True,
+               legacy=pin["version"], candidate=variant["pin"])
+    return row
+
+
+def personal_kit(root, source):
+    """Read the frozen PortaKit selection without inspecting an installation."""
+    data = _receipt(_plain(source.parent, source.name))
+    if not isinstance(data, dict) or data.get("schemaVersion") not in (1, 2):
+        raise ValueError("Expected PortaKit personal kit v1 or v2")
+    tools, pending, builtin = (data.get(k) for k in ("tools", "researchOnly", "osBuiltins"))
+    locks, plugins = data.get("lockedPins"), data.get("pluginSelections", [])
+    if (not isinstance(locks, dict) or not isinstance(plugins, list)
+            or bool(plugins) != (data["schemaVersion"] == 2) or not tools):
+        raise ValueError("Invalid kit selections")
+    for group in (tools, pending, builtin):
+        if not isinstance(group, list) or not all(isinstance(k, str) for k in group):
+            raise ValueError("Invalid kit group")
+    if sorted(tools) != sorted([*locks, *pending, *builtin]) or len(set(tools)) != len(tools):
+        raise ValueError("Overlapping or missing kit selections")
+    c = apps_catalog.load(root)
+    if set(locks) - set(c["profiles"]["pk.all-curated"]):
+        raise ValueError("Unknown kit lock")
+    rows = []
+    for key in tools:
+        apps_catalog.valid_id(key)
+        state = "LOCKED"
+        if key in pending:
+            state = "RESEARCH_ONLY"
+        elif key in builtin:
+            state = "OS_BUILTIN"
+        elif set(c["items"][key]["requires"]).intersection(pending + builtin):
+            state = "PENDING_DEPENDENCY"
+        elif not isinstance(locks[key], dict) or locks[key].get("dest") != key:
+            raise ValueError("Invalid kit destination")
+        rows.append(_kit_row(c, key, locks.get(key), state))
+    seen = set()
+    for plugin in plugins:
+        if (not isinstance(plugin, dict) or not isinstance(plugin.get("host"), str)
+                or plugin["host"] not in locks):
+            raise ValueError("Missing kit plugin host")
+        key = plugin.get("id")
+        key = "jsontools" if key == "jsontools-npp" else key
+        apps_catalog.valid_id(key)
+        if key in seen:
+            raise ValueError("Duplicate kit plugin")
+        seen.add(key)
+        status = plugin.get("status")
+        if status == "PINNED_METADATA_ONLY" and plugin["host"] == "notepad++" and key in apps_plan.PLUGINS:
+            status = "LOCKED"
+        elif status != "RESEARCH_ONLY":
+            raise ValueError("Unsupported kit plugin")
+        row = _kit_row(c, key, plugin.get("lockedPin"), status)
+        row["plugin"] = True
+        rows.append(row)
+    return rows
 
 
 def inspect(root, source, only=None):

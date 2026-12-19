@@ -1245,3 +1245,65 @@ def test_update_picker_includes_current_plugins_when_editor_changes(pilot, capsy
     output = capsys.readouterr().out
     assert "reselect for editor" in output and "8.7.5 -> 8.9.9.1" in output
     assert "[+] P notepad++" in output and "by compareplus" in output
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_portakit_saved_kit_selection(pilot, tmp_path, capsys, version):
+    import json
+    from core import apps_cli
+
+    with zipfile.ZipFile(ROOT.parent / "packs/recovery/portakit.zip") as archive:
+        tools = json.loads(archive.read("catalog.json"))["tools"]
+    host = next(t for t in tools if t["id"] == "notepad++")
+
+    def lock(tool):
+        return {k: tool[k] for k in ("version", "sha256", "dest")}
+
+    kit = {"schemaVersion": version, "name": "private-kit", "tools": ["notepad++"],
+           "lockedPins": {"notepad++": lock(host)}, "osBuiltins": [], "researchOnly": []}
+    if version == 2:
+        kit["pluginSelections"] = [
+            {"id": "jsontools-npp" if p["id"] == "jsontools" else p["id"],
+             "host": "notepad++", "status": "PINNED_METADATA_ONLY", "lockedPin": lock(p)}
+            for p in host["recommended"]["plugins"]
+        ]
+    source = tmp_path / "사용자 kit.json"
+    source.write_text(json.dumps(kit))
+    before = source.read_bytes()
+    args = ["import", "--from", str(source), "--json"]
+    assert apps_cli._main(pilot, args + ["--dry-run"]) == 0
+    report = capsys.readouterr().out
+    assert "private-kit" not in report and json.loads(report)[0]["state"] == "PIN_CHANGED"
+    for flags, expected in [([], ["notepad++"]), (["--include-plugins"],
+                            ["compareplus", "jsontools", "notepad++"] if version == 2 else ["notepad++"])]:
+        out = tmp_path / f"profile-{len(flags)}.json"
+        assert apps_cli._main(pilot, args + ["--save-profile", str(out), *flags]) == 0
+        capsys.readouterr()
+        assert json.loads(out.read_bytes())["requested"] == expected
+        assert "private-kit" not in out.read_text() and host["sha256"] not in out.read_text()
+        assert apps_cli._main(pilot, ["plan", "--profile", str(out), "--offline", "--json"]) == 6
+        assert {a["id"] for a in json.loads(capsys.readouterr().out)["body"]["actions"]} == set(expected)
+    assert source.read_bytes() == before and not (pilot / store.STATE).exists()
+
+
+def test_portakit_saved_kit_preserves_pending_tools(pilot, tmp_path, capsys):
+    import json
+    from core import apps_cli
+
+    kit = {"schemaVersion": 1, "name": "old", "tools": ["7zip", "7zr", "winps", "winmerge"],
+           "lockedPins": {k: {"version": "1", "sha256": "a" * 64, "dest": k}
+                          for k in ("7zip", "winmerge")},
+           "researchOnly": ["7zr"], "osBuiltins": ["winps"]}
+    source, out = tmp_path / "kit.json", tmp_path / "profile.json"
+    source.write_text(json.dumps(kit))
+    args = ["import", "--from", str(source), "--save-profile", str(out), "--json"]
+    assert apps_cli._main(pilot, args) == 3
+    assert json.loads(out.read_bytes())["requested"] == ["winmerge"]
+    states = {r["id"]: r["state"] for r in json.loads(capsys.readouterr().out)}
+    assert states["7zip"] == "PENDING_DEPENDENCY"
+    assert states["7zr"] == "RESEARCH_ONLY" and states["winps"] == "OS_BUILTIN"
+    kit["researchOnly"].append("winmerge")
+    source.write_text(json.dumps(kit))
+    with pytest.raises(ValueError, match="kit"):
+        apps_cli._main(pilot, args[:-2] + [str(tmp_path / "invalid.json")])
+    assert not (tmp_path / "invalid.json").exists()
