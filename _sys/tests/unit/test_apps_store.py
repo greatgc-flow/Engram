@@ -1134,7 +1134,7 @@ def test_editor_plan_names_inactive_and_restored_plugins(pilot):
 
 def test_editor_generated_settings_survive_plugin_install_update_and_rollback(pilot):
     current = editor(pilot, "8.7.5")
-    names = ("langs.xml", "stylers.xml", "userDefineLang.xml")
+    names = ("langs.xml", "stylers.xml", "userDefineLang.xml", "contextMenu.xml")
     for name in names:
         (current / name).write_bytes(name.encode())
     plan = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])

@@ -1010,6 +1010,7 @@
         "langs.xml",
         "stylers.xml",
         "userDefineLang.xml",
+        "contextMenu.xml",
         "plugins/Config/ComparePlus.ini",
         "plugins/Config/JsonTools/JsonTools.ini"
       ],

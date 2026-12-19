@@ -121,7 +121,7 @@ def _cycle(root, paths, cache=None):
         source = cache / apps_artifact.sha(item) if cache else None
         apps_artifact.acquire(root, item, offline=bool(cache), source=source)
     before = apps_store._settings(original.parent)
-    assert "config.xml" in before and "stylers.xml" in before
+    assert {"config.xml", "stylers.xml", "contextMenu.xml"} <= before.keys()
     updated = _switch(root, "update", paths)
     assert apps_artifact.hashed(updated) != baseline
     assert apps_store._settings(updated.parent) == before

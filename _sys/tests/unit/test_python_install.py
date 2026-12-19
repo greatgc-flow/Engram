@@ -48,7 +48,8 @@ def test_batch_publishes_only_selected_builds_once(root, tmp_path, monkeypatch):
     assert registry["revision"] == 1 and set(registry["series"]) == {"3.14", "3.13"}
     assert registry["default_binding"] == "legacy-default"
     assert python_install.apply(root, python_install.plan(root, ["3.14"], False, True, cache))["status"] == "success"
-    assert observed == ["3.14.10", "3.13.18"]
+    pins = {a.version.rsplit(".", 1)[0]: a.version for a in python_install.offline_artifacts()}
+    assert observed == [pins["3.14"], pins["3.13"]]
     assert python_registry.inventory(root)["revision"] == 1
 
 

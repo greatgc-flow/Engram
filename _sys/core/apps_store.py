@@ -50,7 +50,7 @@ EDITOR = "notepad++"
 SETTINGS = {
     EDITOR: {
         "config.xml", "session.xml", "shortcuts.xml",
-        "langs.xml", "stylers.xml", "userDefineLang.xml",
+        "langs.xml", "stylers.xml", "userDefineLang.xml", "contextMenu.xml",
         "plugins/Config/ComparePlus.ini", "plugins/Config/JsonTools/JsonTools.ini",
     },
     "winmerge": {"WinMerge.ini"},
