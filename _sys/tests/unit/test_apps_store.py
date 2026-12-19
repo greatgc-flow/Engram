@@ -1182,3 +1182,44 @@ def test_editor_plugin_preferences_follow_settings_but_not_unknown_files(pilot, 
     restored = editor(pilot, operation="rollback")
     assert (restored / files[1]).read_bytes() == b"[latest]"
     assert (active / other.relative_to(source)).read_bytes() == b"extra"
+
+
+def test_update_picker_reviews_only_changed_managed_items(pilot, monkeypatch, capsys):
+    import sys
+    from core import apps_cli
+
+    local(pilot)
+    install(pilot)
+    editor(pilot, "8.7.5")
+    local(pilot, b"new", pin="2")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    answers = iter(["/@installed", "/@updates", "1", "", ""])
+    screens = []
+
+    def ask(prompt):
+        screens.append(capsys.readouterr().out)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", ask)
+    assert apps_cli._main(pilot, ["--update", "--offline"]) == 0
+    assert "notepad++" in screens[1] and "current" in screens[1]
+    assert "pandoc" in screens[2] and "1 -> 2" in screens[2]
+    assert "notepad++" not in screens[2] and "winmerge" not in screens[2]
+    assert "UPDATE pandoc" in screens[-1]
+    assert store.location(pilot, "pandoc").read_bytes() == b"first"
+
+
+def test_update_picker_includes_current_plugins_when_editor_changes(pilot, capsys):
+    from core import apps_cli
+
+    editor(pilot, "8.7.5")
+    plan = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])
+    store.apply(pilot, plan, plan["digest"])
+    editor(pilot, "8.9.9.1", operation="update", preview=True)
+    answers = iter(["/@updates", "1", ""])
+    selected = apps_cli.select(apps_catalog.load(pilot), lambda _: next(answers),
+                               managed=store.managed_rows(pilot))
+    assert selected == ["compareplus"]
+    output = capsys.readouterr().out
+    assert "reselect for editor" in output and "8.7.5 -> 8.9.9.1" in output
+    assert "[+] P notepad++" in output and "by compareplus" in output

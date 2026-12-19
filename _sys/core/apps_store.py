@@ -120,6 +120,12 @@ def location(root, key):
     return _verify(_directory(root, key, row), row)
 
 
+def managed_rows(root):
+    """Registry hints for the picker. Planning still verifies active files."""
+    rows = _state(root)
+    return {**rows, **rows.get(EDITOR, {}).get("addons", {})}
+
+
 def observe(root, c):
     registry = _state(root)
     installed, cached, prior = {}, [], {}

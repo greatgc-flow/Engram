@@ -66,10 +66,10 @@ def _alternatives(c, key):
     return {k: v["options"] for k, v in c["choices"].items() if key in v["options"]}
 
 
-def _dependents(c, chosen, choices):
+def _dependents(c, chosen, choices, installed):
     parents = {}
     for key in chosen:
-        graph, _, _ = apps_plan._graph(c, apps_plan.intent([key], choices=choices), {})
+        graph, _, _ = apps_plan._graph(c, apps_plan.intent([key], choices=choices), installed)
         for dep in graph:
             if dep != key:
                 parents.setdefault(dep, set()).add(key)
@@ -88,13 +88,20 @@ def _line(text):
     return text
 
 
-def select(c, ask=input, *, choices=None, initial=()):
+def select(c, ask=input, *, choices=None, initial=(), managed=None):
+    installed = {key: row["ref"] for key, row in (managed or {}).items()}
+    changes = {key for key, ref in installed.items() if key in c["items"]
+               and apps_plan.digest(c["items"][key]["variants"][0]) != ref}
+    reselect = set()
+    if "notepad++" in changes:
+        reselect = apps_plan.PLUGINS.keys() & installed.keys()
+        changes.update(reselect)
     keys, chosen, query, page = sorted(c["items"]), set(), "", 0
     for key in initial:
         chosen.add("@" + key[7:] if key.startswith("choose.") else c["aliases"].get(key, key))
     tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
     while True:
-        required = _dependents(c, chosen, choices)
+        required = _dependents(c, chosen, choices, installed)
         scope, _, term = query.partition(" ")
         if not scope.startswith("@"):
             scope, term = "", query
@@ -104,12 +111,17 @@ def select(c, ask=input, *, choices=None, initial=()):
             if scope == "@selected":
                 if key not in chosen and key not in required:
                     continue
+            elif managed is not None and scope in ("@installed", "@updates"):
+                if key not in (changes if scope == "@updates" else installed):
+                    continue
             elif scope and scope != "@" + item["route"].lower():
                 continue
             if term.strip() in (key + " " + item["category"]).lower():
                 visible.append(key)
         print("Engram apps | P portable, C conditional, S system, D data, M manual")
         print("[x] selected  [+] required  | /@P portable | /@selected | back clears filter")
+        if managed is not None:
+            print("Managed files: /@installed | /@updates changed pins and plugin reselection")
         summary = ", ".join(sorted(chosen)) or "none"
         print(_line(f"Filter: {query or 'all'} | Selected: {summary}"))
         if not visible:
@@ -119,6 +131,14 @@ def select(c, ask=input, *, choices=None, initial=()):
             row = c["items"][key]
             mark = "x" if key in chosen else "+" if key in required else " "
             reason = "by " + ", ".join(sorted(required[key])) if mark == "+" else row["category"]
+            if key in installed and mark != "+":
+                target = row["variants"][0]["pin"]
+                if key in reselect:
+                    reason = f"reselect for editor -> {target}"
+                elif key in changes:
+                    reason = f"{managed[key].get('pin', 'installed')} -> {target}"
+                else:
+                    reason = f"current {target}"
             print(_line(f"{n:2} [{mark}] {row['route']} {key:22} {reason}"))
         cmd = ask(
             "N toggle | ?N compare | ? tasks | /filter | n/p | enter plan | q quit > "
@@ -633,7 +653,8 @@ def _main(root, args):
     if a.action is None:
         if a.save_profile:
             print("Save selection only. No packages will be installed.")
-        a.add = select(c, input, choices=choices, initial=[*a.add, *a.feature])
+        a.add = select(c, input, choices=choices, initial=[*a.add, *a.feature],
+                       managed=apps_store.managed_rows(root) if a.update else None)
         if not a.add:
             return 0
         a.feature = [key for key in a.feature if key in a.add]
