@@ -28,7 +28,7 @@ def main(argv=None):
     for probe in (canonical, legacy):
         probe.set_defaults(run=_check_hindsight)
         probe.add_argument("--base", type=Path, metavar="DIR", required=True,
-                           help="base directory of the pinned CPython 3.14.10 x64 runtime")
+                           help="base directory of the pinned CPython 3.14.11 x64 runtime")
         probe.add_argument("--venv", type=Path, metavar="DIR", required=True,
                            help="separate venv that is running this command")
     local = commands.add_parser("ollama", help="list installed models or generate local text")

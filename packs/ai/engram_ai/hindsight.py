@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import sysconfig
 
-_VERSION = "1.3.0"
+_VERSION = "1.3.3"
 _NATIVE = ("asyncpg.protocol.protocol", "psycopg2._psycopg", "toktok._toktok",
            "numpy._core._multiarray_umath")
 _LOCAL_SETTINGS = {
@@ -32,11 +32,11 @@ def _deny_effect(event, _):
 
 
 def check_dependencies(base, venv):
-    if (sys.version_info[:3] != (3, 14, 10) or sysconfig.get_platform() != "win-amd64"
+    if (sys.version_info[:3] != (3, 14, 11) or sysconfig.get_platform() != "win-amd64"
             or Path(sys.base_prefix).resolve() != base.resolve()
             or Path(sys.prefix).resolve() != venv.resolve()
             or base.resolve() == venv.resolve()):
-        raise RuntimeError("Expected the pinned Windows x64 CPython 3.14.10 and its separate venv.")
+        raise RuntimeError("Expected the pinned Windows x64 CPython 3.14.11 and its separate venv.")
     sys.addaudithook(_deny_effect)
     for name in tuple(os.environ):
         if name.startswith("HINDSIGHT_"):
@@ -67,5 +67,5 @@ def check_dependencies(base, venv):
         raise RuntimeError("The Hindsight help command did not exit before startup.")
     if "usage: hindsight-api" not in output.getvalue():
         raise RuntimeError("Hindsight did not print the expected usage.")
-    return {"status": "PASS", "native_extensions": _NATIVE, "python": "3.14.10",
+    return {"status": "PASS", "native_extensions": _NATIVE, "python": "3.14.11",
             "hindsight": _VERSION, "help_entrypoint": "PASS"}

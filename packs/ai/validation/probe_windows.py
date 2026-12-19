@@ -20,12 +20,12 @@ def probe(args, root):
     if ctypes.windll.shell32.IsUserAnAdmin():
         raise RuntimeError("A Windows Basic User token is required.")
     archive = json.loads(LOCK.read_bytes())["archive"]
-    artifact = Artifact("20261124", "3.14.10", archive["asset_id"], archive["sha256"], archive["size"])
+    artifact = Artifact("20261215", "3.14.11", archive["asset_id"], archive["sha256"], archive["size"])
     wheel_files = list(args.wheelhouse.glob("*.whl"))
-    if len(wheel_files) != 186:
-        raise RuntimeError("Expected the reviewed set of 186 Windows wheels.")
+    if len(wheel_files) != 197:
+        raise RuntimeError("Expected the pinned set of 197 Windows wheels.")
     if hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest() != (
-            "dc3946211494370c7a456fc8d892bca571ef99d0061a5bb72eee894b56dc4a10"):
+            "2fca3b7c5a310d6caa48ef4a16510ebf9404c0157bb146dd2b3faa095eb1b92d"):
         raise RuntimeError("Unexpected Hindsight lock bytes.")
 
     baseline = footprint()

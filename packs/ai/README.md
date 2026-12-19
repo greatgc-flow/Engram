@@ -14,12 +14,13 @@ ContentFlow and Engram.
 
 ## Hindsight dependency qualification
 
-`validation/windows-hindsight-cp314.lock.txt` imports the 186-wheel, hash-pinned
-closure from Engram's
-[WP0 dependency proof](https://github.com/greatgc-flow/Engram/blob/f1d01571de2855901f799ca05873395f96094ca3/docs/development/local-ai/WP0-hindsight.md).
-The original [Windows receipt](https://github.com/greatgc-flow/Engram/actions/runs/46133472729/job/140943537909)
-applies to the original probe and lock. Use a reviewed local wheelhouse,
-CPython 3.14.10 x64, a dedicated disposable venv and a restricted Windows token.
+`validation/windows-hindsight-cp314.lock.txt` pins 197 wheels for Hindsight API Slim 1.3.3
+and Windows x64 CPython 3.14.11. Use a separate disposable venv and a restricted
+Windows token. The [original WP0 receipt](https://github.com/greatgc-flow/Engram/actions/runs/46133472729/job/140943537909)
+covers the older 186-wheel set. Refer to the current Windows provider run for
+the new dependency evidence. Keep these qualification dependencies outside
+the standalone application wheel.
+
 Run from this directory after building the local AI wheel.
 
 ```powershell

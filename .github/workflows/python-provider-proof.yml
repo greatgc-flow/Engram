@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'packs/ai/**'
       - '_sys/core/python_artifact.py'
       - '_sys/core/python_provider.py'
       - 'tools/feasibility/windows_python.py'
@@ -14,7 +15,7 @@ permissions:
 jobs:
   native-provider:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -56,3 +57,39 @@ jobs:
           if ($result.publisher.evidence_sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Missing consumer evidence' }
           if ($result.publisher.support_phase -in @('BUGFIX', 'SECURITY_ONLY') -and
               $result.publisher.compatible -ne $result.identity.version) { throw 'Consumer selection mismatch' }
+
+      - name: Verify locked Hindsight imports and help offline as a standard user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = $env:RUNNER_TEMP
+          $pins = Get-Content tools/feasibility/windows-python.lock.json -Raw | ConvertFrom-Json
+          $archive = Join-Path $dir $pins.archive.filename
+          $wheelhouse = Join-Path $dir 'hindsight-wheels'
+          python -m pip download --only-binary=:all: --no-deps --require-hashes -d $wheelhouse -r packs/ai/validation/windows-hindsight-cp314.lock.txt
+          if ($LASTEXITCODE) { throw 'Hindsight wheel verification failed' }
+          python -m pip wheel --no-deps --wheel-dir $dir packs/ai
+          if ($LASTEXITCODE) { throw 'AI wheel build failed' }
+          $aiWheel = (Get-Item "$dir/engram_ai_pack-*.whl").FullName
+          $tools = (Resolve-Path tools/feasibility).Path
+          $probe = (Resolve-Path packs/ai/validation/probe_windows.py).Path
+          $receipt = Join-Path $dir 'ai-receipt.txt'
+          $done = Join-Path $dir 'ai-exit.txt'
+          $batch = Join-Path $dir 'ai-basic-user.cmd'
+          @(
+            '@echo off'
+            ('"{0}" -B "{1}" --archive "{2}" --wheelhouse "{3}" --ai-wheel "{4}" --host-tools "{5}" > "{6}" 2>&1' -f (Get-Command python.exe).Source,$probe,$archive,$wheelhouse,$aiWheel,$tools,$receipt)
+            ('echo %ERRORLEVEL% > "{0}"' -f $done)
+          ) | Set-Content $batch -Encoding ascii
+          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+          if ($LASTEXITCODE) { throw 'Basic User launch failed' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(8)
+          while (!(Test-Path $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (!(Test-Path $done)) { throw 'Missing Hindsight receipt' }
+          $output = Get-Content $receipt -Raw
+          Write-Output $output
+          if ([int](Get-Content $done -Raw) -ne 0) { throw 'Hindsight probe failed' }
+          $result = $output | ConvertFrom-Json
+          if ($result.status -ne 'PASS' -or $result.effective_admin -ne $false -or $result.pip_check -ne 'PASS') {
+            throw 'Missing standard-user dependency proof'
+          }

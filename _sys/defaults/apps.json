@@ -452,7 +452,7 @@
     },
     "py314": {
       "route": "P",
-      "guard": "3.14.10 full CPython for Hindsight qualification"
+      "guard": "3.14.11 full CPython for Hindsight qualification"
     },
     "uv": {
       "route": "M",
@@ -508,7 +508,7 @@
     },
     "hindsight": {
       "route": "M",
-      "guard": "Separate validated wheelhouse for CPython 3.14.10"
+      "guard": "Separate pinned wheelhouse for CPython 3.14.11"
     },
     "external-ollama": {
       "route": "H",
