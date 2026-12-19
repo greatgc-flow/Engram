@@ -748,7 +748,8 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         active = detection["journal"]
         active_kind = active.get("kind") if active else None
         # A first install with an open journal always returns to its before-image.
-        mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND else "rollback"
+        legacy_apps = active_kind == "apps-files" and "binding" not in active.get("intent", {})
+        mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND and not legacy_apps else "rollback"
         if not active:
             return {"status": "failed", "operation": "repair", "detail": f"No journal to {mode}", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
@@ -768,6 +769,9 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
             if kind == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
+            if kind == "apps-files":
+                from core import apps_store
+                return apps_store.recovery_steps(sys_dir, locked)
             if kind in pack_apply.KINDS:
                 return pack_apply.recovery_steps(sys_dir, locked, mode)
             return steps_from_spec(sys_dir, base_dir, spec, **seams)

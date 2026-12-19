@@ -1,0 +1,182 @@
+"""Prove that the public primary snapshots can be restored without legacy remotes."""
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def restore(dest, *args, script=ROOT / "packs/restore_sources.py"):
+    return subprocess.run(
+        [sys.executable, "-I", "-B", str(script), str(dest), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+
+
+def test_T093_offline_sources_and_legacy_payloads(tmp_path):
+    out = tmp_path / "export"
+    result = restore(out)
+    assert result.returncode == 0, result.stderr
+    for repo, count in (("ContentFlow", 213), ("portakit", 206), ("releases", 20)):
+        assert sum(p.is_file() for p in (out / repo).rglob("*")) == count
+    assert (out / "portakit/assets/aegis/Aegis-4.1.0-ps2.zip").read_bytes() == (
+        ROOT / "packs/aegis/Aegis-4.1.0-ps2.zip"
+    ).read_bytes()
+    # Preserve historical bytes independently from updated development pins.
+    name = "contentflow/tools.json"
+    manifest = json.loads((ROOT / "packs/recovery/ContentFlow.json").read_bytes())
+    raw = (out / "ContentFlow" / name).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == manifest["files"][name]["sha256"]
+    current = json.loads((ROOT / "packs/contentflow" / name).read_bytes())
+    assert {x["id"] for x in json.loads(raw)} == {x["id"] for x in current}
+    assert restore(out).returncode != 0
+
+
+def test_T095_reject_damaged_snapshot(tmp_path):
+    import shutil
+
+    root = tmp_path / "packs"
+    root.mkdir()
+    shutil.copyfile(ROOT / "packs/restore_sources.py", root / "restore_sources.py")
+    shutil.copytree(ROOT / "packs/recovery", root / "recovery")
+    next((root / "recovery").glob("*.zip")).write_bytes(b"broken")
+    out = tmp_path / "restored"
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(root / "restore_sources.py"), str(out)],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0 and not out.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PortaKit requires Windows msvcrt")
+@pytest.mark.timeout(940)
+def test_restored_portakit_offline_regressions(tmp_path):
+    out = tmp_path / "replay"
+    result = restore(out)
+    assert result.returncode == 0, result.stderr
+    replay = subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
+        cwd=out / "portakit",
+        capture_output=True,
+        check=False,
+        timeout=900,
+    )
+    summary = replay.stderr.decode("utf-8", errors="replace")
+    assert replay.returncode == 0, summary[-6000:]
+    assert "Ran " in summary and "Ran 0 tests" not in summary and "OK" in summary
+
+
+def test_T093_release_only_rescue(tmp_path, monkeypatch):
+    import json
+
+    from core import pack_artifact, pack_installed
+
+    out = tmp_path / "rescue"
+    result = restore(out, "--releases-only")
+    assert result.returncode == 0, result.stderr
+    assert [entry.name for entry in out.iterdir()] == ["releases"]
+    assert "HOLD" in result.stdout
+    assert sum(p.is_file() for p in out.rglob("*")) == 20
+    host = ROOT / "_sys"
+    catalog = json.loads((host / "defaults/packages/update-catalog.json").read_bytes())
+
+    def unavailable(*args, **kwargs):
+        raise OSError("original source unavailable")
+
+    monkeypatch.setattr(pack_artifact, "download_exact", unavailable)
+    for ref in catalog["releases"]:
+        release = pack_installed._release(host, ref)
+        root = tmp_path / ref["package_id"]
+        root.mkdir()
+        with pytest.raises(ValueError, match="download failed"):
+            pack_artifact.ensure_artifact(root, release)
+        monkeypatch.setattr(
+            pack_artifact,
+            "download_exact",
+            lambda *a, **kw: pytest.fail("offline network"),
+        )
+        with pytest.raises(ValueError, match="--from"):
+            pack_artifact.ensure_artifact(root, release, offline=True)
+        source = out / "releases" / release.source_url.split("/download/")[1]
+        target = pack_artifact.ensure_artifact(
+            root, release, source=source, offline=True
+        )
+        assert target.read_bytes() == source.read_bytes()
+        assert pack_artifact.ensure_artifact(root, release, offline=True) == target
+        monkeypatch.setattr(pack_artifact, "download_exact", unavailable)
+
+
+@pytest.mark.parametrize("extra", ["private-pr.json", "unapproved.gguf"])
+def test_T094_reject_unlisted_export(tmp_path, extra):
+    import hashlib
+    import json
+    import shutil
+    import zipfile
+
+    packs = tmp_path / "packs"
+    recovery = packs / "recovery"
+    recovery.mkdir(parents=True)
+    for name in (
+        "restore_sources.py",
+        "releases.json",
+        "recovery/releases.json",
+        "recovery/releases.zip",
+    ):
+        shutil.copyfile(ROOT / "packs" / name, packs / name)
+    archive = recovery / "releases.zip"
+    index = recovery / "releases.json"
+    doc = json.loads(index.read_bytes())
+    with zipfile.ZipFile(archive, "a") as z:
+        z.writestr(extra, b"fixture")
+    doc["files"][extra] = {"sha256": hashlib.sha256(b"fixture").hexdigest(), "bytes": 7}
+    doc["archive_sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    index.write_text(json.dumps(doc))
+    out = tmp_path / "blocked"
+    result = restore(out, "--releases-only", script=packs / "restore_sources.py")
+    assert result.returncode != 0 and "Unapproved release inventory" in result.stderr
+    assert not out.exists() and archive.exists()
+
+
+def test_T087_T095_T096_migration_evidence(tmp_path):
+    import hashlib
+    import json
+    import runpy
+
+    script = ROOT / "packs/review_migration.py"
+    review = runpy.run_path(str(script))
+    source = "portakit"
+    gates = review["GATES"]
+    receipt = tmp_path / "review.json"
+
+    def check():
+        receipt.write_text(json.dumps(doc))
+        result = subprocess.run([sys.executable, "-I", str(script), str(receipt)],
+                                capture_output=True, text=True, check=True)
+        return json.loads(result.stdout)
+
+    doc = {"source": source, "revision": "a" * 40, "evidence": {}, "outside_writes": ["profile"]}
+    assert check()["portable"] == "CONDITIONAL"
+    assert check()["retirement"] == "HOLD"
+    for key in gates:
+        raw = json.dumps({"source": source, "revision": doc["revision"], "gate": key,
+                          "result": "PASS", "reference": "fixture"}).encode()
+        (tmp_path / key).write_bytes(raw)
+        doc["evidence"][key] = hashlib.sha256(raw).hexdigest()
+    assert check()["retirement"] == "ARCHIVE_CANDIDATE"
+    for key in ("issues", "tags", "sidecars", "restore"):
+        proof = tmp_path / key
+        raw = proof.read_bytes()
+        proof.unlink()
+        assert check()["missing"] == [key]
+        proof.write_bytes(b"changed")
+        assert check()["retirement"] == "HOLD"
+        proof.write_bytes(raw)

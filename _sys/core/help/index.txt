@@ -6,7 +6,8 @@ Daily use:
   engram open        Open a workspace (the default when no command is given)
   engram update      Check and apply Engram and component updates
   engram python      Manage and select local Python runtimes
-  engram pack        List, install or remove managed app packs
+  engram apps        Select applications and preview portable updates
+  engram pack        List, install, patch or remove managed app packs
   engram doctor      Report environment health (read-only, no network)
   engram media       View local media reports and file exceptions
   engram menu        Manage the Explorer right-click "Open in Engram" entry

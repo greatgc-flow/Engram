@@ -2,16 +2,16 @@
     "_comment": "Runtime version and download URL registry. Single source of truth for _sys/core/bootstrap.bat and setup.py.",
     "runtimes": {
         "python": {
-            "version": "3.15.2",
-            "url": "https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip",
+            "version": "3.15.3",
+            "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-embed-amd64.zip",
             "get_pip_url": "https://bootstrap.pypa.io/get-pip.py",
             "discovery_provider": "endoflife_python",
             "discovery_id": "python",
-            "sha256": "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62"
+            "sha256": "7a81e95e5d28752c0a22b3eb6511738ce22749c78d58785bcd41678477b1be50"
         },
         "nodejs": {
-            "version": "26.14.0",
-            "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-win-x64.zip",
+            "version": "26.15.1",
+            "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
             "strip_components": 1,
@@ -20,7 +20,7 @@
             ],
             "discovery_provider": "nodejs_lts",
             "discovery_id": "lts",
-            "sha256": "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c"
+            "sha256": "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e"
         },
         "git": {
             "version": "2.56.1.windows.2",
@@ -32,8 +32,8 @@
             "sha256": "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391"
         },
         "vscode": {
-            "version": "1.149.0",
-            "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/fd90a6deb021003d28f232fd2199a70348aa3d28/VSCode-win32-x64-1.149.0.zip",
+            "version": "1.151.1",
+            "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/VSCode-win32-x64-1.151.1.zip",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
             "strip_components": 0,
@@ -42,25 +42,25 @@
             ],
             "discovery_provider": "vscode_official",
             "discovery_id": "win32-x64-archive",
-            "sha256": "91bf0866248dbcfef83a948e41e5c35b9e3c22b2b94563ec5af8b8fa6fcb47db"
+            "sha256": "4e6ab3d7468ea9c0aeb743c81a38af44031605be9e410f62d6f830ed5e46d75a"
         },
         "pwsh": {
-            "version": "7.7.0",
-            "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip",
+            "version": "7.7.1",
+            "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
             "strip_components": 0,
             "discovery_provider": "github_releases_exact",
             "discovery_id": "PowerShell/PowerShell",
             "asset_pattern": "^PowerShell-[0-9.]+-win-x64\\.zip$",
-            "sha256": "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f"
+            "sha256": "8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48"
         }
     },
     "tools": {
         "ripgrep": {
-            "version": "15.2.0",
-            "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-            "sha256": "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
+            "version": "16.0.0",
+            "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+            "sha256": "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
             "type": "zip",
             "bin": "rg.exe",
             "discovery_provider": "github_releases",
@@ -77,9 +77,9 @@
             }
         },
         "bat": {
-            "version": "0.26.1",
-            "url": "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-pc-windows-msvc.zip",
-            "sha256": "0f729b4b6f5f28d395c641eacc2e9ff68d0096b85aa0eec344aa62425144b69b",
+            "version": "0.27.0",
+            "url": "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-pc-windows-msvc.zip",
+            "sha256": "3c0b0a9765bd4679de82a1f2772c522025eea5a1de5f7b97c6fa119c25721b1b",
             "type": "zip",
             "bin": "bat.exe",
             "discovery_provider": "github_releases",
@@ -96,9 +96,9 @@
             }
         },
         "fd": {
-            "version": "10.5.0",
-            "url": "https://github.com/sharkdp/fd/releases/download/v10.5.0/fd-v10.5.0-x86_64-pc-windows-gnu.zip",
-            "sha256": "1720ed5b2f5b09870ea9580eb0653d87972e8e7039d5d2f39ea2f54fbfda9f42",
+            "version": "10.5.2",
+            "url": "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-pc-windows-gnu.zip",
+            "sha256": "8ff1add2e89edc277293e0e57fe240690afa3aa29ece613d32beb8ccf34d0b64",
             "type": "zip",
             "bin": "fd.exe",
             "discovery_provider": "github_releases",
@@ -115,9 +115,9 @@
             }
         },
         "delta": {
-            "version": "0.20.1",
-            "url": "https://github.com/dandavison/delta/releases/download/0.20.1/delta-0.20.1-x86_64-pc-windows-msvc.zip",
-            "sha256": "c9af7484b33f1dbc1312a892fc7d5753a6d3365140a4000d49e575a2de742c25",
+            "version": "0.25.0",
+            "url": "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-pc-windows-msvc.zip",
+            "sha256": "5f5a533507d1e201eff1653a08201a7abd2b04d7467cbf28531bca7520457dac",
             "type": "zip",
             "bin": "delta.exe",
             "discovery_provider": "github_releases",
@@ -134,9 +134,9 @@
             }
         },
         "fzf": {
-            "version": "0.74.5",
-            "url": "https://github.com/junegunn/fzf/releases/download/v0.74.5/fzf-0.74.5-windows_amd64.zip",
-            "sha256": "01f854ec8b9b47c99a7d78023638f7d2056cfb0af56b72dabd112032eed3993e",
+            "version": "0.76.0",
+            "url": "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-windows_amd64.zip",
+            "sha256": "5d6a8aa923a912ca29e06e954387f7fae12db33e65d8b3600e370c2657763c42",
             "type": "zip",
             "bin": "fzf.exe",
             "discovery_provider": "github_releases",
@@ -172,9 +172,9 @@
             }
         },
         "gh": {
-            "version": "2.102.0",
-            "url": "https://github.com/cli/cli/releases/download/v2.102.0/gh_2.102.0_windows_amd64.zip",
-            "sha256": "ae64e556ecc240b200f7eba60d550e4bb60d78e860e69dd88c449405b86067f4",
+            "version": "2.108.0",
+            "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_windows_amd64.zip",
+            "sha256": "fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7",
             "type": "zip",
             "bin": "gh.exe",
             "discovery_provider": "github_releases",
@@ -191,8 +191,8 @@
             }
         },
         "sqlite": {
-            "version": "3.54.1",
-            "url": "https://www.sqlite.org/2026/sqlite-tools-win-x64-3540100.zip",
+            "version": "3.55.0",
+            "url": "https://www.sqlite.org/2026/sqlite-tools-win-x64-3550000.zip",
             "type": "zip",
             "bin": "sqlite3.exe",
             "discovery_provider": "sqlite_org_page",
@@ -206,12 +206,12 @@
                 "timeout_sec": 5,
                 "expect_regex": "\\d+\\.\\d+\\.\\d+"
             },
-            "sha3_256": "e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987"
+            "sha3_256": "44f171f4e6a60b71f07863c30047862cf0a0d0dc980e9db2c11bb14ed447d890"
         },
         "oh-my-posh": {
-            "version": "31.8.0",
-            "url": "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v31.8.0/posh-windows-amd64.exe",
-            "sha256": "a6ed521aa9b1668e3169a9eb72da969fadf20e898bda80083e0f7e0688816027",
+            "version": "33.4.2",
+            "url": "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v33.4.2/posh-windows-amd64.exe",
+            "sha256": "7b1b5ad40df59c2fe39eb87edb44b335f5d006634d521ad02d17886f585c4aa4",
             "type": "exe",
             "bin": "oh-my-posh.exe",
             "discovery_provider": "github_releases",
@@ -236,9 +236,9 @@
             ]
         },
         "exiftool": {
-            "version": "13.64",
-            "url": "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/exiftool-13.64_64.zip",
-            "sha256": "2e958ab143cf9f4a1af660cbfdeac90a7d61c588804b92b8c98283c1e5ceb438",
+            "version": "13.68",
+            "url": "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/exiftool-13.68_64.zip",
+            "sha256": "dc4baa1618be2f9d51bfa361e2a173b7b4a37709cedd1dc191b9c1ec81c3887b",
             "type": "zip",
             "bin": "ExifTool.exe",
             "install_mechanism": "zip_tool",
@@ -259,9 +259,9 @@
             }
         },
         "yq": {
-            "version": "4.54.1",
-            "url": "https://github.com/mikefarah/yq/releases/download/v4.54.1/yq_windows_amd64.exe",
-            "sha256": "b645f47ebb3a0d2fbab52998550bbd0a1706f23b5ca5f5b48e638c580bb70928",
+            "version": "4.55.1",
+            "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_windows_amd64.exe",
+            "sha256": "a9d709afb70d6ac5dc1a4e710560158c856b62041ca2759aa7fdb2b1f8929878",
             "type": "exe",
             "bin": "yq.exe",
             "install_mechanism": "exe_tool",
@@ -318,9 +318,9 @@
             "archive_layout": "flatten_exes"
         },
         "dust": {
-            "version": "1.2.6",
-            "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-pc-windows-msvc.zip",
-            "sha256": "6a73222902d6960ce7183cd833a5d3ea99a3e3ff3cfb33720c1939a41cb7744d",
+            "version": "1.2.8",
+            "url": "https://github.com/bootandy/dust/releases/download/v1.2.8/dust-v1.2.8-x86_64-pc-windows-msvc.zip",
+            "sha256": "adfbdab0765c72e5e3a8c43ae9e92f4076cdb30c6364b68817301fb85fe44ecd",
             "type": "zip",
             "bin": "dust.exe",
             "install_mechanism": "zip_tool",

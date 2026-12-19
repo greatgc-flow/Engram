@@ -1,20 +1,20 @@
 {
   "scope": "WP0 disposable compatibility probe only",
   "archive": {
-    "asset_id": 788332448,
-    "filename": "cpython-3.14.10+20261124-x86_64-pc-windows-msvc-install_only.tar.gz",
-    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.14.10%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz",
-    "metadata": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/tags/20261124",
-    "sha256": "b062f2d8879a72b3d624697534aa8f736bf5eaf200ffbb1274602891a0e9e964",
-    "size": 51515993,
+    "asset_id": 887284782,
+    "filename": "cpython-3.14.11+20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
+    "metadata": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/tags/20261215",
+    "sha256": "39653187e85c3a2adb2367e20129da5f8a643625ff2d4b39296d865d9ce088e9",
+    "size": 51811021,
     "licenses": "CPython PSF license and bundled component notices; python/LICENSE.txt. Redistribution review open."
   },
   "wheel": {
-    "filename": "markupsafe-3.0.3-cp314-cp314-win_amd64.whl",
-    "url": "https://files.pythonhosted.org/packages/28/52/182836104b33b444e400b14f797212f720cbc9ed6ba34c800639d154e821/markupsafe-3.0.3-cp314-cp314-win_amd64.whl",
-    "metadata": "https://pypi.org/pypi/MarkupSafe/3.0.3/json",
-    "sha256": "bdc919ead48f234740ad807933cdf545180bfbe9342c2bb451556db2ed958581",
-    "size": 15341,
+    "filename": "markupsafe-3.0.4-cp314-cp314-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/80/f0/5792ff768a410f93ee3f84fc19345295ffc352d2c936b424cb37e514714c/markupsafe-3.0.4-cp314-cp314-win_amd64.whl",
+    "metadata": "https://pypi.org/pypi/MarkupSafe/3.0.4/json",
+    "sha256": "c1bc67752d5f21013cfe430df4062441714eab79f65a6a05e01505957e9c35fe",
+    "size": 14501,
     "license": "BSD-3-Clause"
   }
 }

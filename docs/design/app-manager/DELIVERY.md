@@ -1,0 +1,187 @@
+# Execution sequence and migration decision
+
+**Pilot in progress. HOLD for publication, archive or deletion.** See the [implementation and remaining gates](README.md#traceability). The target quality score covers design readiness only.
+
+## 1. Work order
+
+Each work item begins with one failing test against a synthetic fixture, adds the smallest implementation to turn it green, then refactors and replays all prior tests. Keep English code and docs, a non-main branch and a single integrator for shared definitions. The ranges below are exact acceptance IDs, with detailed Given/When/Then in acceptance.csv. Unit tests use injected facts, filesystem, network, clock and process doubles. Native evidence is separate.
+
+| Work | Depends on | First red → deliverable | Exit evidence | Effort* |
+|---|---|---|---|---|
+| W0 · baseline | — | T001 → read sources and freeze IDs and legacy kit expansion | T001–007, all rows accounted for and effective override diff | 1–2 d |
+| W1 · resolver | W0 | T008 then T013 → normalized variants, pure choice graph and reasons | T008–027, deterministic plan bytes, cycle and incompatibility diagnostics | 2–4 d |
+| W2 · selectable preview | W1 | T028 → TUI, plain mode, JSON and approval identity | T028–035, golden transcripts at narrow and Korean widths, stale-plan refusal | 2–3 d |
+| W3 · portable | W1 | T036 → existing adapters, minimal setup, file transaction and rollback | T036–052, relocation and recovery simulation, no existing-command regression | 5–8 d |
+| W4 · host delivery | W1 | T053 → stage-only cache, separate interactive assist and offline enforcement | T053–066, fake installer receipts, cancelled and reboot paths, network-denied run | 2–4 d |
+| W5 · product sets | W2, W3, W4 | T067 → packs, media, local AI, optional Office and manual guides | T067–084, independent and combined pack smoke, profile diagnostics | 4–7 d |
+| W6 · cutover rehearsal | W5 | T085 then T090 → move, recovery and bridge release fixtures | T085–096, Windows matrix, restore proof and legacy compatibility report | 3–6 d |
+
+*Planning assumption, one experienced developer, eight-hour days. Serial 19–34 engineering days. With three available workstreams after W1 the longest dependency path is W0 → W1 → W3 → W5 → W6, about 15–27 working days excluding integration overhead, product qualification queues, signing, approvals and waiting for older clients. Estimates are not commitments. Ship internal previews at W2 and a file-only pilot after W2+W3, without waiting for repository retirement. If W4 is blocked, keep affected rows GUIDE_ONLY and continue offline pilot testing. Re-estimate after W1 and W3.
+
+### RED entry contract
+
+Create a scoped checkout of the latest descendant of the pinned Engram commit. Compare all source heads first. Stop only the affected import on divergence. Inspect current development rules and the applicable release gates. Keep private source material outside public Git, including fixtures and CI logs. Use synthetic IDs for private cases. Run the [focused app checks](README.md#reproduce-the-checks). On the Engram test interpreter use an isolated full Python with repository dev requirements. The historical handoff recommends serial tests. Do not use the embedded interpreter as a general test venv.
+
+The initial test location is `_sys/tests/unit/test_apps_inventory.py` alongside the existing test_pack_first_install.py and test_provisioner_autoinstall.py. First assertion against the proposed function `apps_catalog.normalize(sources)` expects one effective ID for duplicate identical payloads and both provenance references. Then assert 61 → 52 on the public snapshot, T002 unknown entry, T003 override drift and the six identical vs three different pairs. Run the focused test, record the intended assertion failure after imports resolve, then implement only normalization. No new dependency or installer during W0. Keep private counts and source identities out of public tests unless independently approved. Advance only with actual results.
+
+**Contract fixtures.** plan.schema.json describes an unsigned body. fixture-archive.json models two tiny already cached synthetic inputs, not the size of real 7-Zip. fixture-handoff.json leaves a missing-digest MSI as guidance. Their hashes are dummy identities. Use a separate envelope containing the canonical body hash and approval, never derived from display text. Validate the schema first, then verify references, uniqueness by ID, chosen group membership, effective pin match, dependency order, status consistency, host policy and readiness under lock. A syntactically valid fixture grants no authority.
+
+**Results.** Return a summary plus per-action {id, owner, code, before_ref, after_ref, evidence_ref, next_action, retryable}. Installed requires verified identity and owner receipt. Feature ready also requires all probes and inputs. Do not log full paths, raw environment, private endpoints or prompts. Record build, OS, architecture, test ID, fixture digest, before/after evidence and duration. Results are PASS, FAIL, BLOCKED or NOT_RUN. A model's review is never a signature.
+
+### Windows qualification
+
+| Environment | Required evidence |
+|---|---|
+| Fresh Windows 11 x64 standard user, second supported Windows image where claimed | Pre-bootstrap cancel, minimal bootstrap, CLI and TUI, no global effects or extra downloads, retry idempotence |
+| Moved local volume, Korean path with spaces, long paths disabled, read-only media, low capacity | Identity check, no drive-letter dependence, explain length failure before writes, portable data retained and system bindings invalidated |
+| Network disabled before launch, valid and stale cache | No DNS/HTTP from offline actions, complete misses, expiry rejection, missing helper refusal |
+| Running process, power cut after each journal phase, concurrent legacy updater, copied root | No dual owner, verified previous generation or resumable pending state, repeat recovery twice |
+| Disposable VM with test MSI and EXE plus manual desktop | Explicit consent, decline, restart, wrong signer, false success, system update and no automatic uninstall |
+| CPU-only, optional RTX 3060-class GPU, missing runtime DLLs, existing services | CPU path unaffected, prove actual local inference and device placement separately. Test Office formats only with matching licensed apps. |
+| Legacy Engram, standalone ContentFlow, PortaKit tree, combined pack pair | Repeat install, check, update, rollback, import and remove. Compare canaries, plugin preservation, tool-path contract, data and aliases. |
+
+For footprint certification compare scoped pre/post observations for install, run, update, move, rollback and removal. Include profile, local app data, user environment, registry integration, services, tasks, startup and app-controlled caches. Record only redacted attributable differences. Unknown attribution or unobservable areas remain unverified. Do not equate a clean install with a clean launch. Proposed performance budget on a declared reference machine is P95 <500 ms for a warm cached plan over 52 public items and <100 ms for a local filter after load over 30 runs. Network and active probes must be explicit and cancellable. On Linux CPython 3.12.16 with a loaded catalog and empty install state, 30 warm offline runs over all 52 IDs measured P95 1.59 ms for observation and resolution and 0.07 ms for picker entry, editor filtering and exit with in-memory output. Windows reference timings remain NOT_RUN.
+
+## 2. Source migration and exit gates
+
+| Source and proposed destination in Engram | Preserve | Critical gate |
+|---|---|---|
+| PortaKit → defaults/apps, optional tools/aegis, legacy CLI compatibility | All 20 tools, two plugin pins, aliases and kits, plugin/offline support, provenance, Aegis source and assets, settings, docs and tests | The pilot now uses verified Aegis bytes at Engram commit 2df999bd. Complete source build recovery and released-client migration. Capture open issues #25, #27 and #36 with comments, evidence and disposition. Research tools remain candidates. |
+| ContentFlow → packs/contentflow and packs/ai | Separate versions, CLI entry points, owners, standalone wheel builds, source contracts, 14 tool IDs, tests, locks, release workflows, SBOMs and data compatibility | Both currently signed Lite source URLs depend on ContentFlow. The compatible validator is in this branch. Transition via the bridge below. |
+| Operator overlays | Private pins, locks and test history | Local review only. No public export. |
+| Engram → existing runtime/tool, Python and pack owners | Existing commands, update policy, repair and root layout, signed channel and privacy policy | No second writable manifest or bypass of current release gates. Recheck all live heads, downstream references and approvals before cutover. |
+
+**Bridge release order**
+
+1. Before moving or retiring anything export recoverable repositories with all branches/tags, unmerged PR refs, LFS if present, release assets, issue/PR metadata and required CI evidence. Independently inventory external download URLs, package indexes, install docs, workflows and downstream references. Restore in an isolated workspace and compare digests. Keep a separate archive for private material. Check permission and license boundaries before each import.
+2. The baseline _sys/core/pack_update_catalog.py restricted _SOURCE_PREFIX to /greatgc-flow/ContentFlow/releases/download/. _sys/core/pack_artifact.py enforces this on acquisition. First ship a compatible Engram client allowing exactly the old path and the new /greatgc-flow/Engram/releases/download/ path with the existing host and redirect restrictions. Keep old signed URLs at this step. Test encoded path variations, nonmember repositories and downgrade refusal. Do not broaden to all GitHub.
+3. Copy or reproducibly rebuild permitted assets at the new location. For ContentFlow preserve three release versions and AI one, five sidecars/payload files per release. Compare all 20 files including checksums and license evidence. See [the rehearsal](README.md#migration-rehearsal--2026-12-14) for all 20 verified historical files. Rebuilding different bytes needs a new version, digest and approval. Aegis is a tracked ZIP separate from the PortaKit release. Check its SHA-256 against the pin and restore its build path and notices.
+4. Have the owner sign an incremented, nonexpired catalog under existing publisher and key controls. Baseline sequence is 3. Use the current monotonic successor at signing. Ship only to compatible clients. Preserve old bytes and signed-history evidence. Never edit a signed catalog in place or copy signing secrets. Rollback uses an approved higher-sequence correction, never a sequence downgrade.
+5. Rehearse without access to source repositories on fresh, upgraded and offline systems. Exercise 0.2.0 → 0.2.1 patch and 0.1.0 migration with verify-only, retained data, close, remove and reinstall. Prove missing ZIP recovery. Verify old clients either have a working old URL or a tested upgrade/manual recovery route. Record unresolved old-client dependencies as retirement blockers.
+6. Compare imports in shadow mode → export a receipt map → explicitly adopt one owner per slot → keep the old tree read-only. Never recursively delete legacy folders. Old absolute paths and standalone tools remain external until verified. On divergence restore the old binding and route to the prior owner. For standalone ContentFlow, preserve explicit tools-dir, CONTENTFLOW_TOOLS_DIR, managed slot and LocalAppData fallback order where applicable.
+7. Only consider archive after proof of parity, restore rehearsal, privacy/license sign-off, release approvals and a communicated support window. Prefer archive while any released client points at old URLs. Deletion is a fresh, separate owner decision after zero unresolved dependencies. Do not conflate repository deletion with installed software removal.
+
+## 3. Measurable completion
+
+No missing admitted ID, unknown owner, silent host write, implicit network fallback, unreviewed external install, orphaned critical issue, or unrecoverable active generation. Require all relevant acceptance cases plus existing Engram regressions and imported adapter suites to pass with traceable receipts before making matching support claims. A passing design audit is enough to begin RED only.
+
+## 4. Review checkpoint on 2026-12-16
+
+The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the acceptance matrix only. It does not measure production readiness or authorize retirement. See the [scope of each rehearsal](README.md#scoped-evidence-on-2026-12-16). Retain manual distribution management and the separate installer cache.
+
+| Source | Decision | Independent evidence still needed |
+|---|---|---|
+| ContentFlow at 01bd1395 | HOLD | Head matches the restored tree manifest. Both signed source URLs still require the original repository. Complete the client bridge, history preservation and deployable restore proof. |
+| PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
+| Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
+
+For a local completeness check run `python -I packs/review_migration.py PATH/packet.json` separately per source. Keep the directory outside Git. Supply source, revision (full commit), outside_writes (redacted observed scopes) and evidence (gate name to SHA-256). Each sibling file named for a gate in GATES must contain JSON with matching source, revision, gate, result PASS and a nonempty reference to the independently reviewed evidence. Missing or changed receipts yield HOLD. An observed outside write downgrades portability to CONDITIONAL. Empty observations leave portability UNVERIFIED. The tool checks packet consistency only. Review the underlying evidence independently. Even a complete packet can only yield ARCHIVE_CANDIDATE. It never grants approval or performs a repository action.
+
+### Manual review on 2026-12-17
+
+The focused suite passed 27 tests on Linux, including simulated cancellation. Windows CI exercises Cancel in the native Engram review dialog. Neither path invokes a vendor installer. Keep assisted launch disabled pending independent publisher admission and a disposable Windows installer trial. Keep repository decisions unchanged.
+
+### Offline checks on 2026-12-18
+
+Linux passed 176 app tests with two Windows skips. T038 exercises reviewed local npm archives, changed bytes and missing or conflicting lock metadata. T062 verifies that an already staged installer survives removal of its download cache and that a same-size replacement fails verification. These checks leave the manual installation boundary and the two assisted UI cases unchanged.
+
+### Installer gate on 2026-12-18
+
+The matrix now has 96/96 scoped passes. See [the Windows evidence and exclusions](README.md#installer-evidence-on-2026-12-18). Reproduce with `python -m pytest _sys/tests/unit/test_apps_handoff.py -k "one_use_review_ticket or windows_installer_cancel"` on Windows. Linux skips the native dialog. Keep production assisted launch gated on reviewed publisher identity, admission and a separate vendor trial. ContentFlow, PortaKit and local operator materials remain on HOLD.
+
+### Installed file comparison on 2026-12-18
+
+Use the [migration comparison](README.md#bring-an-existing-selection-into-engram) after installing and after transferring settings. The focused Linux rehearsal covers ContentFlow program bytes, Notepad++ settings and ComparePlus, extra plugin files, WinMerge scripts and Everything data. Synthetic fixtures preserve the legacy copy. A successful comparison covers only files in recognized source directories. Live launcher behavior, unknown directories, release adoption and private recovery remain independent HOLD criteria.
+
+### PortaKit editor migration on 2026-12-19
+
+The opt-in profile now preserves ComparePlus and JsonTools selections. Run `python -m pytest _sys/tests/unit/test_apps_store.py -k portakit_plugin` for the bundle and individual receipt cases. Changed and missing DLLs failed before receipt checks and now require review. Linux passed 190 app tests with three Windows skips.
+
+A Linux rehearsal restored PortaKit from the recovery pack and called its recommended Notepad++ 8.7.5 install with three pinned vendor archives in a temporary root. A custom config.xml produced 270 matching files and one difference after the offline Engram profile apply. After approved settings import, compare matched all 271 files including both plugins. All 272 original files including the receipt retained their hashes and modification times. The rehearsal bypassed the Windows-only CLI lock and did not run vendor code. Live Windows use and replacement of upstream distribution remain open.
+
+### Selection and rollback review on 2026-12-19
+
+Linux passed 193 app tests with three skips and 126 standalone tests with two skips. The offline pair probe and both current wheel checks passed. All 96 scoped PASS rows reference existing test files. The Windows run for this revision is tracked in [PR 199](https://github.com/greatgc-flow/Engram/pull/199).
+
+- Reproduced and fixed import JSON path disclosure and a missing plugin with matching remaining files. Inspect plugin REVIEW results separately from file counts.
+- Reproduced profile rejection in the picker. Verified editing, provider dependency confirmation, save without apply, cancellation and input preservation.
+- Reproduced an incomplete editor switch preview. Verified an offline 8.7.5 to 8.8.9 fixture and rollback with ComparePlus and a personal session. Vendor UI and plugin loading remain NOT_RUN.
+- ContentFlow remains on HOLD. All 213 restored Git blobs matched the source manifest at 01bd1395. All 20 release files matched. The main catalog at 167d18cb still references both original downloads.
+- PortaKit remains on HOLD. All 206 restored Git blobs matched the manifest at 3597bbc2. Issues 25, 27 and 36 remain open. Released launcher migration and historical recovery still require evidence.
+
+These checks do not authorize signing, publication, migration of active clients or retirement.
+
+### Windows vendor launch qualification
+
+On GitHub-hosted Windows pull requests from `feat/app-manager-*`, the [live test](../../../_sys/tests/unit/test_apps_windows_live.py) acquires the pinned Notepad++, ComparePlus, JsonTools and Pandoc archives. It applies the plan offline in a disposable Korean path, checks Pandoc output and requires both managed DLL paths in the launched editor process. It closes only that process and verifies its managed files again. Local reproduction requires a disposable Windows desktop with development dependencies and network access. In cmd.exe use `set ENGRAM_LIVE_APPS=1` and run `python -m pytest _sys/tests/unit/test_apps_windows_live.py -v`. Leave the flag unset on normal workstations.
+
+A passing launch shows module loading. Individual plugin commands and the host footprint require separate tests. Review the run for the exact SHA in [PR 199](https://github.com/greatgc-flow/Engram/pull/199). The separate generation test covers generated language and style XML during a plugin install, editor update and rollback. Unknown XML still requires review.
+
+The migration rehearsal restores both public source trees in temporary storage. PortaKit receives a cache-only downloader for its recommended editor installation. ContentFlow installs Pandoc from the pinned ZIP using its own CLI. Compare source coverage after the settings transfer, check source hashes and modification times, then move the managed directory before launch. The Linux preparation trial matched 274 editor files and four Pandoc files with 280 unchanged source files. It simulated the Pandoc canary and omitted the Windows lock. Only a passing Windows live test covers the original lock, native canary and DLL mappings.
+
+The initial extended Windows test at 016b0c6 started the relocated 8.7.5 editor twice, checked the saved style file and applied a pinned 8.8.9 archive offline. The [vendor checksum list](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.8.9/npp.8.8.9.checksums.sha256) supplies the test digest. Only the temporary catalog changes. The test starts the newer build without the two optional DLLs, edits the style file while closed, rolls back, checks the latest settings and original executable hashes, and starts the restored editor with both original DLLs. Check the exact Windows CI result before claiming this cycle. A Linux replay covers the file transitions only.
+
+The preference regression covers both plugin INI files, invalidation after a source edit and exclusion of unknown DLLs. Save fresh plans after updating the preservation list.
+
+
+### Stable catalog refresh on 2026-12-19
+
+The current Windows test builds its initial catalog from the restored snapshots in temporary storage. It verifies migration at the historical pins before switching to the development defaults. The offline upgrade requests the editor and both plugins together, checks Pandoc 3.15, launches Notepad++ 8.9.9.1 with ComparePlus 3.0.0 and JsonTools 8.6, then verifies the rollback to the original editor and plugin DLLs. The recovery manifest still covers the exact historical ContentFlow tool catalog. The development pack and host use the newer Pandoc and Graphviz pins.
+
+Checked 32 downloaded artifacts against their recorded hashes, including both fd ABIs, both yq formats, three full Python archives and three peer downloads. GitHub release digests, vendor metadata and package registry integrity fields supplied published values where available. The ExifTool and Graphviz ZIPs were hashed locally. Windows runtime defaults follow stable CPython, Node LTS and stable x64 packages. The latest Tesseract source tags lack a newer matching Windows installer. Keep 5.5.3 for the existing handoff. The b5907 CPU asset corresponds to whisper.cpp 1.9.6. The old PortaKit jq record is a migration reference. Its active core owner uses jq 1.8.2.
+
+Development defaults do not replace user overrides. Regenerate saved plans and repopulate offline caches. Pip and npm project maintenance remains manual. No signed release, recovery snapshot or existing user installation changes in this refresh.
+
+The first updated Windows run at f8263b5 reached rollback after running both versions. The previous ZIP shipped contextMenu.xml. The newer editor [creates the file on first use](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp). The generated preferences regression reproduces the untracked file refusal. Preserve this exact file through the existing settings path and keep the unknown XML guard.
+
+The separate [restricted Windows dependency check](https://github.com/greatgc-flow/Engram/actions/runs/50453743965/job/155677550379) passed on c44402f with CPython 3.14.11, MarkupSafe 3.0.4 and Hindsight API Slim 1.3.3. All 197 wheels installed offline. Pip check, four native imports and help passed with an unchanged sampled footprint. Database and round-trip checks remain NOT_RUN.
+
+### Local AI storage rehearsal on 2026-12-19
+
+The [standard-user Windows run](https://github.com/greatgc-flow/Engram/actions/runs/50457552113/job/155689409275) at 9590954 installed the 197 dependency wheels and a separate pinned pg0-embedded 0.18.1 wheel. Hindsight 1.3.3 migrated PostgreSQL 18.7 with pgvector 0.8.7 to revision 987888d4c7fa. The read-only vector query and logical restore into another database passed. The sampled host footprint was unchanged.
+
+The subsequent [bank probe](../../../packs/ai/README.md#disposable-storage-and-bank-recovery) passed on Linux x64 CPython 3.14.11. Engine initialization rejected the old reranker setting. RRF worked with chunk retention, a mock LLM and fixed embeddings. Memory recall and Knowledge Bank passage lookup passed before and after restore. Use the storage receipt from the current Windows provider job for native coverage. Same-cluster recovery reuses roles. Real model accuracy, service operation, production role isolation and independent host recovery remain open. Keep source retirement on hold.
+
+### Fresh-cluster recovery on 2026-12-19
+
+The [previous Windows storage proof](https://github.com/greatgc-flow/Engram/actions/runs/50457870495/job/155690412612) at a14d69f passed both bank reads in one cluster. Requiring distinct PostgreSQL system identifiers exposed that limitation. The [revised rehearsal](../../../packs/ai/README.md#disposable-storage-and-bank-recovery) passed on Linux x64 CPython 3.14.11 with PostgreSQL 18.7, pgvector 0.8.7 and revision 987888d4c7fa. The source cluster and interpreter were gone before the restore. Recreated roles, a fresh login password, vector ordering and both Hindsight bank reads passed.
+
+The application login cannot create databases or roles. Migration needed CREATE on the database for schema initialization. Removing CREATE on the public schema also prevented provider index creation. Keep only schema-level CREATE after migration and verify the restricted login in both phases. Windows CI requires both new storage checks. Cross-host recovery and production qualification remain open.
+
+### Offline pack transition on 2026-12-19
+
+The single-pack patch command at 2d018e7f accepts a local ZIP or a verified cache entry. It checks the current signed catalog, keeps preview and cancellation read-only and uses the existing journal for a compatible patch. A missing archive in the offline app plan now points to this command. The unscoped updater can check other owners online.
+
+Local verification passed for all three catalog signatures and the referenced release ZIP hashes. The focused Linux run passed 295 tests and 19 subtests with 31 skips. The [Windows recovery rehearsal](../../../tools/feasibility/windows_pack_recovery.py) requires full Git history, the pinned offline Python cache and a disposable Windows folder. It checks actual historical catalogs and recovered Lite packages. It exercises 0.1.0 refusal, verification, removal and reinstall separately from the 0.2.0 patch, checks a retained data file and verifies the sibling AI registry entry and launch. Consult the Windows CI step for the tested revision. The parent process rejects network connections. This does not certify machine-wide network isolation.
+
+The two published download URLs still require ContentFlow. A user with an old client and no ZIP still needs a released transition or a supported recovery route. No change to signed metadata or retirement status.
+
+### PortaKit archive and comparison rehearsal on 2026-12-19
+
+The managed 7zip generation now exposes the full CLI as `engram apps run 7z` and `engram apps path 7z`. The file manager remains the primary executable. Local tests covered relocation, argument forwarding, exit status and changed binary refusal. Both generations of 7zr, 7-Zip and WinMerge matched their six pinned hashes. A Linux file rehearsal with simulated Windows locking matched all 329 WinMerge 2.16.46 source files and preserved WinMerge.ini through the 2.16.60.2 update.
+
+Run `test_windows_portakit_archive_and_compare` in the [Windows vendor suite](../../../_sys/tests/unit/test_apps_windows_live.py) on a disposable runner. The test stages pinned vendor assets, runs the restored PortaKit installer offline and compares its files to Engram. It moves the source folders aside, relocates Engram to a Korean path, and tests ZIP creation and both identical and different WinMerge text cases before and after updating. The updated full CLI must work with 7zr detached. This does not exercise the file manager GUI, Office automation, shell registration or actual user shortcuts. Released-client coverage and history preservation remain open.
+
+### PortaKit selection and issue review on 2026-12-19
+
+The inventory regression compares the restored toolsets.json to every Engram selection. Twelve profiles and six aliases already matched by membership. The ten named categories now resolve through the same planner, including four empty groups. The only additional dependency is the external Windows PowerShell check for Aegis. The resolver orders 7zr before full 7-Zip when installation needs it.
+
+| Open discussion | Engineering disposition | Remaining evidence |
+|---|---|---|
+| [25](https://github.com/greatgc-flow/portakit/issues/25) · 34 comments | Keep research and industrial candidates out of automatic installation. Preserve the original research material. | Separate admission decisions for candidates. |
+| [27](https://github.com/greatgc-flow/portakit/issues/27) · 20 comments | Use the host keyboard picker, route filters and reviewed profiles. The recovered personal-kit GUI remains separate. | Compare deployed custom roots and saved selections before replacing launchers. |
+| [36](https://github.com/greatgc-flow/portakit/issues/36) · 10 comments | Support explicit ComparePlus and JsonTools selections and preserve approved preferences. | Review additional plugins separately and confirm the operator's installed set. |
+
+These links and counts are a review index. They do not preserve the discussions or establish released-client coverage. No source issue was closed.
+
+### PortaKit personal selections on 2026-12-20
+
+The v1 and v2 tests in test_apps_store.py cover pin changes, optional plugins, offline cache misses, pending prerequisites and overlapping classifications. The recovered picker model generated a synthetic full inventory on Linux with a Windows module stub. Of 158 choices, 20 tools and two optional plugins were eligible. Eight matched the current version and hash and 14 changed. The other 109 research choices and 27 OS built-ins stayed out. No private kit was used.
+
+Run `test_windows_portakit_personal_kit` on disposable Windows for the native create, read and import path. Compare the selected IDs to the actual locks and both eligible plugin IDs. This covers saved intent only. For issue 27, compare the deployed custom root separately, verify the new command paths after relocation and retain old launchers until users have tested their replacements. The retirement hold remains.
+
+### Update recovery and launcher review on 2026-12-20
+
+The first Windows run of 84ddef2 rolled back unexpectedly. Its journal did not identify the failure stage. The same commit passed on retry. A separate injected failure reproduced an independent defect. If both completion and rollback progress writes failed, the core helper could leave replacement files active. The regression now checks original bytes, removal of new files and unchanged settings. Retry only journal I/O exceptions twice, then proceed with restoration even if the rollback progress marker cannot be written. An unavailable final journal still requires manual inspection. The upgrade harness reports the phase and numeric error code without printing exception text. These tests do not establish the original incident's cause.
+
+For saved PortaKit choices, compare the verified active targets after relocation, update and rollback. The Windows archive rehearsal creates a personal kit using the original CLI and checks both versions after removing access to the old roots. A current target does not establish that deployed shortcuts already point to it. Keep the launcher migration hold.

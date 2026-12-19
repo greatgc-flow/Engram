@@ -53,18 +53,19 @@ engram pack list
 
 Run `engram update --check` to preview compatible patch updates. For a patch with a download URL and no verified local archive, Engram reports “archive will be downloaded on confirm.” Close the app, then run `engram update` and approve the update.
 
-To update from a local pack ZIP, including for a release without a download URL, verify the new ZIP and put it in the pack cache. Set `$packZip` to your ZIP and `$packCache` to the folder under your Engram installation. Engram looks up the archive by its SHA-256 filename.
+For a compatible offline patch, close the app and supply the approved ZIP.
+Engram checks the signed catalog and the archive contents. Preview and
+cancellation leave the installation and cache unchanged. After confirmation,
+Engram caches the ZIP and uses the usual pack transaction. Omit `--from`
+to reuse a verified cache entry.
 
 ```powershell
-$packZip = 'C:\Downloads\contentflow-X.Y.Z.zip'
-$packCache = 'C:\Engram\_sys\data\packages\artifacts'
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $packZip -ErrorAction Stop).Hash.ToLowerInvariant()
-New-Item -ItemType Directory -Force -Path $packCache | Out-Null
-Copy-Item -LiteralPath $packZip -Destination (Join-Path $packCache "$hash.zip")
-engram update --offline
+engram pack patch contentflow --from .\contentflow-0.2.1.zip --dry-run
+engram pack patch contentflow --from .\contentflow-0.2.1.zip
 ```
 
-`--offline` skips pack downloads. Engram can still check core and tools online. Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
+This command targets one pack and makes no online checks. The broader
+`engram update --offline` can still check core and tools online.
 
 ### Migrate ContentFlow from 0.1.0 to 0.2.x
 

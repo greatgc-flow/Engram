@@ -137,7 +137,13 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
     else:
         raise RuntimeError("helper journal timed out")
     if journal["status"] != expected:
-        raise RuntimeError(f"expected {expected}, got {journal['status']}")
+        phase = journal.get("failure_phase")
+        code = journal.get("failure_code")
+        if phase not in ("backup", "inventory_journal", "launcher", "replace", "commit_journal"):
+            phase = "unknown"
+        if type(code) is not int:
+            code = "unknown"
+        raise RuntimeError(f"expected {expected}, got {journal['status']} phase={phase} code={code}")
     if expected == "FAILED_ROLLED_BACK":
         if Path(str(journal_path) + ".undo").read_text(encoding="utf-8-sig").strip() != "ROLLBACK_IN_PROGRESS":
             raise RuntimeError("rollback did not expose in-progress journal")

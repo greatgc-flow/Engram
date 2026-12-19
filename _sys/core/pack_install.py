@@ -241,7 +241,7 @@ def _destination(root, package, release, op_id, *, retained):
     return data | {"new_slot": new_slot, "new_shim": new_shim}
 
 
-def install(root, package, source=None, *, dry_run, yes, confirm, verify_only=False, crash_after=None):
+def install(root, package, source=None, *, dry_run, yes, confirm, verify_only=False, offline=False, crash_after=None):
     source = validate_artifact_source(root, source)
     journal = _idle(root)
     catalog = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
@@ -280,6 +280,7 @@ def install(root, package, source=None, *, dry_run, yes, confirm, verify_only=Fa
             _read_archive(source, package, release)
             detail = f"{label} from {source}"
         else:
+            _require(not offline, f"{exc} (offline mode, use --from PATH to supply the approved ZIP).")
             _require(release.source_url is not None, f"{exc} (use --from PATH to supply the approved ZIP).")
             detail = f"{label} and download {release.artifact[1]} bytes from {release.source_url}"
     else:
@@ -288,7 +289,7 @@ def install(root, package, source=None, *, dry_run, yes, confirm, verify_only=Fa
         return {"exit_code": 0, "detail": f"Would install {detail} using {python}"}
     if not yes and not confirm(detail):
         return {"exit_code": 10, "detail": "Pack install declined. Use --yes for non-interactive installs."}
-    archive = ensure_artifact(root, release, source=source)
+    archive = ensure_artifact(root, release, source=source, offline=offline)
     _provision_python(root, package)
     prepared = {}
 

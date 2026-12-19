@@ -66,7 +66,7 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
 def _build_ctx(cmd: str, extra_args: list) -> dict:
     # Pack commands and Python execution/install use the physical root.
     python_action = cmd == "python" and extra_args[:1] in (["run"], ["use"], ["install"], ["update"])
-    paths = {} if cmd == "pack" or python_action else _resolve_paths(base_dir, sys_dir)
+    paths = {} if cmd in ("apps","pack") or python_action else _resolve_paths(base_dir, sys_dir)
     ctx = {
         "base_dir": base_dir,
         "sys_dir":  sys_dir,
@@ -210,8 +210,8 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
         sys.exit(1)
 
     help_verb = "open" if cmd == "start" else cmd
-    python_child = cmd == "python" and extra_args[:1] == ["run"]
-    if not python_child and help_verb in cli_help.verbs() and cli_help.wants_help(extra_args):
+    child = cmd in ("python", "apps") and extra_args[:1] == ["run"]
+    if not child and help_verb in cli_help.verbs() and cli_help.wants_help(extra_args):
         if len(extra_args) != 1:
             cli_help.usage_error(help_verb, "Help accepts no surplus operands.")
         # one help source for every verb (core/help/<verb>.txt); needs no config, no environment, no network
