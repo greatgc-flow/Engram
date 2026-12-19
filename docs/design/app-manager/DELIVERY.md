@@ -110,3 +110,9 @@ Linux passed 193 app tests with three skips and 126 standalone tests with two sk
 - PortaKit remains on HOLD. All 206 restored Git blobs matched the manifest at 3597bbc2. Issues 25, 27 and 36 remain open. Released launcher migration and historical recovery still require evidence.
 
 These checks do not authorize signing, publication, migration of active clients or retirement.
+
+### Windows vendor launch qualification
+
+On GitHub-hosted Windows pull requests from `feat/app-manager-*`, the [live test](../../../_sys/tests/unit/test_apps_windows_live.py) acquires the pinned Notepad++, ComparePlus, JsonTools and Pandoc archives. It applies the plan offline in a disposable Korean path, checks Pandoc output and requires both managed DLL paths in the launched editor process. It closes only that process and verifies its managed files again. Local reproduction requires a disposable Windows desktop with development dependencies and network access. In cmd.exe use `set ENGRAM_LIVE_APPS=1` and run `python -m pytest _sys/tests/unit/test_apps_windows_live.py -v`. Leave the flag unset on normal workstations.
+
+A passing launch shows module loading. Individual plugin commands and the host footprint require separate tests. Review the run for the exact SHA in [PR 199](https://github.com/greatgc-flow/Engram/pull/199). The separate generation test covers generated language and style XML during a plugin install, editor update and rollback. Unknown XML still requires review.
