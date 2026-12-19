@@ -59,15 +59,22 @@ def probe(args, root):
     command(executable, *pip, "check")
     status = json.loads(command(executable, "-m", "engram_ai", "hindsight", "check-dependencies",
                                 "--base", base, "--venv", venv))
+    command(executable, *pip, "install", "--no-index", "--no-deps", "--no-compile",
+            "--require-hashes", "--find-links", args.database_wheels,
+            "-r", REQUIREMENTS.with_name("windows-pg0.lock.txt"))
+    command(executable, *pip, "check")
+    storage = json.loads(command(executable, REQUIREMENTS.with_name("probe_database.py")))
+    if storage["database"] != "PASS" or storage["backup_restore"] != "PASS":
+        raise RuntimeError("Database qualification failed.")
     if status["status"] != "PASS" or footprint() != baseline:
         raise RuntimeError("The dependency check or sampled host footprint failed.")
-    return status | {"effective_admin": False, "wheel_count": len(wheel_files), "pip_check": "PASS",
+    return status | {"storage": storage, "effective_admin": False, "wheel_count": len(wheel_files), "pip_check": "PASS",
                      "sampled_host_footprint_equal": True}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("archive", "wheelhouse", "ai-wheel", "host-tools"):
+    for name in ("archive", "wheelhouse", "ai-wheel", "host-tools", "database-wheels"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="ai-pack-proof-") as directory:

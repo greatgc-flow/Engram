@@ -58,7 +58,7 @@ jobs:
           if ($result.publisher.support_phase -in @('BUGFIX', 'SECURITY_ONLY') -and
               $result.publisher.compatible -ne $result.identity.version) { throw 'Consumer selection mismatch' }
 
-      - name: Verify locked Hindsight imports and help offline as a standard user
+      - name: Verify Hindsight imports, schema and vector backup offline as a standard user
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -68,6 +68,9 @@ jobs:
           $wheelhouse = Join-Path $dir 'hindsight-wheels'
           python -m pip download --only-binary=:all: --no-deps --require-hashes -d $wheelhouse -r packs/ai/validation/windows-hindsight-cp314.lock.txt
           if ($LASTEXITCODE) { throw 'Hindsight wheel verification failed' }
+          $db = Join-Path $dir 'database-wheels'
+          python -m pip download --only-binary=:all: --no-deps --require-hashes -d $db -r packs/ai/validation/windows-pg0.lock.txt
+          if ($LASTEXITCODE) { throw 'pg0 wheel verification failed' }
           python -m pip wheel --no-deps --wheel-dir $dir packs/ai
           if ($LASTEXITCODE) { throw 'AI wheel build failed' }
           $aiWheel = (Get-Item "$dir/engram_ai_pack-*.whl").FullName
@@ -78,7 +81,7 @@ jobs:
           $batch = Join-Path $dir 'ai-basic-user.cmd'
           @(
             '@echo off'
-            ('"{0}" -B "{1}" --archive "{2}" --wheelhouse "{3}" --ai-wheel "{4}" --host-tools "{5}" > "{6}" 2>&1' -f (Get-Command python.exe).Source,$probe,$archive,$wheelhouse,$aiWheel,$tools,$receipt)
+            ('"{0}" -B "{1}" --archive "{2}" --wheelhouse "{3}" --ai-wheel "{4}" --host-tools "{5}" --database-wheels "{7}" > "{6}" 2>&1' -f (Get-Command python.exe).Source,$probe,$archive,$wheelhouse,$aiWheel,$tools,$receipt,$db)
             ('echo %ERRORLEVEL% > "{0}"' -f $done)
           ) | Set-Content $batch -Encoding ascii
           & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
