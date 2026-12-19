@@ -94,14 +94,26 @@ def select(c, ask=input, *, choices=None, initial=()):
         chosen.add("@" + key[7:] if key.startswith("choose.") else c["aliases"].get(key, key))
     tasks = set(c["profiles"]) | set(c["features"]) | {"@" + k for k in c["choices"]}
     while True:
-        visible = [
-            k for k in keys if query in (k + " " + c["items"][k]["category"]).lower()
-        ]
+        required = _dependents(c, chosen, choices)
+        scope, _, term = query.partition(" ")
+        if not scope.startswith("@"):
+            scope, term = "", query
+        visible = []
+        for key in keys:
+            item = c["items"][key]
+            if scope == "@selected":
+                if key not in chosen and key not in required:
+                    continue
+            elif scope and scope != "@" + item["route"].lower():
+                continue
+            if term.strip() in (key + " " + item["category"]).lower():
+                visible.append(key)
         print("Engram apps | P portable, C conditional, S system, D data, M manual")
-        print("[x] selected  [+] required  |  back clears filter or exits")
+        print("[x] selected  [+] required  | /@P portable | /@selected | back clears filter")
         summary = ", ".join(sorted(chosen)) or "none"
         print(_line(f"Filter: {query or 'all'} | Selected: {summary}"))
-        required = _dependents(c, chosen, choices)
+        if not visible:
+            print("No matches. Use back to clear the filter.")
         rows = visible[page : page + 10]
         for n, key in enumerate(rows, 1):
             row = c["items"][key]
@@ -133,6 +145,9 @@ def select(c, ask=input, *, choices=None, initial=()):
         elif cmd.lstrip("?").isdecimal() and 1 <= int(cmd.lstrip("?")) <= len(rows):
             key = rows[int(cmd.lstrip("?")) - 1]
             if cmd.startswith("?"):
+                item = c["items"][key]
+                print(_line(f"{key} {item['variants'][0]['pin']} | {item['owner']}"))
+                print(_line("Check: " + item["probe"]))
                 print(
                     "Requires:",
                     c["items"][key]["requires"],

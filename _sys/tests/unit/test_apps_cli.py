@@ -537,3 +537,25 @@ def test_picker_edits_profile_without_applying_or_overwriting(tmp_path, monkeypa
     answers = iter(["q"])
     assert apps_cli._main(ROOT, [*args[:-1], str(cancelled)]) == 0
     assert not cancelled.exists()
+
+
+def test_picker_filters_routes_and_shows_dependency_review(capsys):
+    from core import apps_catalog, apps_cli
+
+    c = apps_catalog.load(ROOT)
+    screens = []
+    answers = iter(["/@P compareplus", "1", "/@selected", "?2", "/@s", "?1",
+                    "/@M mermaid", "/@s pandoc", "back", ""])
+
+    def ask(prompt):
+        screens.append(capsys.readouterr().out)
+        return next(answers)
+
+    assert apps_cli.select(c, ask) == ["compareplus"]
+    assert "[x] P compareplus" in screens[3] and "[+] P notepad++" in screens[3]
+    assert "8.7.5" in screens[4] and "vscode" in screens[4]
+    assert "S espeak-ng" in screens[5] and "P notepad++" not in screens[5]
+    assert "handoff" in screens[6] and "espeak-ng-data" in screens[6]
+    assert "M mermaid-cli" in screens[7] and "M faster-whisper" not in screens[7]
+    assert "No matches" in screens[8]
+    assert "Filter: all | Selected: compareplus" in screens[9]
