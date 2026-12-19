@@ -112,6 +112,11 @@ jobs:
         python -B tools/feasibility/windows_python_install.py $cache
         exit $LASTEXITCODE
 
+    - name: Rehearse signed ContentFlow migration and local patch without source downloads
+      shell: pwsh
+      timeout-minutes: 8
+      run: python -B tools/feasibility/windows_pack_recovery.py (Join-Path $env:RUNNER_TEMP 'engram-offline-archives')
+
     - name: Verify atomic Python patch and retained project pin
       shell: pwsh
       timeout-minutes: 8
