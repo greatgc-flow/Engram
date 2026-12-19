@@ -173,3 +173,9 @@ The inventory regression compares the restored toolsets.json to every Engram sel
 | [36](https://github.com/greatgc-flow/portakit/issues/36) · 10 comments | Support explicit ComparePlus and JsonTools selections and preserve approved preferences. | Review additional plugins separately and confirm the operator's installed set. |
 
 These links and counts are a review index. They do not preserve the discussions or establish released-client coverage. No source issue was closed.
+
+### PortaKit personal selections on 2026-12-20
+
+The v1 and v2 tests in test_apps_store.py cover pin changes, optional plugins, offline cache misses, pending prerequisites and overlapping classifications. The recovered picker model generated a synthetic full inventory on Linux with a Windows module stub. Of 158 choices, 20 tools and two optional plugins were eligible. Eight matched the current version and hash and 14 changed. The other 109 research choices and 27 OS built-ins stayed out. No private kit was used.
+
+Run `test_windows_portakit_personal_kit` on disposable Windows for the native create, read and import path. Compare the selected IDs to the actual locks and both eligible plugin IDs. This covers saved intent only. For issue 27, compare the deployed custom root separately, verify the new command paths after relocation and retain old launchers until users have tested their replacements. The retirement hold remains.

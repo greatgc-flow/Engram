@@ -79,6 +79,16 @@ For interrupted file operations use the original machine and root. Use `engram a
 
 ## Bring an existing selection into Engram
 
+For a saved PortaKit personal selection, pass the v1 or v2 JSON file itself. This works before installing the original tools. Keep the kit and its evidence log together. Use a new output filename outside the old tool tree.
+
+```bat
+engram apps import --from "D:\My kits\KIT.json" --dry-run
+engram apps import --from "D:\My kits\KIT.json" --save-profile kit-selection.json --include-plugins
+engram apps plan --profile kit-selection.json --offline
+```
+
+Omit `--include-plugins` to leave out editor add-ons. Compare `PIN_CHANGED` rows with the new plan before approving anything. The profile carries IDs only. The planner uses the current catalog and may add prerequisites. An empty offline cache produces an offline miss. Exit 3 means some choices need review, even if a profile was written. Research items, OS built-ins and tools that directly require an excluded choice stay out. Inspect the actual installation separately to check custom roots, files and settings.
+
 Point import at the directory containing .portakit-state.json or a ContentFlow tools directory containing ID/version/.contentflow-tool.json. Use the actual configured tools directory if the previous installation used an override. Inspection never runs or changes the old programs. Keep the original tree for rollback.
 
 ```bat

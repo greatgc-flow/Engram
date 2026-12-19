@@ -95,6 +95,8 @@ The single-use review ticket binds the root identity, host, process, product, ef
 
 The read-only compare command reuses the legacy receipt scanner and verifies managed generations before comparing source files. It refuses pending transactions and checks the active pointer again at the end. One-way source coverage permits destination-only files. A selection profile carries no comparison results. No compare outcome transfers ownership or authorizes source removal.
 
+A PortaKit personal kit describes requested IDs, not the installed inventory. File import checks the partition of locked, research and built-in IDs. Only curated tools and explicitly included supported plugin choices can enter the portable profile. Map jsontools-npp to jsontools. Compare saved versions and hashes with the effective catalog for review. Never import a download location, destination, kit name, executable, approval or host binding from a selection. Directory import remains a separate receipt inspection.
+
 The interactive picker starts from the same public profile as the planner. It resolves saved choice IDs back to picker tasks and tracks dependent selections. Saving an edited profile uses exclusive creation and suppresses the apply prompt. Profile edits never carry a transaction approval.
 
 Stored version pins and current and previous managed editor plugin IDs participate in the approval digest. Rollback labels use stored pins. Only the explicit external path lookup returns a ContentFlow entry path. File counts and plugin receipt checks are independent. An unresolved plugin receipt requires review even if the remaining files match.
