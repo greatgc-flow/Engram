@@ -1113,3 +1113,20 @@ def test_missing_receipted_plugin_requires_review_even_when_all_files_match(pilo
     assert row["status"] == "REVIEW" and row["addons"]["compareplus"] == "REVIEW"
     assert apps_cli._main(pilot, args) == 3
     assert "compareplus" in capsys.readouterr().out
+
+
+def test_editor_plan_names_inactive_and_restored_plugins(pilot):
+    editor(pilot, "8.7.5")
+    plan = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])
+    store.apply(pilot, plan, plan["digest"])
+    active = store.location(pilot, "notepad++").parent
+    (active / "session.xml").write_bytes(b"personal")
+    update = editor(pilot, "8.8.9", "update", preview=True)
+    assert "Inactive after switch: compareplus" in update["body"]["actions"][0]["reason"]
+    store.apply(pilot, update, update["digest"])
+    rollback = editor(pilot, operation="rollback", preview=True)
+    assert "Restored plugins: compareplus" in rollback["body"]["actions"][0]["reason"]
+    assert rollback["body"]["actions"][0]["variant"] == "8.7.5-stored"
+    store.apply(pilot, rollback, rollback["digest"])
+    assert store.location(pilot, "compareplus").read_bytes() == plugin_image()
+    assert (store.location(pilot, "notepad++").parent / "session.xml").read_bytes() == b"personal"

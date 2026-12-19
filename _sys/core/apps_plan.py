@@ -308,11 +308,23 @@ def resolve(c, request, facts):
         else:
             detail = item.get("guard") or "manual review required"
         if key == "notepad++" and op in ("rollback", "update"):
-            detail += " / close the editor first. Carry settings and retain extra plugins in the previous directory for review."
+            detail = "Close the editor first. Carry settings and keep extra plugins in the old directory."
+            active = set(facts.get("active_plugins", ()))
+            if op == "rollback":
+                target = set(facts.get("previous_plugins", ()))
+                if target:
+                    detail += " Restored plugins: " + ", ".join(sorted(target))
+            else:
+                target = set(graph).intersection(PLUGINS)
+            if active - target:
+                detail += " Inactive after switch: " + ", ".join(sorted(active - target))
         if route == "C" and op in ("install", "update", "rollback"):
             detail = "close the app first. Files only. Check host writes and INI mode before launch. No service or Office setup."
         if owner == "addon" and op in ("install", "update"):
             detail = "close Notepad++ first. Switch the editor and selected plugin together. Roll back via notepad++."
+        variant = v.get("pin", "external") + "-" + v.get("format", "review")
+        if op == "rollback":
+            variant = facts.get("previous_pins", {}).get(key, "previous") + "-stored"
         work = op in ("install", "update", "stage")
         actions.append(
             {
@@ -322,7 +334,7 @@ def resolve(c, request, facts):
                 "owner": owner,
                 "operation": op,
                 "reason": reasons[key] + (" / " + detail if detail else ""),
-                "variant": v.get("pin", "external") + "-" + v.get("format", "review"),
+                "variant": variant,
                 "release_ref": ref,
                 "rollback": "previous" if op == "update" else "none",
                 "download_bytes": limit(v) if work and not cached else 0,

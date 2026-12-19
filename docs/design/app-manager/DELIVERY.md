@@ -98,3 +98,15 @@ Use the [migration comparison](README.md#bring-an-existing-selection-into-engram
 The opt-in profile now preserves ComparePlus and JsonTools selections. Run `python -m pytest _sys/tests/unit/test_apps_store.py -k portakit_plugin` for the bundle and individual receipt cases. Changed and missing DLLs failed before receipt checks and now require review. Linux passed 190 app tests with three Windows skips.
 
 A Linux rehearsal restored PortaKit from the recovery pack and called its recommended Notepad++ 8.7.5 install with three pinned vendor archives in a temporary root. A custom config.xml produced 270 matching files and one difference after the offline Engram profile apply. After approved settings import, compare matched all 271 files including both plugins. All 272 original files including the receipt retained their hashes and modification times. The rehearsal bypassed the Windows-only CLI lock and did not run vendor code. Live Windows use and replacement of upstream distribution remain open.
+
+### Selection and rollback review on 2026-12-19
+
+Linux passed 193 app tests with three skips and 126 standalone tests with two skips. The offline pair probe and both current wheel checks passed. All 96 scoped PASS rows reference existing test files. The Windows run for this revision is tracked in [PR 199](https://github.com/greatgc-flow/Engram/pull/199).
+
+- Reproduced and fixed import JSON path disclosure and a missing plugin with matching remaining files. Inspect plugin REVIEW results separately from file counts.
+- Reproduced profile rejection in the picker. Verified editing, provider dependency confirmation, save without apply, cancellation and input preservation.
+- Reproduced an incomplete editor switch preview. Verified an offline 8.7.5 to 8.8.9 fixture and rollback with ComparePlus and a personal session. Vendor UI and plugin loading remain NOT_RUN.
+- ContentFlow remains on HOLD. All 213 restored Git blobs matched the source manifest at 01bd1395. All 20 release files matched. The main catalog at 167d18cb still references both original downloads.
+- PortaKit remains on HOLD. All 206 restored Git blobs matched the manifest at 3597bbc2. Issues 25, 27 and 36 remain open. Released launcher migration and historical recovery still require evidence.
+
+These checks do not authorize signing, publication, migration of active clients or retirement.

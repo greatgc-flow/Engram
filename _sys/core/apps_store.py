@@ -165,7 +165,13 @@ def observe(root, c):
             if path.exists():
                 artifact.verify(path, v)
                 cached.append(digest(v))
+    editor = registry.get(EDITOR, {})
     return {
+        "active_plugins": sorted(editor.get("addons", {})),
+        "previous_plugins": sorted(editor.get("previous", {}).get("addons", {})),
+        "previous_pins": {
+            key: row["previous"]["pin"] for key, row in registry.items() if row.get("previous")
+        },
         "app_settings": {
             key: _settings(_directory(root, key, row))
             for key, row in registry.items()

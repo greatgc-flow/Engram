@@ -76,6 +76,10 @@ engram apps plan --profile selected.json --write-plan reviewed.json
 engram apps apply --plan reviewed.json --approve DIGEST
 ```
 
+To edit a selection in the keyboard picker, run `engram apps --profile selected.json --save-profile edited.json`. Use `/pandoc` to filter, a row number to toggle, `?` to list tasks and Enter to preview and save. Press `q` to cancel without writing. With `--save-profile` the picker never applies the plan. Use a new output name. A saved profile can still require manual work or missing downloads. To change a provider, add `--choose editor=vscode` and review any remaining explicit Notepad++ dependencies.
+
+Before an editor update, check the named inactive plugins. They stay in the old generation. A rollback preview shows the stored version and the plugins it restores. Close the editor before switching. Recreate plans saved with earlier versions of the pilot.
+
 For PortaKit, preview the detected Notepad++ plugins first. To include ComparePlus and JsonTools in the selection, run `engram apps import --from D:\Portable --save-profile selected.json --include-plugins` before planning. Without this flag the editor selection omits plugins. DETECTED means the expected x64 exports are present. Where individual installation records exist, their pins and file hashes must also match. Bundle installs may lack individual records. Detection does not authenticate legacy DLLs. Engram installs catalog packages only. Exit 3 with the flag means review the partial selection before continuing.
 
 After installing the selection, close both copies. Run these checks separately for the two source roots.
@@ -86,6 +90,8 @@ engram apps compare --from D:\ContentFlow\tools --json
 ```
 
 Compare reads receipt-backed selections and verifies each managed generation. For every source file under an eligible tool directory it checks the same relative path and SHA-256. It skips the ContentFlow receipt itself. Review the counts for MISSING, CHANGED or UNTRACKED files. An untracked copy lacks a managed inventory entry and is outside the settings allowlist. Only known settings and the two supported Notepad++ plugins get individual labels. Extra filenames and file contents stay out of the report.
+
+A plugin marked REVIEW can cause exit 3 even when all remaining files match. Check the original plugin receipt and any missing DLL. The import JSON omits the local program path. Use the explicit path command for local inspection.
 
 For settings differences, preview `engram apps import-settings notepad++ --from D:\Portable\notepad++` or the corresponding application. For missing supported plugins, preview `engram apps plan --add compareplus` or `--add jsontools`. Review other files manually. Rerun compare after applying reviewed changes. Exit 3 indicates outstanding review, including different pins or external owners. Exit 0 covers source files in the reported directories only. It excludes destination-only files, unreceipted tools, registry state and live plugin behavior. Keep the original installation.
 
@@ -101,6 +107,8 @@ engram apps check --add claude --from claude.tgz --lock package-lock.json --offl
 ```
 
 These read-only commands match the effective catalog package, version and URL to a direct node_modules entry in a version 2 or 3 npm lock. They compare the archive against its SHA-512 integrity. A missing or mismatched pin stops verification. MATCH covers only the supplied file. It cannot establish trust in the lock itself, qualify native dependencies or prove a working install. No npm or pip subprocess runs. Recreate saved plans after upgrading this pilot.
+
+For manual pip packages, use a new full Python virtual environment per project. Check the interpreter and the reviewed hash lock, install with `python -m pip install --require-hashes -r requirements.txt` inside that environment and run `python -m pip check`. For a manual npm project, use a clean project copy with its reviewed package.json and package-lock.json. Review lifecycle scripts before running `npm ci` and check `npm ls --depth=0`. Test the application before switching launchers. Retain the old environment and user data for rollback.
 
 Use `engram apps path pandoc --from D:\ContentFlow\tools` to inspect the matching external entry on demand. Without `--from`, path resolves the active Engram copy. Run `engram apps cache pandoc --from D:\Downloads\pandoc.zip` with the original pinned archive to prepare an offline plan. A raw file tool such as tessdata-kor can use the original data file. The cache command verifies the digest and never activates a program. Replan with `--offline` after populating the cache.
 
