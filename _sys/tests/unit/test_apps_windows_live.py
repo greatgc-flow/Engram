@@ -1,10 +1,12 @@
 """Pinned vendor smoke test for disposable Windows app-manager runners."""
 
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -25,6 +27,56 @@ def _install(root, cache=None):
     token = apps_plan.digest(body)
     apps_store.apply(root, {"body": body, "digest": token}, token)
     return {key: apps_store.location(root, key) for key in keys}
+
+
+def _snapshot(folder):
+    return {
+        file.relative_to(folder): (file.stat().st_mtime_ns, apps_artifact.hashed(file))
+        for file in folder.rglob("*") if file.is_file()
+    }
+
+
+def _migrate(root, work):
+    """Run both restored owners with their original Windows locks and local archives."""
+    from core import apps_import
+
+    recovered = work / "recovered"
+    restore = Path(__file__).resolve().parents[3] / "packs/restore_sources.py"
+    subprocess.run([sys.executable, "-I", "-B", restore, recovered], check=True, timeout=60)
+    legacy = work / "legacy"
+    pk, cf = legacy / "portable", legacy / "tools"
+    catalog = apps_catalog.load(root)
+    archives = {}
+    for key in ("notepad++", "compareplus", "jsontools"):
+        variant = catalog["items"][key]["variants"][0]
+        archives[variant["origin"]] = str(apps_artifact.cached_path(root, variant))
+    pandoc = apps_artifact.cached_path(root, catalog["items"]["pandoc"]["variants"][0])
+    adapter = """import json, shutil, sys
+sys.path.insert(0, '.')
+import portakit
+archives = json.loads(sys.argv[1])
+def cached(url, target):
+    shutil.copyfile(archives[url], target)
+sys.exit(portakit.main(['install', 'notepad++', '--recommended', '--root', sys.argv[2]], cached))
+"""
+    subprocess.run([sys.executable, "-I", "-B", "-c", adapter, json.dumps(archives), pk],
+                   cwd=recovered / "portakit", check=True, timeout=60)
+    subprocess.run([sys.executable, "-B", "-E", "-s", "-m", "contentflow", "tools",
+                    "install", "pandoc", "--tools-dir", cf, "--from", pandoc],
+                   cwd=recovered / "ContentFlow", check=True, timeout=90)
+    source = pk / "notepad++"
+    for name in ("langs", "stylers"):
+        shutil.copyfile(source / (name + ".model.xml"), source / (name + ".xml"))
+    (source / "userDefineLang.xml").write_bytes(b"<NotepadPlus/>")
+    before = _snapshot(legacy)
+    report, = apps_import.compare(root, pk)
+    assert report["settings"]["stylers.xml"] == "MISSING"
+    token = apps_store.import_settings(root, "notepad++", source, None)["digest"]
+    apps_store.import_settings(root, "notepad++", source, token)
+    for folder in (pk, cf):
+        report, = apps_import.compare(root, folder)
+        assert report["status"] == "MATCH", report
+    assert before == _snapshot(legacy)
 
 
 def _editor_window(pid):
@@ -79,8 +131,8 @@ def _exercise_editor(paths):
 
 
 @pytest.mark.network
-@pytest.mark.timeout(300)
-def test_windows_vendor_launch(tmp_path):
+@pytest.mark.timeout(480)
+def test_windows_vendor_launch():
     hosted = (
         os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
         and os.getenv("GITHUB_EVENT_NAME") == "pull_request"
@@ -88,9 +140,14 @@ def test_windows_vendor_launch(tmp_path):
     )
     if sys.platform != "win32" or not (hosted or os.getenv("ENGRAM_LIVE_APPS") == "1"):
         pytest.skip("Requires an opted-in disposable Windows runner")
-    root = tmp_path / "이관 test" / "_sys"
-    paths = _install(root)
-    version = subprocess.check_output([paths["pandoc"], "--version"], cwd=root, timeout=20)
-    assert version.splitlines()[0] == b"pandoc 3.14"
-    _exercise_editor(paths)
-    assert apps_store.location(root, "notepad++") == paths["notepad++"]
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        root = work / "이관 test" / "_sys"
+        keys = list(_install(root))
+        _migrate(root, work)
+        moved = root.rename(work / "이동 moved")
+        paths = {key: apps_store.location(moved, key) for key in keys}
+        version = subprocess.check_output([paths["pandoc"], "--version"], cwd=moved, timeout=20)
+        assert version.splitlines()[0] == b"pandoc 3.14"
+        _exercise_editor(paths)
+        assert apps_store.location(moved, "notepad++") == paths["notepad++"]
