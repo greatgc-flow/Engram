@@ -131,7 +131,7 @@ def _kit_row(c, key, pin, state):
     return row
 
 
-def personal_kit(root, source):
+def personal_kit(root, source, catalog=None):
     """Read the frozen PortaKit selection without inspecting an installation."""
     data = _receipt(_plain(source.parent, source.name))
     if not isinstance(data, dict) or data.get("schemaVersion") not in (1, 2):
@@ -146,7 +146,7 @@ def personal_kit(root, source):
             raise ValueError("Invalid kit group")
     if sorted(tools) != sorted([*locks, *pending, *builtin]) or len(set(tools)) != len(tools):
         raise ValueError("Overlapping or missing kit selections")
-    c = apps_catalog.load(root)
+    c = catalog or apps_catalog.load(root)
     if set(locks) - set(c["profiles"]["pk.all-curated"]):
         raise ValueError("Unknown kit lock")
     rows = []
@@ -307,14 +307,47 @@ def _compare_files(root, key, folder, managed, contentflow):
     return report | {"status": "MATCH" if complete else "REVIEW"}
 
 
+def _compare_kit(root, source):
+    """Check the active launch targets for saved choices, without running them."""
+    catalog = apps_catalog.load(root)
+    active = apps_store.managed_rows(root)
+    result = []
+    for row in personal_kit(root, source, catalog):
+        key = row["id"]
+        status = row["state"]
+        if row["selectable"]:
+            if row["owner"] != "file" and not row.get("plugin"):
+                status = "EXTERNAL_OWNER"
+            elif key not in active:
+                status = "NOT_INSTALLED"
+            else:
+                apps_store.location(root, key)
+                if key == "7zip":
+                    apps_store.location(root, "7z")
+                variant = catalog["items"][key]["variants"][0]
+                status = "CURRENT" if active[key]["ref"] == apps_plan.digest(variant) else "OTHER_VERSION"
+        result.append({"id": key, "selection": row["state"], "status": status})
+    return result
+
+
 def compare(root, source):
     """Compare source files to the verified active generation without adopting it."""
     from core import env_ops
 
     if env_ops.active_journal(root):
         raise ValueError("Repair pending")
-    rows = inspect(root, source)
     active = apps_store._state(root)
+    if source.is_file():
+        result = _compare_kit(root, source)
+    else:
+        result = _compare_directory(root, source, active)
+    if env_ops.active_journal(root) or apps_store._state(root) != active:
+        raise ValueError("Managed state changed during comparison. Retry.")
+    return result
+
+
+def _compare_directory(root, source, active):
+    rows = inspect(root, source)
     result = []
     for row in rows:
         key = row["id"]
@@ -335,6 +368,4 @@ def compare(root, source):
         elif row["state"] in ("MATCH", "PIN_ONLY"):
             report["status"] = "EXTERNAL_OWNER"
         result.append(report)
-    if env_ops.active_journal(root) or apps_store._state(root) != active:
-        raise ValueError("Managed state changed during comparison. Retry.")
     return result

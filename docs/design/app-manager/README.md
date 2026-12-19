@@ -89,6 +89,8 @@ engram apps plan --profile kit-selection.json --offline
 
 Omit `--include-plugins` to leave out editor add-ons. Compare `PIN_CHANGED` rows with the new plan before approving anything. The profile carries IDs only. The planner uses the current catalog and may add prerequisites. An empty offline cache produces an offline miss. Exit 3 means some choices need review, even if a profile was written. Research items, OS built-ins and tools that directly require an excluded choice stay out. Inspect the actual installation separately to check custom roots, files and settings.
 
+After relocation or update, run `engram apps compare --from "D:\My kits\KIT.json" --json`. This checks every saved choice, including optional plugins, without launching programs. The selection field compares the historical lock with the catalog. The status field compares the verified active target with that catalog. A current replacement can show both PIN_CHANGED and CURRENT. OTHER_VERSION identifies a different managed build, including a rollback. NOT_INSTALLED, EXTERNAL_OWNER and excluded choices also require review. A matching plugin alone does not confirm host compatibility. For 7zip, both the GUI and CLI entries must resolve. Check file contents and settings separately using the original directory.
+
 Point import at the directory containing .portakit-state.json or a ContentFlow tools directory containing ID/version/.contentflow-tool.json. Use the actual configured tools directory if the previous installation used an override. Inspection never runs or changes the old programs. Keep the original tree for rollback.
 
 ```bat

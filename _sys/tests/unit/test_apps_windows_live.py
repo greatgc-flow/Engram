@@ -268,6 +268,10 @@ def test_windows_portakit_archive_and_compare():
         root, recovered, source = work / "_sys", work / "recovered", work / "portable"
         restore = Path(__file__).resolve().parents[3] / "packs/restore_sources.py"
         subprocess.run([sys.executable, "-I", "-B", restore, recovered], check=True, timeout=60)
+        kit = work / "personal.json"
+        subprocess.run([sys.executable, "-I", "-B", "scripts/my_toolkit.py", "create",
+                        "--name", "portable", "--tool", "7zip", "--tool", "winmerge",
+                        "--out", kit], cwd=recovered / "portakit", check=True, timeout=60)
         keys = ("7zr", "7zip", "winmerge")
         _install(root, recovered=recovered, keys=keys)
         catalog = apps_catalog.load(root)
@@ -290,6 +294,9 @@ def test_windows_portakit_archive_and_compare():
         source.rename(work / "legacy offline")
         recovered.rename(work / "sources offline")
         moved = root.rename(work / "이동 tools")
+        saved = apps_import.compare(moved, kit)
+        assert {r["id"] for r in saved} == {"7zip", "winmerge"}
+        assert all(r["selection"] == "SAME_PIN" and r["status"] == "CURRENT" for r in saved)
         _check_portakit_commands(moved, work, "legacy")
         shutil.copyfile(Path(__file__).resolve().parents[2] / "defaults/apps.json", moved / "defaults/apps.json")
         catalog = apps_catalog.load(moved)
@@ -299,6 +306,8 @@ def test_windows_portakit_archive_and_compare():
         assert (apps_store.location(moved, "winmerge").parent / "WinMerge.ini").read_bytes() == ini
         _switch(moved, "remove", ("7zr",))
         assert "7zr" not in apps_store.managed_rows(moved)
+        updated = apps_import.compare(moved, kit)
+        assert all(r["selection"] == "PIN_CHANGED" and r["status"] == "CURRENT" for r in updated)
         _check_portakit_commands(moved, work, "updated")
         assert _snapshot(work / "legacy offline") == before
 

@@ -1307,3 +1307,37 @@ def test_portakit_saved_kit_preserves_pending_tools(pilot, tmp_path, capsys):
     with pytest.raises(ValueError, match="kit"):
         apps_cli._main(pilot, args[:-2] + [str(tmp_path / "invalid.json")])
     assert not (tmp_path / "invalid.json").exists()
+
+
+def test_compare_kit_after_move_update_and_rollback(pilot, tmp_path, capsys):
+    import json
+    from core import apps_cli
+
+    key = "notepad++"
+    editor(pilot, "8.7.5")
+    plugin = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])
+    store.apply(pilot, plugin, plugin["digest"])
+    source = tmp_path / "original kit.json"
+    lock = {"version": "0", "sha256": "a" * 64, "dest": key}
+    source.write_text(json.dumps({"name": "private", "schemaVersion": 2, "tools": [key],
+        "lockedPins": {key: lock}, "researchOnly": [], "osBuiltins": [],
+        "pluginSelections": [{"host": key, "id": "compareplus", "status": "PINNED_METADATA_ONLY",
+                              "lockedPin": dict(lock, dest="plugins/ComparePlus")}]}))
+    root = pilot.rename(tmp_path / "이동 tools")
+
+    def check(code):
+        assert apps_cli._main(root, ["compare", "--from", str(source), "--json"]) == code
+        raw = capsys.readouterr().out
+        assert "private" not in raw and str(tmp_path) not in raw
+        rows = json.loads(raw)
+        assert rows[0]["selection"] == "PIN_CHANGED"
+        return [row["status"] for row in rows]
+
+    assert check(0) == ["CURRENT", "CURRENT"]
+    editor(root, "8.7.6", "update")
+    assert check(3) == ["CURRENT", "NOT_INSTALLED"]
+    editor(root, operation="rollback")
+    assert check(3) == ["OTHER_VERSION", "CURRENT"]
+    store.location(root, key).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        check(3)

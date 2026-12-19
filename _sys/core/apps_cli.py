@@ -435,19 +435,19 @@ def _main(root, args):
         if not a.source or any(
             v for k, v in vars(a).items() if k not in ("action", "source", "json")
         ):
-            parser.error("Use compare --from DIR [--json]")
+            parser.error("Use compare --from DIR|KIT.json [--json]")
         reports = apps_import.compare(root, _path(a.source))
         if a.json:
             print(json.dumps(reports))
         else:
             for row in reports:
-                print(row["id"], row["status"])
+                print(f"{row['id']} {row['status']} {row.get('selection', '')}".rstrip())
                 for section in ("counts", "settings", "addons"):
                     if row.get(section):
                         print(" ", section, " ".join(
                             f"{k}={v}" for k, v in row[section].items()
                         ))
-        return 0 if all(row["status"] == "MATCH" for row in reports) else 3
+        return 0 if all(row["status"] in ("MATCH", "CURRENT") for row in reports) else 3
     if a.action == "import" or (a.action == "path" and a.source):
         return _import(root, a, parser)
     if a.dry_run:

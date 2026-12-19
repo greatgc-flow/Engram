@@ -16,7 +16,7 @@ Usage: engram apps [--update]
        engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
        engram apps import --from DIR|KIT.json [--dry-run | --save-profile FILE]
                           [--include-plugins] [--json]
-       engram apps compare --from DIR [--json]
+       engram apps compare --from DIR|KIT.json [--json]
        engram apps import-settings ID --from DIR [--approve DIGEST]
        engram apps cache ID --from FILE
        engram apps path ID [--from DIR]
@@ -37,7 +37,8 @@ Description:
   files and pinned Notepad++ plugins can be applied. Close the editor first.
   Import reads tool receipts or a PortaKit v1/v2 kit. Export IDs only.
   Review changed pins in a new plan. Pending tools stay excluded.
-  Compare checks source files against verified managed copies. Exit 3
+  Compare checks source files or saved kit choices against managed apps.
+  CURRENT means the managed target matches the active catalog. Exit 3
   means review is needed. Close both copies before comparing.
   Plan with --from compares the reviewed PortaKit jq transition only.
   Check with --from verifies a core or peer download without installing it.
