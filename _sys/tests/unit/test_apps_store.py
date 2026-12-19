@@ -1130,3 +1130,22 @@ def test_editor_plan_names_inactive_and_restored_plugins(pilot):
     store.apply(pilot, rollback, rollback["digest"])
     assert store.location(pilot, "compareplus").read_bytes() == plugin_image()
     assert (store.location(pilot, "notepad++").parent / "session.xml").read_bytes() == b"personal"
+
+
+def test_editor_generated_settings_survive_plugin_install_update_and_rollback(pilot):
+    current = editor(pilot, "8.7.5")
+    names = ("langs.xml", "stylers.xml", "userDefineLang.xml")
+    for name in names:
+        (current / name).write_bytes(name.encode())
+    plan = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])
+    store.apply(pilot, plan, plan["digest"])
+    updated = editor(pilot, "8.8.9", "update")
+    for name in names:
+        assert (updated / name).read_bytes() == name.encode()
+    (updated / "stylers.xml").write_bytes(b"latest")
+    restored = editor(pilot, operation="rollback")
+    assert (restored / "stylers.xml").read_bytes() == b"latest"
+    assert (current / "stylers.xml").read_bytes() == b"stylers.xml"
+    (restored / "unknown.xml").write_bytes(b"manual")
+    with pytest.raises(ValueError, match="untracked"):
+        editor(pilot, operation="rollback")

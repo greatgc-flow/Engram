@@ -48,7 +48,10 @@ def _folder(root, key, ref):
 
 EDITOR = "notepad++"
 SETTINGS = {
-    EDITOR: {"config.xml", "session.xml", "shortcuts.xml"},
+    EDITOR: {
+        "config.xml", "session.xml", "shortcuts.xml",
+        "langs.xml", "stylers.xml", "userDefineLang.xml",
+    },
     "winmerge": {"WinMerge.ini"},
     "everything": {"Everything.ini", "Bookmarks.csv", "Filters.csv"},
 }

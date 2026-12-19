@@ -1006,7 +1006,10 @@
       "preserveOnUpdate": [
         "config.xml",
         "shortcuts.xml",
-        "session.xml"
+        "session.xml",
+        "langs.xml",
+        "stylers.xml",
+        "userDefineLang.xml"
       ],
       "preserveMissingOnUpdate": [
         "plugins"
