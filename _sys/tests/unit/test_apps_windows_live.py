@@ -79,6 +79,55 @@ sys.exit(portakit.main(['install', 'notepad++', '--recommended', '--root', sys.a
     assert before == _snapshot(legacy)
 
 
+def _switch(root, operation):
+    catalog = apps_catalog.load(root)
+    request = apps_plan.intent(["notepad++"], operation=operation, offline=True)
+    body = apps_plan.resolve(catalog, request, apps_store.observe(root, catalog))
+    assert body["status"] == "READY"
+    assert body["actions"][0]["operation"] == operation
+    token = apps_plan.digest(body)
+    apps_store.apply(root, {"body": body, "digest": token}, token)
+    return apps_store.location(root, "notepad++")
+
+
+def _cycle(root, paths, archive=None):
+    """Change only the disposable catalog. Leave the shipping editor pin intact."""
+    original = paths["notepad++"]
+    baseline = apps_artifact.hashed(original)
+    config = root / "defaults/apps.json"
+    doc = apps_catalog.read(config)
+    item = next(row for row in doc["records"] if row["id"] == "notepad++")
+    item.update(
+        pin="8.8.9",
+        origin="https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/"
+               "v8.8.9/npp.8.8.9.portable.x64.zip",
+        integrity="sha256:4db7d6ae535eb6315e1005137344664cab341555ada9b073644bdea53070e628",
+    )
+    apps_artifact.acquire(root, item, offline=archive is not None, source=archive)
+    config.write_text(json.dumps(doc), encoding="utf-8")
+    before = apps_store._settings(original.parent)
+    assert "config.xml" in before and "stylers.xml" in before
+    updated = _switch(root, "update")
+    assert apps_artifact.hashed(updated) != baseline
+    assert apps_store._settings(updated.parent) == before
+    for key in ("compareplus", "jsontools"):
+        assert not (updated.parent / paths[key].relative_to(original.parent)).exists()
+    if sys.platform == "win32":
+        _exercise_editor({"notepad++": updated})
+    # A user edit made on the newer build must win over the previous generation.
+    with (updated.parent / "stylers.xml").open("ab") as stream:
+        stream.write(b"\n<!-- rollback preference -->\n")
+    latest = apps_store._settings(updated.parent)
+    assert latest["stylers.xml"] != before["stylers.xml"]
+    restored = _switch(root, "rollback")
+    assert apps_artifact.hashed(restored) == baseline
+    assert apps_store._settings(restored.parent) == latest
+    assert apps_store._settings(original.parent) == before
+    for key in ("compareplus", "jsontools"):
+        assert apps_artifact.hashed(apps_store.location(root, key)) == apps_artifact.hashed(paths[key])
+    return {key: apps_store.location(root, key) for key in paths}
+
+
 def _editor_window(pid):
     import ctypes
     from ctypes import wintypes as w
@@ -107,22 +156,26 @@ def _exercise_editor(paths):
 
     exe = paths["notepad++"]
     assert (exe.parent / "doLocalConf.xml").is_file()
-    required = {paths[key].resolve() for key in ("compareplus", "jsontools")}
+    required = {paths[key].resolve() for key in ("compareplus", "jsontools") if key in paths}
+    names = {dll.name.casefold() for dll in required}
     with subprocess.Popen([exe, "-multiInst", "-nosession"],
                           cwd=exe.parent) as child:
         try:
             process = psutil.Process(child.pid)
+            loaded = set()
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
                 assert child.poll() is None, "Editor exited before plugin checks"
                 window = _editor_window(child.pid)
-                if window:
-                    loaded = {Path(m.path) for m in process.memory_maps() if m.path}
+                if window and ctypes.windll.user32.IsWindowVisible(window):
+                    loaded = {Path(m.path).resolve() for m in process.memory_maps()
+                              if m.path and Path(m.path).name.casefold() in names}
                     if required <= loaded:
                         break
                 time.sleep(0.5)
             else:
-                pytest.fail("Editor window or pinned plugin mappings missing")
+                missing = sorted(p.name for p in required - loaded)
+                pytest.fail(f"Editor window={bool(window)}, missing plugins={missing}")
             assert ctypes.windll.user32.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
             assert child.wait(timeout=20) == 0
         finally:
@@ -150,4 +203,9 @@ def test_windows_vendor_launch():
         version = subprocess.check_output([paths["pandoc"], "--version"], cwd=moved, timeout=20)
         assert version.splitlines()[0] == b"pandoc 3.14"
         _exercise_editor(paths)
-        assert apps_store.location(moved, "notepad++") == paths["notepad++"]
+        first = apps_store._settings(paths["notepad++"].parent)
+        _exercise_editor(paths)
+        assert apps_store._settings(paths["notepad++"].parent)["stylers.xml"] == first["stylers.xml"]
+        restored = _cycle(moved, paths)
+        _exercise_editor(restored)
+        assert apps_store.location(moved, "notepad++") == restored["notepad++"]
