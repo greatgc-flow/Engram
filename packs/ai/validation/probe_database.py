@@ -1,11 +1,13 @@
 """Verify disposable pg0 storage using the qualified Hindsight environment."""
 import asyncio
 import json
+import multiprocessing
 import os
 import secrets
 import socket
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 from importlib.metadata import distribution
 from pathlib import Path
@@ -19,7 +21,7 @@ def restrict_network(event, args):
         raise RuntimeError("Expected only loopback connections.")
 
 
-def exercise(root):
+def exercise(root, backup, write):
     sys.addaudithook(restrict_network)
     # No external DSN, existing cluster or operator home participates in this test.
     for key in list(os.environ):
@@ -51,7 +53,7 @@ def exercise(root):
         run(binary, "start", "--name", "proof", "--port", port,
             "-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=")
         tools = next((root / "installation").glob("*/bin/pg_dump" + suffix)).parent
-        return round_trip(root, port, tools, suffix, run)
+        return check_cluster(backup, write, port, tools, suffix, run)
     finally:
         run(binary, "stop", "--name", "proof")
 
@@ -74,7 +76,7 @@ async def verify_banks(url, write):
             return [[1.0] + [0.0] * 383 for _ in texts]
 
     engine = MemoryEngine(db_url=url, embeddings=FixtureEmbeddings(),
-                          skip_llm_verification=True, run_migrations=write)
+                          skip_llm_verification=True, run_migrations=False)
     try:
         await engine.initialize()
         content = "The synthetic violet crate is stored in bay seven."
@@ -99,57 +101,98 @@ async def verify_banks(url, write):
         await engine.close()
 
 
-def round_trip(root, port, tools, suffix, run):
+def check_cluster(backup, write, port, tools, suffix, run):
+    app_password = secrets.token_hex(24)
     with closing(psycopg2.connect(dbname="postgres")) as admin:
         admin.autocommit = True
         with admin.cursor() as cursor:
             cursor.execute("SHOW listen_addresses")
             if cursor.fetchone()[0] != "127.0.0.1":
                 raise RuntimeError("Expected loopback only.")
+            cursor.execute("SELECT system_identifier FROM pg_control_system()")
+            cluster = cursor.fetchone()[0]
             cursor.execute("CREATE ROLE reader NOLOGIN NOSUPERUSER")
-            cursor.execute("CREATE DATABASE original")
-            cursor.execute("CREATE DATABASE restored")
+            cursor.execute("CREATE ROLE bank_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %s",
+                           (app_password,))
+            cursor.execute("CREATE DATABASE banks")
 
-    receipt = {}
-    for database in ("original", "restored"):
-        asyncio.run(verify_banks(f"postgresql://postgres@127.0.0.1:{port}/{database}", database == "original"))
-        with closing(psycopg2.connect(dbname=database)) as db, db.cursor() as cursor:
-            if database == "original":
-                cursor.execute("SHOW server_version")
-                receipt["postgres"] = cursor.fetchone()[0]
-                cursor.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-                receipt["pgvector"] = cursor.fetchone()[0]
-                # Keep synthetic rows independent of the provider's private tables.
-                cursor.execute("CREATE TABLE fixture (source text, locator text, embedding vector(3))")
-                cursor.execute("INSERT INTO fixture VALUES ('fixture-B','page-8','[0,1,0]'),"
-                               " ('fixture-A','page-7','[1,0,0]')")
-                cursor.execute("GRANT SELECT ON fixture TO reader")
-                db.commit()
-            cursor.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
-            receipt["revision" if database == "original" else "restored_revision"] = cursor.fetchall()
-            cursor.execute("SET ROLE reader")
-            cursor.execute("SELECT has_table_privilege('fixture', 'INSERT')")
-            if cursor.fetchone()[0]:
-                raise RuntimeError("Fixture reader has write privileges.")
-            cursor.execute("SELECT source, locator FROM fixture ORDER BY embedding <=> '[1,0,0]' LIMIT 1")
-            receipt["nearest" if database == "original" else "restored"] = cursor.fetchone()
-        if database == "original":
-            backup = root / "fixture.dump"
-            run(tools / ("pg_dump" + suffix), "-Fc", "-f", backup, "original")
-            run(tools / ("pg_restore" + suffix), "--exit-on-error", "-d", "restored", backup)
-    return receipt
+    if write:
+        with closing(psycopg2.connect(dbname="banks")) as db, db.cursor() as cursor:
+            cursor.execute("CREATE EXTENSION vector")
+            cursor.execute("CREATE EXTENSION pg_trgm")
+            cursor.execute("CREATE EXTENSION btree_gin")
+            cursor.execute("GRANT CREATE ON SCHEMA public TO bank_app")
+            cursor.execute("GRANT CREATE ON DATABASE banks TO bank_app")
+            db.commit()
+    else:
+        run(tools / ("pg_restore" + suffix), "--exit-on-error", "-d", "banks", backup)
+
+    # Use a separate login for Hindsight. Never put passwords in URLs or CLI arguments.
+    admin_password = os.environ.pop("PG0_PASSWORD")
+    os.environ.update(PGUSER="bank_app", PGPASSWORD=app_password)
+    url = f"postgresql://bank_app@127.0.0.1:{port}/banks"
+    if write:
+        from hindsight_api.migrations import run_migrations_for_schemas
+
+        run_migrations_for_schemas(url, ["public"], embedding_dimension=384)
+        with closing(psycopg2.connect(dbname="banks", user="postgres", password=admin_password)) as db:
+            with db.cursor() as cursor:
+                cursor.execute("REVOKE CREATE ON DATABASE banks FROM bank_app")
+            db.commit()
+    with closing(psycopg2.connect(dbname="banks")) as db, db.cursor() as cursor:
+        cursor.execute("SELECT current_user, rolsuper, rolcreatedb, rolcreaterole, "
+                       "has_database_privilege(current_database(), 'CREATE') "
+                       "FROM pg_roles WHERE rolname = current_user")
+        if cursor.fetchone() != ("bank_app", False, False, False, False):
+            raise RuntimeError("Expected restricted database login.")
+        db.rollback()
+        asyncio.run(verify_banks(url, write))
+        cursor.execute("SHOW server_version")
+        postgres = cursor.fetchone()[0]
+        cursor.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        pgvector = cursor.fetchone()[0]
+        cursor.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
+        revision = cursor.fetchall()
+        if write:
+            cursor.execute("CREATE TABLE fixture (source text, locator text, embedding vector(3))")
+            cursor.execute("INSERT INTO fixture VALUES ('fixture-B','page-8','[0,1,0]'),"
+                           " ('fixture-A','page-7','[1,0,0]')")
+            cursor.execute("GRANT SELECT ON fixture TO reader")
+            db.commit()
+
+    os.environ.update(PGUSER="postgres", PGPASSWORD=admin_password)
+    with closing(psycopg2.connect(dbname="banks")) as db, db.cursor() as cursor:
+        cursor.execute("SET ROLE reader")
+        cursor.execute("SELECT has_table_privilege('fixture', 'INSERT')")
+        if cursor.fetchone()[0]:
+            raise RuntimeError("Fixture reader has write privileges.")
+        cursor.execute("SELECT source, locator FROM fixture ORDER BY embedding <=> '[1,0,0]' LIMIT 1")
+        if cursor.fetchone() != ("fixture-A", "page-7"):
+            raise RuntimeError("Vector retrieval or source locator mismatch.")
+    if write:
+        run(tools / ("pg_dump" + suffix), "-Fc", "-f", backup, "banks")
+    return cluster, {"postgres": postgres, "pgvector": pgvector, "revision": revision}
+
+
+def phase(backup, write):
+    # Close the interpreter and remove its entire cluster before the next phase.
+    with TemporaryDirectory(prefix="bank-proof-") as directory, ProcessPoolExecutor(
+            1, mp_context=multiprocessing.get_context("spawn")) as worker:
+        return worker.submit(exercise, Path(directory).resolve(), backup, write).result()
 
 
 def main():
-    with TemporaryDirectory(prefix="bank-proof-") as directory:
-        receipt = exercise(Path(directory).resolve())
-    if receipt["nearest"] != receipt["restored"] or receipt["nearest"] != ("fixture-A", "page-7"):
-        raise RuntimeError("Vector retrieval or restored source locator mismatch.")
-    if receipt["revision"] != receipt["restored_revision"] or not receipt["revision"]:
-        raise RuntimeError("Hindsight schema revision mismatch.")
-    print(json.dumps({"database": "PASS", "backup_restore": "PASS",
-                      "postgres": receipt["postgres"], "pgvector": receipt["pgvector"],
-                      "revision": receipt["revision"], "memory": "PASS", "knowledge": "PASS"}))
+    with TemporaryDirectory(prefix="bank-transfer-") as transfer:
+        backup = Path(transfer).resolve() / "fixture.dump"
+        source, original = phase(backup, True)
+        target, restored = phase(backup, False)
+    if source == target:
+        raise RuntimeError("Restore reused the source cluster.")
+    if original != restored or not original["revision"]:
+        raise RuntimeError("Server, vector or Hindsight schema revision mismatch.")
+    print(json.dumps(original | {"database": "PASS", "backup_restore": "PASS",
+                                 "fresh_cluster": "PASS", "restricted_login": "PASS",
+                                 "memory": "PASS", "knowledge": "PASS"}))
 
 
 if __name__ == "__main__":

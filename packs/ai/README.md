@@ -50,14 +50,23 @@ Python engine with mock LLM, chunk retention, fixed embeddings and RRF.
 It retains and recalls a synthetic memory and ingests and searches a text
 Knowledge Bank. It checks the document ID, passage index and text. A separate
 two-vector table checks nearest-neighbor ordering under a read-only role.
-The engine itself uses the disposable cluster owner. After a logical dump
-and restore into another database, a new engine repeats both reads without
-ingesting or migrating again. The test compares schema revisions and removes
-the temporary cluster on exit.
+The cluster administrator prepares the database and extensions. Hindsight
+uses a separate login without superuser, database creation or role creation
+rights. Migration temporarily needs database-level CREATE for schema setup.
+After revocation, the login retains CREATE on the dedicated database's
+public schema for provider indexes. This is a test configuration.
 
-This covers same-cluster recovery with existing roles. Model quality, network
-service operation, production permissions and recovery on a different host
-still require separate trials. No database binary ships in the AI pack.
+Only the logical dump crosses between phases. The source process exits and
+its temporary cluster is removed before the second process initializes a
+new cluster, recreates the roles with a fresh application password and runs
+pg_restore. It checks the login again and repeats both reads without
+ingesting or migrating. The probe requires different cluster identifiers
+and matching PostgreSQL, pgvector and schema versions. The storage receipt
+includes `fresh_cluster` and `restricted_login`.
+
+Both phases run on one host. Model quality, network service operation,
+production permissions and cross-host recovery need separate trials.
+No database binary ships in the AI pack.
 
 ## Local Ollama text generation
 
