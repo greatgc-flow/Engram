@@ -79,7 +79,7 @@ if /i "%_HELPVERB%"=="python" (
     for %%A in (list where doctor run use install update pin unpin rebind rollback-app) do if /i "%~2"=="%%A" goto :action_help_check
 )
 if /i "%_HELPVERB%"=="pack" (
-    for %%A in (list install remove) do if /i "%~2"=="%%A" goto :action_help_check
+    for %%A in (list install patch remove) do if /i "%~2"=="%%A" goto :action_help_check
 )
 goto :verb_help_done
 :action_help_check

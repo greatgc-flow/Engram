@@ -252,3 +252,46 @@ def test_T066_offline_cache_needs_pinned_python(update_root, online_release):
     assert result["exit_code"] == 1 and "pinned" in result["detail"]
     assert "python-archives" in result["detail"] and "3.12" in result["detail"]
     assert not (update_root / "ContentFlow").exists()
+
+
+@pytest.mark.parametrize("installed_pack", ["0.2.0", "0.1.0"], indirect=True)
+def test_single_pack_patch_without_original_host(update_root, installed_pack, monkeypatch, tmp_path):
+    pack = installed_pack
+    patch, _ = pack.release("0.2.1")
+    patch["source_url"] = URL
+    pack.write_catalog(pack.base | {"releases": [patch]}, policy={"installed_manifests": [pack.current]})
+    archive = cache_path(update_root, _release(update_root, patch))
+    source = tmp_path / "contentflow-0.2.1.zip"
+    archive.rename(source)
+    monkeypatch.setattr(network_download.urllib.request, "build_opener", lambda *a: pytest.fail("network"))
+    monkeypatch.setattr(updater, "run", lambda *a: pytest.fail("global update"))
+    monkeypatch.setattr(pack_cli, "_confirm", lambda label: False)
+
+    def run(*args):
+        return pack_cli.run({"sys_dir": update_root, "args": ["patch", "contentflow", *args]})
+
+    local = ["--from", str(source)]
+    if b"0.1.0" in pack.program["bin/app.py"]:
+        assert "MIGRATION_REQUIRED" in run(*local, "--yes")["detail"]
+        assert not archive.exists() and pack.index.read_bytes() == wire(pack.installed)
+        return
+    from pathlib import Path
+    from core import apps_catalog, apps_plan, apps_store
+
+    catalog = apps_catalog.load(Path(__file__).resolve().parents[2])
+    body = apps_plan.resolve(catalog, apps_plan.intent(["contentflow"], offline=True, operation="update"),
+                             {"packs": apps_store.pack_findings(update_root, True)})
+    assert "engram pack patch contentflow --from PATH --dry-run" in body["actions"][-1]["reason"]
+    assert "--from" in run("--yes")["detail"]
+    assert run(*local, "--dry-run")["exit_code"] == 0
+    assert run(*local)["exit_code"] == 10
+    assert not archive.exists() and pack.index.read_bytes() == wire(pack.installed)
+    original = source.read_bytes()
+    source.write_bytes(b"damaged")
+    assert run(*local, "--yes")["exit_code"] == 1
+    assert not archive.exists() and pack.index.read_bytes() == wire(pack.installed)
+    source.write_bytes(original)
+    assert run(*local, "--yes")["exit_code"] == 0
+    assert archive.read_bytes() == original
+    assert json.loads(pack.index.read_bytes())["entries"][0]["release_manifest_sha256"] == patch["manifest_sha256"]
+    assert run("--yes")["exit_code"] == 0

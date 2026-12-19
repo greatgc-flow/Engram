@@ -209,6 +209,9 @@ def resolve(c, request, facts):
                 detail += " / engram update --check" + (
                     " --offline" if request["offline"] else ""
                 )
+            elif state == "ARTIFACT_UNVERIFIED":
+                op = "block"
+                detail += f" / engram pack patch {key} --from PATH --dry-run"
             elif state == "MIGRATION_REQUIRED":
                 op = "block"
                 detail += (
