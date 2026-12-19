@@ -53,7 +53,7 @@ Description:
   verified entry point. Read docs/design/app-manager before piloting.
 
 Options:
-  --add ID           App, pk.profile, pk.category or @group (repeat, default none).
+  --add ID           App, pk.profile, pk.category or @group (repeatable).
   --feature NAME     Feature requirements (repeat, default none).
   --choose GROUP[=ID]  Bind a provider (default prompt or pending).
   --category NAME    Filter list (default all).
