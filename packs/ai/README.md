@@ -36,6 +36,29 @@ Service startup, local generation and Memory/Knowledge Bank round-trips are
 separate checks. The wheel excludes provider wheels, locks, model data and
 workspace data.
 
+### Disposable storage and bank recovery
+
+The Windows provider workflow adds one hash-locked pg0-embedded 0.18.1
+wheel from a separate wheelhouse after the dependency check. Run
+`python -I -B validation/probe_database.py` in the disposable qualification
+environment with that wheel installed. No operator DSN or bank is required.
+The dependency command retains its narrower receipt. See the separate
+`storage` result in the workflow for database and bank checks.
+
+The probe starts a loopback-only temporary cluster and invokes Hindsight's
+Python engine with mock LLM, chunk retention, fixed embeddings and RRF.
+It retains and recalls a synthetic memory and ingests and searches a text
+Knowledge Bank. It checks the document ID, passage index and text. A separate
+two-vector table checks nearest-neighbor ordering under a read-only role.
+The engine itself uses the disposable cluster owner. After a logical dump
+and restore into another database, a new engine repeats both reads without
+ingesting or migrating again. The test compares schema revisions and removes
+the temporary cluster on exit.
+
+This covers same-cluster recovery with existing roles. Model quality, network
+service operation, production permissions and recovery on a different host
+still require separate trials. No database binary ships in the AI pack.
+
 ## Local Ollama text generation
 
 Use an existing loopback Ollama server with cloud features disabled. The
@@ -52,7 +75,7 @@ engram-ai ollama generate --model NAME:TAG --model-digest SHA256 --prompt-file p
 engram-ai ollama generate --help
 ```
 
-Choose the exact name and digest from the local inventory. Separate
+Choose the exact name and digest from the local inventory.
 The development source adds `check-model` for inventory verification only.
 Use a schema 1 stack with `[models]` keys `primary` and `primary_digest` or
 `light` and `light_digest`. The endpoint stays on loopback. Use `--port` to

@@ -64,12 +64,13 @@ def probe(args, root):
             "-r", REQUIREMENTS.with_name("windows-pg0.lock.txt"))
     command(executable, *pip, "check")
     storage = json.loads(command(executable, REQUIREMENTS.with_name("probe_database.py")))
-    if storage["database"] != "PASS" or storage["backup_restore"] != "PASS":
+    if any(storage[key] != "PASS" for key in ("database", "backup_restore", "memory", "knowledge")):
         raise RuntimeError("Database qualification failed.")
     if status["status"] != "PASS" or footprint() != baseline:
         raise RuntimeError("The dependency check or sampled host footprint failed.")
-    return status | {"storage": storage, "effective_admin": False, "wheel_count": len(wheel_files), "pip_check": "PASS",
-                     "sampled_host_footprint_equal": True}
+    return {"status": "PASS", "dependencies": status, "storage": storage,
+            "effective_admin": False, "wheel_count": len(wheel_files), "pip_check": "PASS",
+            "sampled_host_footprint_equal": True}
 
 
 def main():
