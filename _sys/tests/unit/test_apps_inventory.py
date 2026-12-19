@@ -37,8 +37,28 @@ def test_T002_invalid_identity(bad):
 
 
 def test_T004_legacy_profiles():
+    import json
+    from zipfile import ZipFile
+
+    from core import apps_plan
+
     c = catalog.load(ROOT)
-    assert len(c["profiles"]) == 18
+
+    with ZipFile(ROOT.parent / "packs/recovery/portakit.zip") as archive:
+        source = json.loads(archive.read("toolsets.json"))
+    groups = {item["id"]: set(item["tools"]) for item in source["categories"]}
+    expected = dict(groups)
+    for row in source["profiles"] + source["aliases"]:
+        expected[row["id"]] = set(row.get("tools", [])).union(*(groups[k] for k in row["categories"]))
+    assert len(expected) == 28
+    assert {k: set(v) for k, v in c["profiles"].items()} == {"pk." + k: v for k, v in expected.items()}
+    for key, members in expected.items():
+        plan = apps_plan.resolve(c, apps_plan.intent(["pk." + key], offline=True), {})
+        ids = [action["id"] for action in plan["actions"]]
+        prerequisites = {"winps"} if "aegis" in members else set()
+        assert set(ids) == members | prerequisites, key
+        if "7zip" in members:
+            assert ids.index("7zr") < ids.index("7zip")
     assert len(c["profiles"]["pk.all-curated"]) == 20
     assert c["profiles"]["pk.nw"] == []
     assert "compareplus" not in c["profiles"]["pk.all-curated"]

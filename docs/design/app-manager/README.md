@@ -19,6 +19,14 @@ engram apps plan --add pk.portable-productivity
 engram apps plan --add pandoc --write-plan pandoc.json
 ```
 
+The 28 PortaKit selectors include 12 profiles, six legacy aliases and ten
+categories. Use `engram apps plan --add pk.files` or enter `:pk.files` in
+the picker. Other categories are `pk.text`, `pk.structured-data`, `pk.network`,
+`pk.development` and `pk.automation`. The original empty groups `pk.system`,
+`pk.security`, `pk.documents` and `pk.transfer` select nothing. Aegis adds a
+Windows PowerShell prerequisite. Conditional and manual routes keep their
+existing review requirements.
+
 Use `engram apps` for the keyboard menu or `engram apps --update` for a pin change. Enter a number to toggle an item, `/text` to filter, `n` or `p` to page, `?2` to inspect the second row and `?` to show task names. Toggle a task with `:ocr-ko`, a kit with `:pk.nw` or an alternative group with `:@editor`. Rows marked `+` are required by another selection. Toggling a required row lists the selections that depend on it. Press Enter to keep them or type `REMOVE` to deselect them together. Type `back` or send Escape to clear a filter or page without losing edits. Repeat at the top to cancel. Enter previews the plan. Cancel with `q` at selection or decline the confirmation. If a mixed selection cannot run, type `FILES` to request a second preview of independent, directly selected files. No blocked parent implicitly promotes its prerequisites. Type `APPLY` only after reviewing the resulting scope.
 
 Filter by route with `/@P` for portable, `/@C` for conditional, `/@S` for system installers, `/@D` for data or `/@M` for manual tools. Add search text after a space, for example `/@M mermaid`. Use `/@selected` to review selected rows and resolved dependencies. Filters only change the view. Hidden selections remain in the plan. Use `?2` to inspect the catalog version, owner, check instructions, dependencies and alternatives without running a probe.
@@ -185,7 +193,7 @@ The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPE
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
-| W0 | 61 public source rows → 52 app IDs, 9 overlaps, 18 kit names, 3 multi-variant IDs. See `test_apps_inventory.py`. | Complete deployed override comparison, adoption of old trees and full alias compatibility. |
+| W0 | 61 public source rows → 52 app IDs, 9 overlaps, 28 PortaKit selectors, 3 multi-variant IDs. See `test_apps_inventory.py`. | Complete deployed override comparison, adoption of old trees and full alias compatibility. |
 | W1 | Deterministic dependency expansion, exact hosts, cycles, choice groups, managed Python presence, offline blockers. See `test_apps_plan.py`. | Per-consumer compatibility, persisted defaults and reverse-dependency protection across owners. |
 | W2 | Numbered selector, mixed selection review, CLI JSON, stale approval and explicit export. See `test_apps_cli.py`. | Native terminal width, accessibility, per-item progress and receipt export. |
 | W3 | Minimal offline launcher fixture, cache and file checks, install, update, detach, rollback, simulated interruption and moved root. See `test_apps_store.py`. | Full 7-Zip on Windows, live plugin compatibility and broader settings preservation, interrupted phases on real volumes and clean-host online setup. |

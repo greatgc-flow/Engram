@@ -847,6 +847,42 @@
     }
   },
   "profiles": {
+    "pk.files": [
+      "winmerge",
+      "fd",
+      "fzf",
+      "7zr",
+      "everything",
+      "7zip"
+    ],
+    "pk.text": [
+      "notepad++",
+      "ripgrep",
+      "bat",
+      "sd",
+      "grepwin"
+    ],
+    "pk.structured-data": [
+      "jq",
+      "yq",
+      "miller",
+      "dasel"
+    ],
+    "pk.system": [],
+    "pk.network": [
+      "tcpview",
+      "psping"
+    ],
+    "pk.security": [],
+    "pk.development": [
+      "delta"
+    ],
+    "pk.automation": [
+      "hyperfine",
+      "aegis"
+    ],
+    "pk.documents": [],
+    "pk.transfer": [],
     "pk.essentials": [
       "jq",
       "notepad++",

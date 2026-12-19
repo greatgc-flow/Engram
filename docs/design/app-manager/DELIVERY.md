@@ -161,3 +161,15 @@ The two published download URLs still require ContentFlow. A user with an old cl
 The managed 7zip generation now exposes the full CLI as `engram apps run 7z` and `engram apps path 7z`. The file manager remains the primary executable. Local tests covered relocation, argument forwarding, exit status and changed binary refusal. Both generations of 7zr, 7-Zip and WinMerge matched their six pinned hashes. A Linux file rehearsal with simulated Windows locking matched all 329 WinMerge 2.16.46 source files and preserved WinMerge.ini through the 2.16.60.2 update.
 
 Run `test_windows_portakit_archive_and_compare` in the [Windows vendor suite](../../../_sys/tests/unit/test_apps_windows_live.py) on a disposable runner. The test stages pinned vendor assets, runs the restored PortaKit installer offline and compares its files to Engram. It moves the source folders aside, relocates Engram to a Korean path, and tests ZIP creation and both identical and different WinMerge text cases before and after updating. The updated full CLI must work with 7zr detached. This does not exercise the file manager GUI, Office automation, shell registration or actual user shortcuts. Released-client coverage and history preservation remain open.
+
+### PortaKit selection and issue review on 2026-12-19
+
+The inventory regression compares the restored toolsets.json to every Engram selection. Twelve profiles and six aliases already matched by membership. The ten named categories now resolve through the same planner, including four empty groups. The only additional dependency is the external Windows PowerShell check for Aegis. The resolver orders 7zr before full 7-Zip when installation needs it.
+
+| Open discussion | Engineering disposition | Remaining evidence |
+|---|---|---|
+| [25](https://github.com/greatgc-flow/portakit/issues/25) · 34 comments | Keep research and industrial candidates out of automatic installation. Preserve the original research material. | Separate admission decisions for candidates. |
+| [27](https://github.com/greatgc-flow/portakit/issues/27) · 20 comments | Use the host keyboard picker, route filters and reviewed profiles. The recovered personal-kit GUI remains separate. | Compare deployed custom roots and saved selections before replacing launchers. |
+| [36](https://github.com/greatgc-flow/portakit/issues/36) · 10 comments | Support explicit ComparePlus and JsonTools selections and preserve approved preferences. | Review additional plugins separately and confirm the operator's installed set. |
+
+These links and counts are a review index. They do not preserve the discussions or establish released-client coverage. No source issue was closed.
