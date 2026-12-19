@@ -1149,3 +1149,36 @@ def test_editor_generated_settings_survive_plugin_install_update_and_rollback(pi
     (restored / "unknown.xml").write_bytes(b"manual")
     with pytest.raises(ValueError, match="untracked"):
         editor(pilot, operation="rollback")
+
+
+def test_editor_plugin_preferences_follow_settings_but_not_unknown_files(pilot, tmp_path):
+    current = editor(pilot, "8.7.5")
+    source = tmp_path / "legacy"
+    files = ("plugins/Config/ComparePlus.ini", "plugins/Config/JsonTools/JsonTools.ini")
+    for name in files:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"[settings]")
+    other = source / "plugins/Config/other.dll"
+    other.write_bytes(b"unmanaged")
+    key = "notepad++"
+    token = store.import_settings(pilot, key, source, None)["digest"]
+    (source / files[0]).write_bytes(b"[changed]")
+    with pytest.raises(store.Stale):
+        store.import_settings(pilot, key, source, token)
+    token = store.import_settings(pilot, key, source, None)["digest"]
+    store.import_settings(pilot, key, source, token)
+    assert not (current / files[0]).exists()
+    active = store.location(pilot, key).parent
+    assert not (active / other.relative_to(source)).exists()
+    (active / other.relative_to(source)).write_bytes(b"extra")
+    plan = plugin_plan(pilot, [("ComparePlus.dll", plugin_image())])
+    store.apply(pilot, plan, plan["digest"])
+    updated = editor(pilot, "8.8.9", "update")
+    for name in files:
+        assert (updated / name).read_bytes() == (source / name).read_bytes()
+    assert not (updated / other.relative_to(source)).exists()
+    (updated / files[1]).write_bytes(b"[latest]")
+    restored = editor(pilot, operation="rollback")
+    assert (restored / files[1]).read_bytes() == b"[latest]"
+    assert (active / other.relative_to(source)).read_bytes() == b"extra"

@@ -1009,7 +1009,9 @@
         "session.xml",
         "langs.xml",
         "stylers.xml",
-        "userDefineLang.xml"
+        "userDefineLang.xml",
+        "plugins/Config/ComparePlus.ini",
+        "plugins/Config/JsonTools/JsonTools.ini"
       ],
       "preserveMissingOnUpdate": [
         "plugins"

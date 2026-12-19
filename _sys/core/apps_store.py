@@ -51,6 +51,7 @@ SETTINGS = {
     EDITOR: {
         "config.xml", "session.xml", "shortcuts.xml",
         "langs.xml", "stylers.xml", "userDefineLang.xml",
+        "plugins/Config/ComparePlus.ini", "plugins/Config/JsonTools/JsonTools.ini",
     },
     "winmerge": {"WinMerge.ini"},
     "everything": {"Everything.ini", "Bookmarks.csv", "Filters.csv"},
@@ -78,6 +79,7 @@ def _carry(source, target, expected, key=None):
         raise Stale("Settings changed during review")
     for name, checksum in expected.items():
         dest = _plain(target, name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(_plain(source, name), dest)
         if artifact.hashed(dest) != checksum:
             raise Stale("Settings changed during copy")
