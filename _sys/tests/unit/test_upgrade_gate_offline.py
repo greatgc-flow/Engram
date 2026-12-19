@@ -604,3 +604,19 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+
+def test_unexpected_rollback_reports_only_safe_diagnostics(tmp_path, monkeypatch):
+    journal = tmp_path / "_sys/data/temp/core-update/1.0.1/journal.json"
+
+    def run(*args, **kwargs):
+        journal.parent.mkdir(parents=True)
+        journal.write_text(json.dumps({"status": "FAILED_ROLLED_BACK", "failure_phase": "replace",
+                                       "failure_code": -2147024864, "reason": "private path"}))
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError) as failure:
+        upgrade_harness.public_update(tmp_path, tmp_path, tmp_path, {}, "1.0.1", "COMPLETED")
+    assert "phase=replace code=-2147024864" in str(failure.value)
+    assert "private path" not in str(failure.value)
