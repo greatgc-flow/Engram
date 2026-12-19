@@ -116,7 +116,14 @@ For manual pip packages, use a new full Python virtual environment per project. 
 
 Use `engram apps path pandoc --from D:\ContentFlow\tools` to inspect the matching external entry on demand. Without `--from`, path resolves the active Engram copy. Run `engram apps cache pandoc --from D:\Downloads\pandoc.zip` with the original pinned archive to prepare an offline plan. A raw file tool such as tessdata-kor can use the original data file. The cache command verifies the digest and never activates a program. Replan with `--offline` after populating the cache.
 
-After activation use `engram apps run pandoc -- --version` or `engram apps run notepad++`. Run rechecks the active generation, starts only its primary EXE, waits in the calling directory and returns its exit code. Conditional programs can use host state. Check their runtime requirements first. Other owners, arbitrary external paths, installers, data and DLLs cannot be launched through this command. Existing third-party launchers and user settings remain under their previous owner until separately migrated.
+After activation use `engram apps run pandoc -- --version` or `engram apps run notepad++`. Run rechecks the active generation, starts its approved executable, waits in the calling directory and returns its exit code. Conditional programs can use host state. Check their runtime requirements first. Other owners, arbitrary external paths, installers, data and DLLs cannot be launched through this command. Existing third-party launchers and user settings remain under their previous owner until separately migrated.
+
+For the full archive tools, select `7zip`. The plan includes the pinned
+`7zr` extractor when needed. Use `engram apps run 7zip` for the file manager
+and `engram apps run 7z -- t "my files.zip"` for the full command-line tool.
+Use `engram apps path 7z` to resolve the active CLI after a move. The name
+`7z` only selects an executable for path and run. Installation and updates
+remain under `7zip`, and the standalone `7zr` has a narrower format set.
 
 ## Offline pack and model checks
 

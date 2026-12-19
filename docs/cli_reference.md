@@ -524,6 +524,8 @@ Description:
   For a saved profile, --choose GROUP prompts for a replacement in a TTY.
   Cache verifies original files for offline plans. Run starts a managed EXE
   in the caller directory. External receipts never authorize execution.
+  Install 7zip for both programs. Use run 7zip for the file manager and
+  run 7z -- t archive.zip for the full CLI. Path accepts both names.
   Review-portakit compares .portakit-state.json pins without adopting files.
   Verify-model checks primary or light in a local model folder against
   a stack TOML. Check hardware separately before starting a server.

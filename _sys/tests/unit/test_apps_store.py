@@ -131,7 +131,7 @@ def test_T049_failed_update(pilot):
     assert store.location(pilot, "pandoc").read_bytes() == b"first"
 
 
-def test_T044_archive_never_launched(pilot, monkeypatch):
+def test_T044_archive_never_launched(pilot, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
 
@@ -172,6 +172,28 @@ def test_T044_archive_never_launched(pilot, monkeypatch):
     store.apply(pilot, {"body": p, "digest": apps_plan.digest(p)}, apps_plan.digest(p))
     assert calls == ["l", "x"]
     assert store.location(pilot, "7zip").name == "7zFM.exe"
+    import subprocess
+    from core import apps_cli
+
+    cli = store.location(pilot, "7zip").with_name("7z.exe")
+    moved = pilot.rename(pilot.parent / "이동 root")
+    cli = moved / cli.relative_to(pilot)
+    assert apps_cli._main(moved, ["path", "7z"]) == 0
+    assert Path(capsys.readouterr().out.strip()) == cli
+    launches = []
+
+    def launch(argv, **kwargs):
+        launches.append(argv)
+        return SimpleNamespace(returncode=2)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    assert apps_cli._main(moved, ["run", "7z", "--", "t", "my file.zip"]) == 2
+    assert launches == [[str(cli), "t", "my file.zip"]]
+    cli.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        apps_cli._main(moved, ["run", "7z"])
+    assert len(launches) == 1
+
 
 
 def test_T046_mutable_state_survives(pilot):

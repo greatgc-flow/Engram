@@ -114,10 +114,17 @@ def location(root, key):
             _verify(folder, host)
             return _entry(folder, host["addons"][key])
         raise ValueError("No active plugin")
-    row = _state(root).get(key)
+    package = "7zip" if key == "7z" else key
+    row = _state(root).get(package)
     if not row:
         raise ValueError("No active file-owned installation")
-    return _verify(_directory(root, key, row), row)
+    folder = _directory(root, package, row)
+    primary = _verify(folder, row)
+    if key == "7z":
+        if "7z.exe" not in row["members"]:
+            raise ValueError("Missing managed 7-Zip CLI")
+        return _entry(folder, {"entry": "7z.exe"})
+    return primary
 
 
 def managed_rows(root):

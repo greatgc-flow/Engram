@@ -248,14 +248,12 @@ def _run_program(root, args, parser):
     if len(args) < 2 or (len(args) > 2 and args[2] != "--"):
         parser.error("Use run ID [-- ARG ...]")
     key = apps_catalog.valid_id(args[1])
-    item = apps_catalog.load(root)["items"].get(key)
+    item = apps_catalog.load(root)["items"].get("7zip" if key == "7z" else key)
     if not item or item["owner"] != "file" or item["route"] not in ("P", "C"):
         raise ValueError("Select a managed program")
     exe = apps_store.location(root, key)
-    if (
-        exe.suffix.lower() != ".exe"
-        or exe.name.casefold() != Path(item["variants"][0]["bins"][0]).name.casefold()
-    ):
+    expected = "7z.exe" if key == "7z" else Path(item["variants"][0]["bins"][0]).name
+    if exe.suffix.lower() != ".exe" or exe.name.casefold() != expected.casefold():
         raise ValueError("Expected the managed executable")
     return subprocess.run([str(exe), *args[3:]], cwd=_path("."), check=False).returncode
 
