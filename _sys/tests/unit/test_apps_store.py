@@ -660,6 +660,7 @@ def test_T069_T036_contentflow_import_and_update(pilot, tmp_path, capsys):
     assert command("import", "--from", str(old), "--dry-run", "--json") == 0
     rows = json.loads(capsys.readouterr().out)
     assert rows[0]["state"] == "MATCH" and rows[0]["owner"] == "external"
+    assert "entry" not in rows[0] and str(old) not in str(rows)
     assert not (pilot / store.STATE).exists()
     assert command("compare", "--from", str(old), "--json") == 3
     assert json.loads(capsys.readouterr().out)[0]["status"] == "NOT_INSTALLED"
@@ -1090,3 +1091,25 @@ def test_portakit_plugin_receipt_review(pilot, tmp_path, capsys, case):
     assert apps_cli._main(pilot, args) == 3
     assert json.loads(capsys.readouterr().out)[0]["plugins"] == {"jsontools": "REVIEW"}
     assert json.loads(profile.read_bytes())["requested"] == [key]
+
+
+def test_missing_receipted_plugin_requires_review_even_when_all_files_match(pilot, tmp_path, capsys):
+    import json
+    from core import apps_cli
+
+    key = "notepad++"
+    current = editor(pilot, "8.7.5")
+    v = apps_catalog.load(pilot)["items"][key]["variants"][0]
+    source = tmp_path / "legacy"
+    shutil.copytree(current, source / key)
+    (source / ".portakit-state.json").write_text(json.dumps({
+        key: {"version": v["pin"], "dest": key, "sha256": v["integrity"][7:]}
+    }))
+    (source / ".portakit-plugin-state.json").write_text('{"notepad++:compareplus": {}}')
+    args = ["compare", "--from", str(source)]
+    assert apps_cli._main(pilot, args + ["--json"]) == 3
+    row, = json.loads(capsys.readouterr().out)
+    assert row["counts"]["MATCH"] == 2
+    assert row["status"] == "REVIEW" and row["addons"]["compareplus"] == "REVIEW"
+    assert apps_cli._main(pilot, args) == 3
+    assert "compareplus" in capsys.readouterr().out

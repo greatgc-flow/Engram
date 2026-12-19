@@ -248,6 +248,8 @@ def _import(root, a, parser):
         parser.error("Use --dry-run or --save-profile FILE")
     source = _path(a.source)
     rows = apps_import.inspect(root, source)
+    for row in rows:
+        row.pop("entry", None)  # Only the explicit path command returns local paths.
     plugins = {
         key: state
         for row in rows if row["selectable"]

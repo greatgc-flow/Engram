@@ -253,6 +253,10 @@ def compare(root, source):
                 if contentflow:
                     folder = _plain(folder, row["legacy"])
                 report.update(_compare_files(root, key, folder, active[key], contentflow))
+                for addon, state in row.get("plugins", {}).items():
+                    if state == "REVIEW":
+                        report["addons"][addon] = "REVIEW"
+                        report["status"] = "REVIEW"
         elif row["state"] in ("MATCH", "PIN_ONLY"):
             report["status"] = "EXTERNAL_OWNER"
         result.append(report)
