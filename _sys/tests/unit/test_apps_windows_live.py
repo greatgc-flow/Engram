@@ -20,6 +20,7 @@ def _legacy_catalog(root, recovered):
     docs = apps_catalog.read(recovered / "ContentFlow/contentflow/tools.json")
     pandoc = next(x for x in docs if x["id"] == "pandoc")
     old = {x["id"]: x for x in (editor, *editor["recommended"]["plugins"], pandoc)}
+    old.update({x["id"]: x for x in tools if x["id"] in ("7zr", "7zip", "winmerge")})
     config = root / "defaults/apps.json"
     doc = apps_catalog.read(config)
     for item in doc["records"]:
@@ -32,12 +33,11 @@ def _legacy_catalog(root, recovered):
     config.write_text(json.dumps(doc), encoding="utf-8")
 
 
-def _install(root, cache=None, recovered=None):
+def _install(root, cache=None, recovered=None, keys=("notepad++", "compareplus", "jsontools", "pandoc")):
     shutil.copytree(Path(__file__).resolve().parents[2] / "defaults", root / "defaults")
     if recovered:
         _legacy_catalog(root, recovered)
     catalog = apps_catalog.load(root)
-    keys = ["notepad++", "compareplus", "jsontools", "pandoc"]
     for key in keys:
         variant = catalog["items"][key]["variants"][0]
         source = cache / apps_artifact.sha(variant) if cache else None
@@ -106,7 +106,8 @@ def _switch(root, operation, keys=("notepad++",)):
     assert body["actions"][0]["operation"] == operation
     token = apps_plan.digest(body)
     apps_store.apply(root, {"body": body, "digest": token}, token)
-    return apps_store.location(root, "notepad++")
+    if operation != "remove":
+        return apps_store.location(root, next(iter(keys)))
 
 
 def _cycle(root, paths, cache=None):
@@ -200,9 +201,7 @@ def _exercise_editor(paths):
                 child.kill()
 
 
-@pytest.mark.network
-@pytest.mark.timeout(480)
-def test_windows_vendor_launch():
+def _require_disposable_windows():
     hosted = (
         os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
         and os.getenv("GITHUB_EVENT_NAME") == "pull_request"
@@ -210,6 +209,12 @@ def test_windows_vendor_launch():
     )
     if sys.platform != "win32" or not (hosted or os.getenv("ENGRAM_LIVE_APPS") == "1"):
         pytest.skip("Requires an opted-in disposable Windows runner")
+
+
+@pytest.mark.network
+@pytest.mark.timeout(480)
+def test_windows_vendor_launch():
+    _require_disposable_windows()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()
         root = work / "이관 test" / "_sys"
@@ -229,3 +234,70 @@ def test_windows_vendor_launch():
         restored = _cycle(moved, paths)
         _exercise_editor(restored)
         assert apps_store.location(moved, "notepad++") == restored["notepad++"]
+
+
+def _check_portakit_commands(root, work, label):
+    from core import apps_cli
+    from zipfile import ZipFile
+
+    left = work / "left sample.txt"
+    right = work / "right sample.txt"
+    left.write_text("first line\n", encoding="utf-8")
+    archive = work / f"{label}.zip"
+    assert apps_cli._main(root, ["run", "7z", "--", "a", "-tzip", str(archive), str(left)]) == 0
+    with ZipFile(archive) as zipped:
+        assert zipped.read(left.name) == left.read_bytes()
+    for code, content in enumerate((left.read_bytes(), b"other line\n")):
+        right.write_bytes(content)
+        report = work / f"{label}-{code}.html"
+        args = ["run", "winmerge", "--", "/noninteractive", "/enableexitcode", "/noprefs", "/u",
+                str(left), str(right), "/or", str(report)]
+        assert apps_cli._main(root, args) == code
+        assert report.stat().st_size >= 100
+
+
+@pytest.mark.network
+@pytest.mark.timeout(480)
+def test_windows_portakit_archive_and_compare():
+    """Move a managed copy away from legacy owners before exercising both launchers."""
+    from core import apps_import
+
+    _require_disposable_windows()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        root, recovered, source = work / "_sys", work / "recovered", work / "portable"
+        restore = Path(__file__).resolve().parents[3] / "packs/restore_sources.py"
+        subprocess.run([sys.executable, "-I", "-B", restore, recovered], check=True, timeout=60)
+        keys = ("7zr", "7zip", "winmerge")
+        _install(root, recovered=recovered, keys=keys)
+        catalog = apps_catalog.load(root)
+        for key in keys:
+            archive = apps_artifact.cached_path(root, catalog["items"][key]["variants"][0])
+            cmd = [sys.executable, "-I", "-B", "portakit.py", "--archive", archive,
+                   "install", key, "--root", source]
+            subprocess.run(cmd, cwd=recovered / "portakit", check=True, timeout=90)
+        subprocess.run([sys.executable, "-I", "-B", "portakit.py", "configure", "winmerge",
+                        "--root", source], cwd=recovered / "portakit", check=True, timeout=60)
+        before = _snapshot(source)
+        settings = source / "winmerge"
+        ini = (settings / "WinMerge.ini").read_bytes()
+        assert b"Settings/ViewLineNumbers" in ini
+        token = apps_store.import_settings(root, "winmerge", settings, None)["digest"]
+        apps_store.import_settings(root, "winmerge", settings, token)
+        reports = apps_import.compare(root, source)
+        assert {r["id"]: r["status"] for r in reports} == dict.fromkeys(keys, "MATCH"), reports
+        assert _snapshot(source) == before
+        source.rename(work / "legacy offline")
+        recovered.rename(work / "sources offline")
+        moved = root.rename(work / "이동 tools")
+        _check_portakit_commands(moved, work, "legacy")
+        shutil.copyfile(Path(__file__).resolve().parents[2] / "defaults/apps.json", moved / "defaults/apps.json")
+        catalog = apps_catalog.load(moved)
+        for key in keys:
+            apps_artifact.acquire(moved, catalog["items"][key]["variants"][0])
+        _switch(moved, "update", keys)
+        assert (apps_store.location(moved, "winmerge").parent / "WinMerge.ini").read_bytes() == ini
+        _switch(moved, "remove", ("7zr",))
+        assert "7zr" not in apps_store.managed_rows(moved)
+        _check_portakit_commands(moved, work, "updated")
+        assert _snapshot(work / "legacy offline") == before
