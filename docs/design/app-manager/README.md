@@ -83,10 +83,11 @@ To migrate settings after installing the managed application, close both copies 
 
 ```bat
 engram apps import-settings notepad++ --from "D:\Tools\notepad++"
-engram apps import-settings notepad++ --from "D:\Tools\notepad++" --approve DIGEST
+engram apps import-settings notepad++ --from "D:\Tools\notepad++" --setting stylers.xml
+engram apps import-settings notepad++ --from "D:\Tools\notepad++" --setting stylers.xml --approve DIGEST
 ```
 
-Review the add, replace and keep lists and substitute the preview digest. The same operation supports winmerge and everything. The settings allowlist below applies. The copy excludes unknown files and external plugins. Existing managed settings absent at the source survive. The original and previous folders stay on disk. Back up the current settings separately because program rollback carries the current settings forward.
+The first command previews all supported files. The next two preview and apply only the editor styles. Use the digest from the second command. Repeat `--setting NAME` for each desired file, using the exact relative names from the preview. Omitting the option selects all supported source files, including sessions when present. A missing or unsupported selection stops the operation. Review the add, replace and keep lists before approval. The same operation supports winmerge and everything. The settings allowlist below applies. The copy excludes unknown files and external plugins. Existing managed settings absent at the source survive. The original and previous folders stay on disk. Back up the current settings separately because program rollback carries the current settings forward.
 
 Close Notepad++ before changing versions. Updates and rollbacks copy current config.xml, session.xml, shortcuts.xml, langs.xml, stylers.xml, userDefineLang.xml and contextMenu.xml into a fresh program directory. Settings import, updates and rollback also preserve `plugins/Config/ComparePlus.ini` and `plugins/Config/JsonTools/JsonTools.ini`. Review these preferences before importing. Other untracked plugin files stay in the previous directory for manual compatibility review. An editor upgrade starts with the vendor plugins. Rolling back reconstructs the prior program files and carries the latest settings. The existing launcher does not close programs or guarantee live-write consistency. Keep old directories until reviewed.
 

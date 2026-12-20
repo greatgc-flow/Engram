@@ -246,8 +246,13 @@ def _reinstall_editor(work, cache_root):
     system = Path(__file__).resolve().parents[2]
     legacy = work / "legacy"
     source = legacy / "portable/notepad++"
-    with (source / "stylers.xml").open("ab") as stream:
-        stream.write(b"\n<!-- custom style selection -->\n")
+    from xml.etree import ElementTree
+
+    style = "GlobalStyles/WidgetStyle[@name='Default Style']"
+    original = source / "stylers.xml"
+    default = b'<WidgetStyle name="Default Style" styleID="32" fgColor="000000"'
+    assert original.read_bytes().count(default) == 1
+    original.write_bytes(original.read_bytes().replace(default, default.replace(b"000000", b"1256AB")))
     (source / "session.xml").write_bytes(b"<NotepadPlus><!-- legacy only --></NotepadPlus>")
     (legacy / "original.md").write_bytes(b"# Original document\n")
     kit = legacy / "kit.json"
@@ -308,13 +313,14 @@ def _reinstall_editor(work, cache_root):
             apps(*settings, "--approve", review["digest"])
         paths = {key: apps_store.location(root, key) for key in keys}
         editor = paths["notepad++"].parent
+        styles = editor / "stylers.xml"
+        if mode == "profile":
+            assert styles.read_bytes() == original.read_bytes()
         for _ in range(2):
             _exercise_editor(paths)
-            styles = editor / "stylers.xml"
-            if mode == "profile":
-                assert styles.read_bytes() == (source / "stylers.xml").read_bytes()
-            else:
-                assert not styles.exists() or b"custom style selection" not in styles.read_bytes()
+            # The editor upgrades XML metadata and line endings on first use.
+            color = ElementTree.parse(styles).find(style).get("fgColor")
+            assert color.upper() == ("1256AB" if mode == "profile" else "000000")
             assert not (editor / "plugins/JsonTools/JsonTools.dll").exists()
             session = editor / "session.xml"
             assert not session.exists() or b"legacy only" not in session.read_bytes()

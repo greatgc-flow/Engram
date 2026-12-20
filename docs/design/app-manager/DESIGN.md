@@ -23,6 +23,8 @@ The first move is a user procedure composed from existing operations. It adds no
 | R21 · Reversible switch | Validate command paths, a sample result and settings after restart before editing shortcuts or jobs. Run one writer per data set. Normal package rollback stays within its root. Cross-root fallback stops new writers and saves new edits before restoring prior references. | A user can keep the old installation offline. Never assume a database written by a newer version can be reopened by an older program. Use a tested export or keep the new data isolated. |
 | R22 · Source independence | Preserve separate inventories of supported callers, recovery media, history and outstanding references. Require evidence per source before changing its status. | Use a staged compatibility release only when channel isolation or a tested replacement route is missing. An unaffected source can proceed independently. |
 
+**Settings selection (R20).** Restrict optional source names to the existing app allowlist. Bind approval to selected names and hashes plus the current destination state. Preserve managed settings outside the selection. Check exact bytes before launch and check the preference value after restart when the app rewrites its file format.
+
 **Failure behavior.** Missing media, unavailable owners, incompatible pins or unknown data formats leave the affected task pending. Display the missing prerequisite and retry that task through its owner. Do not reinstall unrelated tools, auto-run a system installer, switch callers or overwrite the only copy of any data. A selection file carries intent only. An installed tool is not evidence that a user workflow works.
 
 ## 2. Sources and ownership
