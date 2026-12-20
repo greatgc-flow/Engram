@@ -769,5 +769,8 @@ def run(ctx):
         zipfile.BadZipFile,
     ) as exc:
         print("Apps:", str(exc), file=sys.stderr)
+        if ctx["args"][:1] == ["run"]:
+            print("Before using another installation, save new work separately and close both copies.",
+                  file=sys.stderr)
         rc = getattr(exc, "exit_code", 4)
     return {"status": "failed" if rc else "success", "quiet": True, "exit_code": rc}

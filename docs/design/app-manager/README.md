@@ -11,6 +11,16 @@ Proposed default for the first integrated release. Use a separate empty folder a
 3. **Restore only what you need.** Pick tools again or [reuse a selection](#bring-an-existing-selection-into-engram). Preview settings before importing them. Restore data into the new application using its supported procedure. Keep the old copy unchanged. A fresh folder does not automatically inherit pack data.
 4. **Test and switch.** Start from the new folder with old tools and download locations unavailable. Check a real sample, settings after restart and the command paths used by shortcuts or jobs. Switch those references only after the checks pass. If a check fails, stop the new copy and return to the old launcher. Preserve any newer work separately before switching back. Never run both against the same writable data.
 
+### Switching shortcuts and scripts
+
+Record the current target, arguments, working directory and data location for each shortcut and job. Keep a copy of each original launcher. Pause scheduled writers. Try the new launcher from a separate working folder with a copy of a document. Check any explicit `ENGRAM_SYS_DIR` override in that caller. A stale absolute override can still select the old installation.
+
+Point callers at the stable launcher, for example `"D:\Engram New\engram.cmd" apps run notepad++` or `"D:\Engram New\engram.cmd" apps run pandoc -- "input.md" -t html`. Use `apps path` to inspect the active executable. Do not hard-code its generation directory. Verify the working folder, preferences, exit code and sample result again after a normal update.
+
+If launch fails, pause the job, save new edits outside both roots and close all writers. Verify the saved copy. Restore the prior caller targets with their own data, then check the previous launcher on a copy. Keep the new edits and the failed installation for reconciliation. Do not open a newer database with an older program without a compatible export.
+
+### Local pack media
+
 With full setup and compatible managed Python already available, the following commands use separately supplied, reviewed ZIPs. The paths refer to [prepared local media](DELIVERY.md#prepare-the-unsigned-transition-offline) for the sequence 3 catalog. Choose only the packs you need. Use the signed catalog shipped with the client and keep the unsigned draft outside the installation.
 
 ```bat

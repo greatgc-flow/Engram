@@ -1375,3 +1375,25 @@ def test_T100_select_settings_without_copying_session(pilot, tmp_path, capsys):
     assert (source / "session.xml").read_bytes() == b"unrelated edit"
     with pytest.raises(SystemExit):
         apps_cli._main(pilot, ["list", "--setting", "config.xml"])
+
+
+def test_T103_failed_run_does_not_switch_or_overwrite_edits(pilot, tmp_path, monkeypatch, capsys):
+    from core import apps_cli
+
+    local(pilot)
+    install(pilot)
+    previous = store.location(pilot, "pandoc")
+    local(pilot, b"second", pin="2")
+    install(pilot, "update")
+    active = store.location(pilot, "pandoc")
+    registry = (pilot / store.STATE).read_bytes()
+    edit = tmp_path / "new work.md"
+    edit.write_bytes(b"unpublished changes")
+    active.rename(active.with_suffix(".unavailable"))
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("unexpected fallback"))
+    result = apps_cli.run({"sys_dir": pilot, "args": ["run", "pandoc", "--", str(edit)]})
+    assert result["exit_code"] == 4
+    assert "save new work separately" in capsys.readouterr().err
+    assert (pilot / store.STATE).read_bytes() == registry
+    assert previous.read_bytes() == b"first"
+    assert edit.read_bytes() == b"unpublished changes"
