@@ -498,7 +498,8 @@ Usage: engram apps [--update]
        engram apps import --from DIR|KIT.json [--dry-run | --save-profile FILE]
                           [--include-plugins] [--json]
        engram apps compare --from DIR|KIT.json [--json]
-       engram apps import-settings ID --from DIR [--approve DIGEST]
+       engram apps import-settings ID --from DIR [--setting NAME]
+                                   [--approve DIGEST]
        engram apps cache ID --from FILE
        engram apps path ID [--from DIR]
        engram apps run ID [-- ARG ...]
@@ -557,6 +558,7 @@ Options:
   --exit-code N      Record manual installer exit (default none).
   --dry-run          Review import without export (default review only).
   --include-plugins  Include eligible PortaKit plugin IDs (default off).
+  --setting NAME     Import one setting (repeat, default all supported files).
   --json             Machine-readable output (default text).
 
 Examples:

@@ -1341,3 +1341,37 @@ def test_compare_kit_after_move_update_and_rollback(pilot, tmp_path, capsys):
     store.location(root, key).write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
         check(3)
+
+
+def test_T100_select_settings_without_copying_session(pilot, tmp_path, capsys):
+    import json
+    from core import apps_cli
+
+    current = editor(pilot, "8.7.5")
+    (current / "session.xml").write_bytes(b"local")
+    source = tmp_path / "custom root"
+    source.mkdir()
+    for name in ("config.xml", "session.xml", "stylers.xml", "unknown.dll"):
+        (source / name).write_text("legacy " + name)
+    base = ["import-settings", "notepad++", "--from", str(source)]
+    args = base + ["--setting", "config.xml", "--setting", "stylers.xml"]
+    assert apps_cli._main(pilot, args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["keep"] == ["session.xml"]
+    assert report["replace"] == ["config.xml"] and report["add"] == ["stylers.xml"]
+    approve = ["--approve", report["digest"]]
+    with pytest.raises(store.Stale):
+        apps_cli._main(pilot, base + approve)
+    for name in ("unknown.dll", "../config.xml", "shortcuts.xml"):
+        with pytest.raises(ValueError):
+            apps_cli._main(pilot, base + ["--setting", name])
+    (source / "session.xml").write_bytes(b"unrelated edit")
+    assert apps_cli._main(pilot, args + approve) == 0
+    active = store.location(pilot, "notepad++").parent
+    assert (active / "session.xml").read_bytes() == b"local"
+    assert (active / "config.xml").read_bytes() == b"legacy config.xml"
+    assert (active / "stylers.xml").read_bytes() == b"legacy stylers.xml"
+    assert not (active / "unknown.dll").exists()
+    assert (source / "session.xml").read_bytes() == b"unrelated edit"
+    with pytest.raises(SystemExit):
+        apps_cli._main(pilot, ["list", "--setting", "config.xml"])

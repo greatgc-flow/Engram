@@ -36,7 +36,7 @@ def _parser():
         ],
     )
     p.add_argument("name", nargs="?")
-    for opt in ("add", "feature", "choose"):
+    for opt in ("add", "feature", "choose", "setting"):
         p.add_argument("--" + opt, action="append", default=[])
     source = p.add_mutually_exclusive_group()
     source.add_argument("--from", dest="source")
@@ -335,6 +335,8 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.setting and a.action != "import-settings":
+        parser.error("--setting requires import-settings")
     if a.include_plugins and not (a.action == "import" and a.save_profile):
         parser.error("--include-plugins requires import --save-profile FILE")
     if a.lock is not None and not (a.action == "check" and a.source and a.lock):
@@ -346,15 +348,15 @@ def _main(root, args):
             parser.error("Use review-system in an interactive Windows terminal")
         allowed = {"action", "name"}
         if a.action == "import-settings":
-            allowed.update(("source", "approve"))
+            allowed.update(("source", "approve", "setting"))
             if not a.source:
-                parser.error("Use import-settings ID --from DIR [--approve DIGEST]")
+                parser.error("Use import-settings ID --from DIR [--setting NAME] [--approve DIGEST]")
         elif a.action == "system-result":
             allowed.update(("source", "exit_code"))
         if not a.name or any(v for k, v in vars(a).items() if k not in allowed):
             parser.error("Expected one ID and only the documented options")
         if a.action == "import-settings":
-            report = apps_store.import_settings(root, a.name, _path(a.source), a.approve)
+            report = apps_store.import_settings(root, a.name, _path(a.source), a.approve, a.setting)
             print(json.dumps(report))
             return 0
         from core import apps_handoff

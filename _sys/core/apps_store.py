@@ -63,9 +63,12 @@ def _directory(root, key, row):
     return _folder(root, key, row.get("generation", row["ref"]))
 
 
-def _settings(folder, key=None):
+def _settings(folder, key=None, names=None):
     result = {}
-    for name in SETTINGS[key or folder.parent.name]:
+    allowed = SETTINGS[key or folder.parent.name]
+    if names and not set(names) <= allowed:
+        raise ValueError("Unsupported setting. Use the names from the settings preview.")
+    for name in sorted(set(names) if names else allowed):
         path = _plain(folder, name)
         if path.exists():
             if not path.is_file():
@@ -74,8 +77,8 @@ def _settings(folder, key=None):
     return result
 
 
-def _carry(source, target, expected, key=None):
-    if _settings(source, key) != expected:
+def _carry(source, target, expected, key=None, names=None):
+    if _settings(source, key, names) != expected:
         raise Stale("Settings changed during review")
     for name, checksum in expected.items():
         dest = _plain(target, name)
@@ -258,8 +261,8 @@ def _copy_generation(root, row, current, settings, plugin=None, overlay=None):
             )
         _carry(current, new, settings)
         if overlay:
-            folder, incoming = overlay
-            _carry(folder, new, incoming, app)
+            folder, incoming, names = overlay
+            _carry(folder, new, incoming, app, names)
         new.rename(target)
     restored = dict(row, generation=target.name, members=members, addons=addons)
     _verify(target, restored)
@@ -551,7 +554,7 @@ def pack_findings(root, offline):
     }
 
 
-def import_settings(root, key, source, approval):
+def import_settings(root, key, source, approval, names=None):
     """Overlay only named settings on a verified copy of the active generation."""
     def review():
         before = _state(root)
@@ -561,7 +564,9 @@ def import_settings(root, key, source, approval):
         _verify(folder, before[key])
         _untracked(folder, before[key])
         current = _settings(folder)
-        incoming = _settings(source, key)
+        incoming = _settings(source, key, names)
+        if names and set(names) != incoming.keys():
+            raise ValueError("A selected setting is missing from the source")
         if not incoming:
             raise ValueError("No supported settings in the selected folder")
         token = digest([key, _root_id(root), platform.node(), before, current, incoming])
@@ -580,7 +585,7 @@ def import_settings(root, key, source, approval):
         before, folder, current, incoming, token = review()
         if token != approval:
             raise Stale("Review the settings again")
-        row = _copy_generation(root, before[key], folder, current, overlay=(source, incoming))
+        row = _copy_generation(root, before[key], folder, current, overlay=(source, incoming, names))
         return {
             "before": before, "after": before | {key: row},
             "binding": digest([str(root.resolve()), platform.node()]),
