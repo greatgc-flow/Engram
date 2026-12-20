@@ -231,7 +231,7 @@ The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. Th
 
 ## Traceability
 
-The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. W0–W6 retain 96 scoped PASS cases from local checks, Windows CI and artifact comparisons. W7 adds eight first-move and release checks. T100 passed the selective editor rehearsal. The other seven remain NOT_RUN. Read both groups separately. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
+The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPERATOR.md), [acceptance cases](acceptance.csv) and [cutover plan](DELIVERY.md) define the destination. The table below records narrower implementation evidence. A test function's T number groups related checks. W0–W6 retain 96 scoped PASS cases from local checks, Windows CI and artifact comparisons. W7 adds eight first-move and release checks. T100, T102 and T103 passed the selective editor and caller rehearsals. The other five remain NOT_RUN. Read both groups separately. NOT_RUN means the full scenario has no qualifying result yet, including cases with partial unit coverage. These results do not certify Windows behavior.
 
 | Work | Implemented and exercised | Still required before the corresponding claim |
 |---|---|---|
@@ -242,7 +242,7 @@ The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPE
 | W4 | Three standalone installer pins, offline import, status interpretation and explicit external checks against fixtures. See `test_apps_handoff.py`. | Publisher qualification, controlled UI handoff, live post-install checks and restart on Windows. |
 | W5 | Standalone builds, existing Lite owner diagnostics, tool parity and offline pair probe. See `test_apps_sources.py` and `packs/contentflow/tests`. | Signed publication, single-writer adoption, native media, Office and local inference checks. |
 | W6 | Old and new release paths, verified Aegis mirror, historical release inventory check. See `test_apps_bridge.py` and `packs/verify_archive.py`. | Source-independent restore drill, retained issue and branch history, tested client reinstall or upgrade path and owner approval. |
-| W7 | T100 verified direct and saved selections, an approved style and plugin loading on two starts. [First-move design](DESIGN.md#first-move-requirements-and-design) and [qualification plan](DELIVERY.md#reinstall-first-transition). | Independent clean and offline setup, private recovery, caller switch, fallback and per-source field evidence. |
+| W7 | T100 verified direct and saved selections, an approved style and plugin loading on two starts. T102–T103 exercised a real shortcut and script through update and fallback. [First-move design](DESIGN.md#first-move-requirements-and-design) and [qualification plan](DELIVERY.md#reinstall-first-transition). | Independent clean and offline setup, private recovery and per-source field evidence including deployed callers. |
 
 ### Scoped evidence on 2026-12-16
 
