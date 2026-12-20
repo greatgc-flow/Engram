@@ -570,7 +570,12 @@ def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_relea
     _assert_shim_version(pack.shim, "1.2.3", update_root.parent)
 
 
-@pytest.mark.parametrize("recovery", [None, "resume", "rollback"], ids=["move", "copy-resume", "copy-rollback"])
+@pytest.mark.parametrize("recovery", [
+    pytest.param(None, id="move"),
+    pytest.param("resume", id="copy-resume"),
+    # Rollback repeats the offline rebuild after the interrupted copy on the Windows runner.
+    pytest.param("rollback", id="copy-rollback", marks=pytest.mark.timeout(120)),
+])
 def test_relocate_rebuilds_pack_venv_offline(update_root, make_release, provision, monkeypatch, recovery, capsys):
     pack = make_release()
     portable = update_root.parent
