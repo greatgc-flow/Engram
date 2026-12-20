@@ -75,6 +75,18 @@ Estimates cover hands-on rehearsal with a working candidate, available hosts and
 
 Apply T090–T096 unchanged. An instruction to reinstall alone cannot satisfy the released_clients gate. Keep the old service available during the support window. A remaining caller with no tested alternative blocks retirement of that source. No fixed waiting period proves readiness.
 
+#### Prepare the unsigned transition offline
+
+On Windows, run this from the reviewed development checkout with a new output path outside the checkout. The existing package builder excludes pack ZIPs from the core distribution. Keep the release media separate.
+
+```bat
+python -I -B tools\release\pack_catalog.py prepare-transition --root . --out D:\Review\pack-media
+```
+
+The command verifies the shipped signature, both active Lite manifest references and the public recovery export. It restores the 20 reviewed files under `releases`, checks both current ZIP inventories and emits `manifests` plus `draft.json` for the existing catalog builder. At sequence 3 this proposes sequence 4 with the same expiration, publishers, manifest hashes and versioned filenames. Only the release repository changes in the two references. A changed source set requires fresh review. An existing output is refused. The tool never signs, uploads, replaces the installed catalog or authorizes retirement.
+
+For T097, review the draft against the latest signed sequence before any build. The proposed URLs are unconfirmed until the approved assets are available and independently checked. Test the older reader and channel separately. For T098–T099, `tools/feasibility/windows_pack_recovery.py` starts a fresh pack registry, uses pre-staged Python, checks missing ZIP handling for both packs and then supplies the reviewed local ZIPs to the existing signed client. It detaches the media before launching a ContentFlow sample brief and the AI version command. The parent process rejects socket connects and DNS lookups. This is a repository rehearsal, not network isolation of the full machine. The separate vendor test converts Markdown to HTML using updated Pandoc. A released clean-host install, full disconnected bootstrap and end-to-end user conversion still need evidence.
+
 **Shared release controls and staged fallback**
 
 1. Before moving or retiring anything export recoverable repositories with all branches/tags, unmerged PR refs, LFS if present, release assets, issue/PR metadata and required CI evidence. Independently inventory external download URLs, package indexes, install docs, workflows and downstream references. Restore in an isolated workspace and compare digests. Keep a separate archive for private material. Check permission and license boundaries before each import.

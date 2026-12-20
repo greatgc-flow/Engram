@@ -1,4 +1,4 @@
-"""Rehearse offline ContentFlow recovery in disposable Windows installations."""
+"""Rehearse clean Lite installation and offline recovery in disposable Windows roots."""
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -34,7 +34,7 @@ def archive(folder, version, package="contentflow"):
     return str(path)
 
 
-def rehearse(folder, cache, version, revision):
+def prepare_root(folder, cache):
     root = folder / "_sys"
     env_manifest.write_manifest(root, {"schema_version": env_manifest.SCHEMA_VERSION,
                                       "install_id": env_manifest.new_install_id(),
@@ -45,6 +45,45 @@ def rehearse(folder, cache, version, revision):
     shutil.copytree(SYSTEM / "core/pack-verifier", root / "core/pack-verifier")
     defaults = root / "defaults/packages"
     shutil.copytree(SYSTEM / "defaults/packages/manifests", defaults / "manifests")
+
+    return root
+
+
+def rehearse_fresh(folder, cache):
+    media = folder / "offline media"
+    subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
+                    "prepare-transition", "--root", SYSTEM, "--out", media], check=True, timeout=120)
+    root = prepare_root(folder / "new installation", cache)
+    defaults = root / "defaults/packages"
+    # Only the original signed inputs are trusted. The draft stays outside the client.
+    for name in ("update-catalog.json", "update-trust.json", "update-catalog.sig"):
+        shutil.copyfile(SYSTEM / "defaults/packages" / name, defaults / name)
+    current = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    registry = root / "data/state/package-registry.json"
+    assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
+    for (package, _), ref in current.candidates.items():
+        version = pack_installed._release(root, ref).version
+        args = ["install", package, "--offline", "--yes"]
+        before = registry.read_bytes() if registry.exists() else None
+        missing = pack_cli.run({"sys_dir": root, "args": args})
+        assert missing["exit_code"] == 1 and "--from" in missing["detail"], missing
+        assert (registry.read_bytes() if registry.exists() else None) == before
+        source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"
+        installed = pack_cli.run({"sys_dir": root, "args": [*args, "--from", str(source)]})
+        assert installed["exit_code"] == 0, installed
+    media.rename(folder / "disconnected")
+    findings, unresolved, _ = pack_installed.inspect_installed(root, current, allow_download=False)
+    assert not unresolved and {r.package: r.state for r in findings} == {
+        "contentflow": "CURRENT", "ai": "CURRENT"}, findings
+    assert pack_launch.main("contentflow", ["brief", "preview", "--json"], root=root) == 0
+    assert pack_launch.main("ai", ["--version"], root=root) == 0
+    print(json.dumps({"fresh_offline_pair": "PASS", "missing_media": "PASS",
+                      "catalog_sequence": current.sequence, "media_detached": True}))
+
+
+def rehearse(folder, cache, version, revision):
+    root = prepare_root(folder, cache)
+    defaults = root / "defaults/packages"
 
     def catalog(commit=None):
         for name in ("update-catalog.json", "update-trust.json", "update-catalog.sig"):
@@ -101,6 +140,8 @@ def rehearse(folder, cache, version, revision):
 
 if __name__ == "__main__":
     sys.addaudithook(deny_network)
+    with TemporaryDirectory(prefix="fresh-") as temp:
+        rehearse_fresh(Path(temp).resolve(), Path(sys.argv[1]).resolve())
     for version, revision in BASELINES.items():
         with TemporaryDirectory(prefix="pack-proof-") as temp:
             rehearse(Path(temp).resolve(), Path(sys.argv[1]).resolve(), version, revision)

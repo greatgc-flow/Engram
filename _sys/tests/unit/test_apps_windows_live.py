@@ -131,6 +131,10 @@ def _cycle(root, paths, cache=None):
     if sys.platform == "win32":
         version = subprocess.check_output([current["pandoc"], "--version"], cwd=root, timeout=20)
         assert version.splitlines()[0] == b"pandoc 3.15"
+        sample = root / "portable sample.md"
+        sample.write_text("# Portable sample\n\nTest conversion.\n", encoding="utf-8")
+        output = subprocess.check_output([current["pandoc"], str(sample), "-t", "html"], cwd=root, timeout=20)
+        assert b"<h1" in output and b"<p>Test conversion.</p>" in output
         _exercise_editor(current)
     # A user edit made on the newer build must win over the previous generation.
     with (updated.parent / "stylers.xml").open("ab") as stream:

@@ -11,6 +11,14 @@ Proposed default for the first integrated release. Use a separate empty folder a
 3. **Restore only what you need.** Pick tools again or [reuse a selection](#bring-an-existing-selection-into-engram). Preview settings before importing them. Restore data into the new application using its supported procedure. Keep the old copy unchanged. A fresh folder does not automatically inherit pack data.
 4. **Test and switch.** Start from the new folder with old tools and download locations unavailable. Check a real sample, settings after restart and the command paths used by shortcuts or jobs. Switch those references only after the checks pass. If a check fails, stop the new copy and return to the old launcher. Preserve any newer work separately before switching back. Never run both against the same writable data.
 
+With full setup and compatible managed Python already available, the following commands use separately supplied, reviewed ZIPs. The paths refer to [prepared local media](DELIVERY.md#prepare-the-unsigned-transition-offline) for the sequence 3 catalog. Choose only the packs you need. Use the signed catalog shipped with the client and keep the unsigned draft outside the installation.
+
+```bat
+engram pack install contentflow --offline --from "D:\Review\pack-media\releases\contentflow-v0.2.1\contentflow-0.2.1.zip"
+engram pack install ai --offline --from "D:\Review\pack-media\releases\ai-v0.1.0\ai-0.1.0.zip"
+engram pack list
+```
+
 See the [release decision and evidence](DELIVERY.md#reinstall-first-transition). No step removes the old installation.
 
 ## Try the pilot
