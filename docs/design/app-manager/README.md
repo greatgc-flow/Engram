@@ -2,6 +2,17 @@
 
 Use this branch in a disposable Windows x64 Engram folder. Production releases and retirement of source repositories are on hold. Track Windows host qualification in [draft PR 199](https://github.com/greatgc-flow/Engram/pull/199). The design score measures preparation for TDD only.
 
+## Moving from a standalone installation
+
+Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. The published client still needs the original download service.
+
+1. **Save your work.** Close apps and stop background writers. Back up documents, custom tool roots, settings, kit files and application data outside both installations. For databases use a supported export and test restore. Keep secrets and private models local. Check space for both copies.
+2. **Install fresh.** Verify the new distribution, extract it to an empty folder and run its own launcher from that folder. For portable tools follow [Try the pilot](#try-the-pilot). For signed packs use full setup and check `engram pack list`. Do not copy runtime folders, virtual environments, registries or old executables. Leave system installers and manual pip/npm projects under their existing owners.
+3. **Restore only what you need.** Pick tools again or [reuse a selection](#bring-an-existing-selection-into-engram). Preview settings before importing them. Restore data into the new application using its supported procedure. Keep the old copy unchanged. A fresh folder does not automatically inherit pack data.
+4. **Test and switch.** Start from the new folder with old tools and download locations unavailable. Check a real sample, settings after restart and the command paths used by shortcuts or jobs. Switch those references only after the checks pass. If a check fails, stop the new copy and return to the old launcher. Preserve any newer work separately before switching back. Never run both against the same writable data.
+
+See the [release decision and evidence](DELIVERY.md#reinstall-first-transition). No step removes the old installation.
+
 ## Try the pilot
 
 Start with `engram apps --help`. Help works before setup. On a fresh Windows x64 folder run `engram apps init`. Read the scope and type `y` to prepare only the pinned embedded Python in `_sys/env/apps-python`. It uses the shipped Python declaration, checks the archive SHA-256 and tests the catalog before publishing. No pip packages, other apps, services or shell integration are installed. A full installation already provides a suitable engine and takes precedence.
@@ -193,7 +204,7 @@ The read-only comparison checks receipt versions, destinations and archive diges
 
 | Snapshot | Recovery evidence | Remaining dependency |
 |---|---|---|
-| ContentFlow | 213 files, 64 exact and four adapted active mappings at intake, plus 145 archived originals. All 20 release files matched. The four wheel probes passed. | Existing clients still use the signed upstream URLs. Rehearse the release bridge before retirement. |
+| ContentFlow | 213 files, 64 exact and four adapted active mappings at intake, plus 145 archived originals. All 20 release files matched. The four wheel probes passed. | Existing clients still use the signed upstream URLs. Prove independent reinstall or the compatible bridge before retirement. |
 | PortaKit | 206 files including the full Aegis builder, 7-file runtime ZIP, legacy workflows, tests and research. The restored builder verified the original ZIP. | Complete functional adoption and confirm plugin and settings parity. |
 | Local operator inputs | `engram apps list --overlay PATH/stack.toml` projects a schema-1 service, primary/light model roles and manual framework requirements without exporting endpoints or credentials. Use the same overlay for plans. | Guide only. Keep private sources, history, models and locks separate. Check Node minimum, interpreter distribution and reviewed dependencies manually. |
 
@@ -211,7 +222,7 @@ The [requirements](requirements.csv), [design](DESIGN.md), [operator target](OPE
 | W3 | Minimal offline launcher fixture, cache and file checks, install, update, detach, rollback, simulated interruption and moved root. See `test_apps_store.py`. | Full 7-Zip on Windows, live plugin compatibility and broader settings preservation, interrupted phases on real volumes and clean-host online setup. |
 | W4 | Three standalone installer pins, offline import, status interpretation and explicit external checks against fixtures. See `test_apps_handoff.py`. | Publisher qualification, controlled UI handoff, live post-install checks and restart on Windows. |
 | W5 | Standalone builds, existing Lite owner diagnostics, tool parity and offline pair probe. See `test_apps_sources.py` and `packs/contentflow/tests`. | Signed publication, single-writer adoption, native media, Office and local inference checks. |
-| W6 | Old and new release paths, verified Aegis mirror, historical release inventory check. See `test_apps_bridge.py` and `packs/verify_archive.py`. | Source-independent restore drill, retained issue and branch history, client upgrade path and owner approval. |
+| W6 | Old and new release paths, verified Aegis mirror, historical release inventory check. See `test_apps_bridge.py` and `packs/verify_archive.py`. | Source-independent restore drill, retained issue and branch history, tested client reinstall or upgrade path and owner approval. |
 
 ### Scoped evidence on 2026-12-16
 
