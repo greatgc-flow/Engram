@@ -21,6 +21,18 @@ If launch fails, pause the job, save new edits outside both roots and close all 
 
 ### Local pack media
 
+For a fresh installation of **both** Lite packs, check the copied media before installing either pack. Start in the reviewed development checkout with full setup available. Use the [media preparation steps](DELIVERY.md#prepare-the-unsigned-transition-offline) for the same revision. ContentFlow requires managed Python 3.12 and AI can share it.
+
+```bat
+python -I -B tools\release\pack_catalog.py check-media --root . --media "D:\Review\pack-media"
+```
+
+Stop on any error. Replace missing or damaged files from the reviewed source and repeat the check. Once it passes, run the following command from the intended new Engram folder if managed Python 3.12 is absent.
+
+```bat
+engram python install 3.12 --offline --cache-dir "D:\Review\pack-media\python" --yes
+```
+
 With full setup and compatible managed Python already available, the following commands use separately supplied, reviewed ZIPs. The paths refer to [prepared local media](DELIVERY.md#prepare-the-unsigned-transition-offline) for the sequence 3 catalog. Choose only the packs you need. Use the signed catalog shipped with the client and keep the unsigned draft outside the installation.
 
 ```bat
