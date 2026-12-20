@@ -81,7 +81,13 @@ The [Windows recovery script](../../../tools/feasibility/windows_pack_recovery.p
 
 The synthetic version only exercises the helper's version ordering. The test uses the current core dependencies and never installs the unsigned draft. It ends before channel delivery. For T097, check the actual fresh distribution and updater separately, including which catalog an older installation receives. Confirm both signed payloads and bootstrap downloads without the original repository. Keep retirement on hold until that evidence and the user recovery route are available.
 
-### Prepare the unsigned transition offline
+#### Legacy rescue rehearsal
+
+The [Windows run at 1011e83](https://github.com/greatgc-flow/Engram/actions/runs/50630994417/job/156229506891) exercised the [3.13.2 recovery guide](README.md#recover-missing-zips-on-engram-3132). The released pack installer accepts an explicit local ZIP but rejects the pilot's `--offline` option. The test used the launcher, dispatcher, pack modules and signed defaults from dc672ed2 with a separately prepared Python runtime. It started without a pack registry or cached artifacts. The public Engram recovery export supplied both ZIPs. Both verification commands completed before any installation. The registry and artifact cache remained absent until installation.
+
+The original launcher listed ContentFlow Lite 0.2.1 and AI Lite 0.1.0 as installed. After detaching the media, the generated commands ran a sample brief and the AI version check. This covers absent packs with a working Python prerequisite. The checkout supplies the export, which is absent from the released client. T104 remains NOT_RUN pending a distributed rescue route and reconciliation of support records. No machine-wide network isolation or production download was tested.
+
+#### Prepare the unsigned transition offline
 
 On Windows, run this from the reviewed development checkout with a new output path outside the checkout. The existing package builder excludes pack ZIPs from the core distribution. Keep the release media separate.
 
