@@ -293,3 +293,39 @@ def test_T097_reject_changed_transition_input(transition_root, tmp_path, damage)
     with pytest.raises(ValueError):
         pack_catalog.prepare_transition(transition_root, out)
     assert not out.exists()
+
+
+def test_T099_check_media_before_install(transition_root, tmp_path, monkeypatch, capsys):
+    from core import python_install, python_provider
+    from core.python_artifact import Artifact
+
+    media = tmp_path / "offline kit"
+    pack_catalog.prepare_transition(transition_root, media)
+    (media / "draft.json").unlink()
+    args = ["check-media", "--root", str(transition_root), "--media", str(media)]
+    runtime = b"pinned runtime fixture"
+    pin = Artifact("20261215", "3.12.16", 1, sha256(runtime).hexdigest(), len(runtime))
+    monkeypatch.setattr(python_install, "offline_artifacts", lambda: [pin])
+    archive = media / "python" / python_provider.asset_name(pin)
+    ai = media / "releases/ai-v0.1.0/ai-0.1.0.zip"
+    original = ai.read_bytes()
+    ai.unlink()
+
+    def refused(*names):
+        with pytest.raises(SystemExit) as exc:
+            pack_catalog.main(args)
+        assert exc.value.code == 1
+        error = capsys.readouterr().err
+        assert all(name in error for name in names)
+
+    refused(archive.name, ai.name)
+    archive.parent.mkdir()
+    archive.write_bytes(runtime[::-1])
+    ai.write_bytes(original)
+    refused(archive.name)
+    archive.write_bytes(runtime)
+    ai.write_bytes(original[::-1])
+    refused(ai.name)
+    ai.write_bytes(original)
+    assert pack_catalog.main(args) == 0
+    assert not (transition_root / "data").exists()

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ROOT / "_sys"
 sys.path.insert(0, str(SYSTEM))
 
-from core import env_manifest, pack_cli, pack_installed, pack_launch, python_cli
+from core import env_manifest, pack_cli, pack_installed, pack_launch, python_cli, python_install, python_provider
 from core.pack_update_catalog import verify_shipped_catalog
 
 BASELINES = {
@@ -53,7 +53,22 @@ def rehearse_fresh(folder, cache):
     media = folder / "offline media"
     subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
                     "prepare-transition", "--root", SYSTEM, "--out", media], check=True, timeout=120)
-    root = prepare_root(folder / "new installation", cache)
+    check = [sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
+             "check-media", "--root", SYSTEM, "--media", media]
+    pin = next(a for a in python_install.offline_artifacts() if a.version.startswith("3.12."))
+    name = python_provider.asset_name(pin)
+    missing_pack = next((media / "releases").glob("ai-v*/ai-*.zip"))
+    detached = folder / missing_pack.name
+    missing_pack.rename(detached)
+    failed = subprocess.run(check, capture_output=True, text=True, timeout=90)
+    assert failed.returncode == 1 and name in failed.stderr and missing_pack.name in failed.stderr, failed
+    detached.rename(missing_pack)
+    runtime_cache = media / "python"
+    runtime_cache.mkdir()
+    shutil.copyfile(cache / name, runtime_cache / name)
+    subprocess.run(check, check=True, timeout=90)
+    print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS"}))
+    root = prepare_root(folder / "new installation", runtime_cache)
     defaults = root / "defaults/packages"
     # Only the original signed inputs are trusted. The draft stays outside the client.
     for name in ("update-catalog.json", "update-trust.json", "update-catalog.sig"):

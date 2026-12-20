@@ -112,6 +112,35 @@ def prepare_transition(root, out):
     print(f"Unsigned draft sequence {draft['sequence']}. No signing or publishing. HOLD retirement.")
 
 
+def check_media(root, media):
+    """Check the two Lite packs and managed runtime before modifying a fresh root."""
+    from core import python_install, python_provider
+
+    current = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
+                     "review the changed pack selection")
+    pin = next((a for a in python_install.offline_artifacts() if a.version.startswith("3.12.")), None)
+    catalog._require(pin is not None, "no supported offline Python 3.12 pin")
+    runtime = media / "python" / python_provider.asset_name(pin)
+    packs = {}
+    for (package, _), ref in current.candidates.items():
+        release = pack_installed._release(root, ref)
+        folder = media / "releases" / f"{package}-v{release.version}"
+        packs[folder / f"{package}-{release.version}.zip"] = release
+
+    missing = [str(p.relative_to(media)) for p in (runtime, *packs) if not p.is_file()]
+    catalog._require(not missing, "missing media: " + ", ".join(missing))
+    catalog._require(runtime.stat().st_size == pin.size and
+                     sha256(runtime.read_bytes()).hexdigest() == pin.sha256, f"invalid {runtime.name}")
+    for path, release in packs.items():
+        catalog._require(path.stat().st_size == release.artifact[1], f"invalid size for {path.name}")
+        try:
+            pack_installed._archive_members(path.read_bytes(), release)
+        except ValueError as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+    print(f"Verified Python {pin.version} and both Lite archives for catalog {current.sequence}. No installation.")
+
+
 def build(root, draft, manifests):
     policy = catalog._document(catalog.read_metadata(root, _TRUST, _LIMIT),
                                catalog._TRUST_FIELDS - {"catalog_sha256"}, "invalid core catalog trust policy",
@@ -207,7 +236,9 @@ def main(argv=None):
     signer.add_argument("--passin-env", metavar="NAME", help="read the signing passphrase from environment variable NAME")
     transition = commands.add_parser("prepare-transition", help="stage local pack media and an unsigned Engram draft")
     transition.add_argument("--out", type=Path, required=True)
-    for command in (builder, signer, transition):
+    check = commands.add_parser("check-media", help="verify both Lite archives and offline Python 3.12")
+    check.add_argument("--media", type=Path, required=True)
+    for command in (builder, signer, transition, check):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
     args = parser.parse_args(argv)
     try:
@@ -219,6 +250,8 @@ def main(argv=None):
                 root /= "_sys"
             if args.command == "prepare-transition":
                 prepare_transition(root, args.out)
+            elif args.command == "check-media":
+                check_media(root, args.media)
             elif args.command == "build":
                 build(root, args.draft, args.manifests)
             else:
