@@ -269,7 +269,7 @@ def _reinstall_editor(work, cache_root):
     assert apps_artifact.hashed(runtime) == pin["sha256"]
     keys = ("notepad++", "compareplus")
     catalog = apps_catalog.load(cache_root)
-    for key in keys:
+    for key in (*keys, "pandoc"):
         variant = catalog["items"][key]["variants"][0]
         shutil.copyfile(apps_artifact.cached_path(cache_root, variant), media / (key + ".zip"))
 
@@ -324,6 +324,12 @@ def _reinstall_editor(work, cache_root):
             assert not (editor / "plugins/JsonTools/JsonTools.dll").exists()
             session = editor / "session.xml"
             assert not session.exists() or b"legacy only" not in session.read_bytes()
+        apps("cache", "pandoc", "--from", media / "pandoc.zip")
+        conversion = json.loads(apps("plan", "--add", "pandoc", "--offline",
+                                     "--write-plan", "convert.json", "--json"))
+        apps("apply", "--plan", "convert.json", "--approve", conversion["digest"])
+        html = apps("run", "pandoc", "--", legacy / "original.md", "-t", "html")
+        assert "<h1" in html and ">Original document</h1>" in html
         assert _snapshot(legacy) == before
 
 
