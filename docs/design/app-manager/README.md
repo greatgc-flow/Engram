@@ -4,7 +4,7 @@ Use this branch in a disposable Windows x64 Engram folder. Production releases a
 
 ## Moving from a standalone installation
 
-Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. Engram 3.13.2 accepts only the original host for online pack downloads. Keep its signed catalog intact. If the host is unavailable, use matching [local ZIPs](#local-pack-media) with the installed catalog or wait for a verified replacement distribution. Never edit download URLs by hand.
+Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. Engram 3.13.2 accepts only the original host for online pack downloads. Keep its signed catalog intact. If the host is unavailable, use matching [local ZIPs](#recover-missing-zips-on-engram-3132) with the installed catalog or wait for a verified replacement distribution. Never edit download URLs by hand.
 
 1. **Save your work.** Close apps and stop background writers. Back up documents, custom tool roots, settings, kit files and application data outside both installations. For databases use a supported export and test restore. Keep secrets and private models local. Check space for both copies.
 2. **Install fresh.** Verify the new distribution, extract it to an empty folder and run its own launcher from that folder. For portable tools follow [Try the pilot](#try-the-pilot). For signed packs use full setup and check `engram pack list`. Do not copy runtime folders, virtual environments, registries or old executables. Leave system installers and manual pip/npm projects under their existing owners.
@@ -19,7 +19,38 @@ Point callers at the stable launcher, for example `"D:\Engram New\engram.cmd" ap
 
 If launch fails, pause the job, save new edits outside both roots and close all writers. Verify the saved copy. Restore the prior caller targets with their own data, then check the previous launcher on a copy. Keep the new edits and the failed installation for reconciliation. Do not open a newer database with an older program without a compatible export.
 
+### Recover missing ZIPs on Engram 3.13.2
+
+Use this pilot route for **absent** Lite packs on a working 3.13.2 installation with managed Python 3.12. Keep any installed pack and user data intact. The published client does not include the recovery export. Use a separate, reviewed Engram source checkout containing the public recovery files. No checkout of the original pack repository is needed.
+
+In Command Prompt, start in the reviewed **source checkout**. Choose a new folder outside the installation. Stop if the export fails.
+
+```bat
+python -I -B packs\restore_sources.py "D:\Engram Rescue" --releases-only
+```
+
+Switch to the **installed 3.13.2 folder**. Clear any shell override pointing at a different installation. Check the list first. Verify each required ZIP before installing anything. Stop on any error and keep the existing catalog and trust files.
+
+```bat
+set "ENGRAM_SYS_DIR="
+.\engram.cmd pack list
+.\engram.cmd pack install contentflow --from "D:\Engram Rescue\releases\contentflow-v0.2.1\contentflow-0.2.1.zip" --verify-only
+.\engram.cmd pack install ai --from "D:\Engram Rescue\releases\ai-v0.1.0\ai-0.1.0.zip" --verify-only
+```
+
+Run only the lines for missing packs and confirm each prompt. Version 3.13.2 takes an explicit local path and rejects the newer `--offline` flag for pack installation.
+
+```bat
+.\engram.cmd pack install contentflow --from "D:\Engram Rescue\releases\contentflow-v0.2.1\contentflow-0.2.1.zip"
+.\engram.cmd pack install ai --from "D:\Engram Rescue\releases\ai-v0.1.0\ai-0.1.0.zip"
+.\engram.cmd pack list
+```
+
+Disconnect the recovery media. For ContentFlow run **bin\contentflow.cmd brief preview --json**. For AI run **bin\engram-ai.cmd --version**. Keep the media until the installed packs work.
+
 ### Local pack media
+
+Use the following commands with this development branch. For 3.13.2 use the preceding procedure.
 
 For a fresh installation of **both** Lite packs, check the copied media before installing either pack. Start in the reviewed development checkout with full setup available. Use the [media preparation steps](DELIVERY.md#prepare-the-unsigned-transition-offline) for the same revision. ContentFlow requires managed Python 3.12 and AI can share it.
 

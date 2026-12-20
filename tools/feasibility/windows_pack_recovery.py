@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -14,9 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ROOT / "_sys"
 sys.path.insert(0, str(SYSTEM))
 
-from core import env_manifest, pack_cli, pack_installed, pack_launch, python_cli, python_install, python_provider
+from core import env_manifest, pack_cli, pack_install, pack_installed, pack_launch, python_cli, python_install, python_provider
 from core.pack_update_catalog import verify_shipped_catalog
 
+RELEASE_3132 = "dc672ed2ae8620fbbc0668caa059a8a8882d7565"
 BASELINES = {
     "0.1.0": "395d36a7f68f0ba3142b81eab86da70296e41e0f",
     "0.2.0": "38026402f5bf6088dcf76a8640f706dcdbf51563",
@@ -76,12 +78,11 @@ def check_reader(root, reader, draft, *, legacy):
 
 def rehearse_bridge(folder, root, draft):
     """Run the released Windows helper against a disposable, already populated root."""
-    revision = "dc672ed2ae8620fbbc0668caa059a8a8882d7565"  # v3.13.2
     hashes = json.loads((SYSTEM / "core/release-manifests/3.13.2.json").read_bytes())["files"]
 
     def released(name):
         path = "_sys/core/" + name
-        raw = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT)
+        raw = subprocess.check_output(["git", "show", f"{RELEASE_3132}:{path}"], cwd=ROOT)
         windows = raw.replace(b"\n", b"\r\n")
         if sha256(windows).hexdigest().upper() != hashes[path]:
             raise ValueError(f"release manifest mismatch for {name}")
@@ -115,6 +116,48 @@ def rehearse_bridge(folder, root, draft):
     check_reader(root, reader, draft, legacy=False)
     print(json.dumps({"released_helper": "3.13.2", "legacy_urls_rejected": 2, "bridge_urls_accepted": 2,
                       "signed_catalog_and_registry_unchanged": True}))
+
+
+def rehearse_legacy_rescue(folder, cache):
+    """Exercise the 3.13.2 command surface with no user-saved pack archives."""
+    target = folder / "client"
+    root = prepare_root(target, cache)
+    snapshot = folder / "client.zip"
+    subprocess.run(["git", "archive", "--format=zip", "-o", snapshot, RELEASE_3132,
+                    "engram.cmd", "_sys/core", "_sys/checks", "_sys/cli", "_sys/config",
+                    "_sys/defaults", "_sys/dispatch.json", "_sys/env.json"], cwd=ROOT, check=True)
+    with ZipFile(snapshot) as archive:
+        archive.extractall(target)
+    # Supply the launcher's prerequisite separately from the registered pack runtime.
+    runtime = pack_install._managed_python(root, "contentflow")
+    shutil.copytree(runtime.parent, root / "env/python")
+    env = os.environ.copy()
+    for key in ("ENGRAM_SYS_DIR", "PYTHONPATH", "PYTHONHOME"):
+        env.pop(key, None)
+
+    def command(*args):
+        subprocess.run(["cmd.exe", "/d", "/c", *args], cwd=target, env=env,
+                       check=True, timeout=90, stdin=subprocess.DEVNULL)
+
+    registry = root / "data/state/package-registry.json"
+    assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
+    media = folder / "Engram Rescue"
+    subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
+                    media, "--releases-only"], check=True, timeout=90)
+    commands = []
+    for package, version in (("contentflow", "0.2.1"), ("ai", "0.1.0")):
+        source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"
+        args = (r".\engram.cmd", "pack", "install", package, "--from", str(source))
+        command(*args, "--verify-only")
+        commands.append(args)
+    assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
+    for args in commands:
+        command(*args, "--yes")
+    media.rename(folder / "detached")
+    command(r".\engram.cmd", "pack", "list")
+    command(r"bin\contentflow.cmd", "brief", "preview", "--json")
+    command(r"bin\engram-ai.cmd", "--version")
+    print(json.dumps({"legacy_cli": "3.13.2", "rescue_from_engram": "PASS", "media_detached": True}))
 
 
 def rehearse_fresh(folder, cache):
@@ -226,6 +269,8 @@ if __name__ == "__main__":
     sys.addaudithook(deny_network)
     with TemporaryDirectory(prefix="fresh-") as temp:
         rehearse_fresh(Path(temp).resolve(), Path(sys.argv[1]).resolve())
+    with TemporaryDirectory(prefix="rescue-") as temp:
+        rehearse_legacy_rescue(Path(temp).resolve(), Path(sys.argv[1]).resolve())
     for version, revision in BASELINES.items():
         with TemporaryDirectory(prefix="pack-proof-") as temp:
             rehearse(Path(temp).resolve(), Path(sys.argv[1]).resolve(), version, revision)

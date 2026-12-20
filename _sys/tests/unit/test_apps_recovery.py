@@ -180,3 +180,21 @@ def test_T087_T095_T096_migration_evidence(tmp_path):
         proof.write_bytes(b"changed")
         assert check()["retirement"] == "HOLD"
         proof.write_bytes(raw)
+
+
+def test_T104_recover_documented_3132_inputs(tmp_path):
+    """Check each documented legacy command against actual files from the public export."""
+    guide = (ROOT / "docs/design/app-manager/README.md").read_text(encoding="utf-8")
+    out = tmp_path / "Engram Rescue"
+    result = restore(out, "--releases-only")
+    assert result.returncode == 0, result.stderr
+    catalog = json.loads((ROOT / "_sys/defaults/packages/update-catalog.json").read_bytes())
+    for ref in catalog["releases"]:
+        source = out / "releases" / ref["source_url"].split("/download/")[1]
+        manifest = source.with_suffix(".manifest.json").read_bytes()
+        assert hashlib.sha256(manifest).hexdigest() == ref["manifest_sha256"]
+        assert source.is_file()
+        path = str(source.relative_to(tmp_path)).replace("/", "\\")
+        command = f'.\\engram.cmd pack install {ref["package_id"]} --from "D:\\{path}"'
+        assert command in guide.splitlines()
+        assert command + " --verify-only" in guide.splitlines()
