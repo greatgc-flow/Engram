@@ -238,6 +238,87 @@ def test_windows_vendor_launch():
         restored = _cycle(moved, paths)
         _exercise_editor(restored)
         assert apps_store.location(moved, "notepad++") == restored["notepad++"]
+        _reinstall_editor(work, moved)
+
+
+def _reinstall_editor(work, cache_root):
+    """Repeat the first move through engram.cmd with the shipped embedded interpreter."""
+    system = Path(__file__).resolve().parents[2]
+    legacy = work / "legacy"
+    source = legacy / "portable/notepad++"
+    with (source / "stylers.xml").open("ab") as stream:
+        stream.write(b"\n<!-- custom style selection -->\n")
+    (source / "session.xml").write_bytes(b"<NotepadPlus><!-- legacy only --></NotepadPlus>")
+    (legacy / "original.md").write_bytes(b"# Original document\n")
+    kit = legacy / "kit.json"
+    subprocess.run([sys.executable, "-I", "-B", "scripts/my_toolkit.py", "create",
+                    "--name", "editor", "--tool", "notepad++", "--plugin", "compareplus",
+                    "--out", kit], cwd=work / "recovered/portakit", check=True, timeout=60)
+    before = _snapshot(legacy)
+    media = work / "media"
+    media.mkdir()
+    pin = apps_catalog.read(system / "defaults/runtimes.json")["runtimes"]["python"]
+    runtime = media / f"python-{pin['version']}-embed-amd64.zip"
+    subprocess.run(["curl.exe", "-fsSL", "--retry", "2", pin["url"], "-o", runtime],
+                   check=True, timeout=100)
+    assert apps_artifact.hashed(runtime) == pin["sha256"]
+    keys = ("notepad++", "compareplus")
+    catalog = apps_catalog.load(cache_root)
+    for key in keys:
+        variant = catalog["items"][key]["variants"][0]
+        shutil.copyfile(apps_artifact.cached_path(cache_root, variant), media / (key + ".zip"))
+
+    for mode in ("direct", "profile"):
+        root = work / mode / "_sys"
+        shutil.copytree(system / "core", root / "core",
+                        ignore=shutil.ignore_patterns("__pycache__", "pack-verifier"))
+        shutil.copytree(system / "defaults", root / "defaults")
+        shutil.copyfile(system / "dispatch.json", root / "dispatch.json")
+        shutil.copyfile(system.parent / "engram.cmd", root.parent / "engram.cmd")
+
+        def apps(*args, answer="", code=0):
+            env = dict(os.environ)
+            env.pop("ENGRAM_SYS_DIR", None)
+            run = subprocess.run(["cmd.exe", "/d", "/c", "engram.cmd", "apps", *args],
+                                 cwd=root.parent, env=env, input=answer, capture_output=True,
+                                 text=True, encoding="utf-8", errors="replace", timeout=90)
+            assert run.returncode == code, (args, run.stdout, run.stderr)
+            return run.stdout
+
+        setup = root / "data/setup-files"
+        setup.mkdir(parents=True)
+        shutil.copyfile(runtime, setup / runtime.name)
+        apps("init", "--offline", answer="y\n")
+        selection = ["--add", "notepad++", "--add", "compareplus"]
+        if mode == "profile":
+            apps("import", "--from", kit, "--include-plugins", "--save-profile", "selected.json")
+            selection = ["--profile", "selected.json"]
+        args = ["plan", *selection, "--offline", "--json"]
+        assert json.loads(apps(*args, code=6))["body"]["status"] == "OFFLINE_MISS"
+        assert not (root / apps_store.STATE).exists()
+        for key in keys:
+            apps("cache", key, "--from", media / (key + ".zip"))
+        plan = json.loads(apps(*args, "--write-plan", "review.json"))
+        assert [a["id"] for a in plan["body"]["actions"]] == list(keys)
+        apps("apply", "--plan", "review.json", "--approve", plan["digest"])
+        if mode == "profile":
+            settings = ["import-settings", "notepad++", "--from", source, "--setting", "stylers.xml"]
+            review = json.loads(apps(*settings))
+            assert review["add"] + review["replace"] == ["stylers.xml"]
+            apps(*settings, "--approve", review["digest"])
+        paths = {key: apps_store.location(root, key) for key in keys}
+        editor = paths["notepad++"].parent
+        for _ in range(2):
+            _exercise_editor(paths)
+            styles = editor / "stylers.xml"
+            if mode == "profile":
+                assert styles.read_bytes() == (source / "stylers.xml").read_bytes()
+            else:
+                assert not styles.exists() or b"custom style selection" not in styles.read_bytes()
+            assert not (editor / "plugins/JsonTools/JsonTools.dll").exists()
+            session = editor / "session.xml"
+            assert not session.exists() or b"legacy only" not in session.read_bytes()
+        assert _snapshot(legacy) == before
 
 
 def _check_portakit_commands(root, work, label):
