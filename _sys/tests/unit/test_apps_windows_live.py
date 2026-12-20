@@ -13,7 +13,7 @@ import pytest
 from core import apps_artifact, apps_catalog, apps_plan, apps_store
 
 
-def _legacy_catalog(root, recovered):
+def _legacy_catalog(root, recovered, *, pandoc_only=False):
     """Qualify the original pins before switching to the current catalog."""
     tools = apps_catalog.read(recovered / "portakit/catalog.json")["tools"]
     editor = next(x for x in tools if x["id"] == "notepad++")
@@ -24,7 +24,7 @@ def _legacy_catalog(root, recovered):
     config = root / "defaults/apps.json"
     doc = apps_catalog.read(config)
     for item in doc["records"]:
-        if item["id"] in old:
+        if item["id"] in old and (not pandoc_only or item["id"] == "pandoc"):
             source = old[item["id"]]
             item.update(pin=source["version"], origin=source["url"],
                         integrity="sha256:" + source["sha256"])
@@ -324,13 +324,122 @@ def _reinstall_editor(work, cache_root):
             assert not (editor / "plugins/JsonTools/JsonTools.dll").exists()
             session = editor / "session.xml"
             assert not session.exists() or b"legacy only" not in session.read_bytes()
-        apps("cache", "pandoc", "--from", media / "pandoc.zip")
+        payload = media / "pandoc.zip"
+        if mode == "profile":
+            _legacy_catalog(root, work / "recovered", pandoc_only=True)
+            prior = apps_catalog.load(root)["items"]["pandoc"]["variants"][0]
+            payload = media / "prior.zip"
+            shutil.copyfile(apps_artifact.cached_path(cache_root, prior), payload)
+        apps("cache", "pandoc", "--from", payload)
         conversion = json.loads(apps("plan", "--add", "pandoc", "--offline",
                                      "--write-plan", "convert.json", "--json"))
         apps("apply", "--plan", "convert.json", "--approve", conversion["digest"])
         html = apps("run", "pandoc", "--", legacy / "original.md", "-t", "html")
         assert "<h1" in html and ">Original document</h1>" in html
+        if mode == "profile":
+            _switch_callers(work, root, apps)
         assert _snapshot(legacy) == before
+
+
+def _shortcut_start(link, expected):
+    """Follow a real disposable shortcut. Only close the editor at the expected path."""
+    import ctypes
+    import psutil
+
+    os.startfile(str(link))
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        for child in psutil.process_iter(["name", "exe"]):
+            if (child.info["name"] or "").lower() != "notepad++.exe":
+                continue
+            if not child.info["exe"] or Path(child.info["exe"]) != expected:
+                continue
+            window = _editor_window(child.pid)
+            if window and ctypes.windll.user32.IsWindowVisible(window):
+                assert ctypes.windll.user32.PostMessageW(window, 0x0010, 0, 0)
+                assert child.wait(timeout=20) == 0
+                return
+        time.sleep(0.5)
+    pytest.fail("Shortcut did not open the editor in the selected root")
+
+
+def _switch_callers(work, root, apps):
+    """T102/T103: switch a shortcut and batch job, then fall back after a new edit."""
+    from xml.etree import ElementTree
+
+    callers = work / "test callers"
+    callers.mkdir()
+    link = callers / "Editor.lnk"
+    job = callers / "convert.cmd"
+    old, new = work / "direct", root.parent
+    for folder in (old, new):
+        (folder / "documents").mkdir()
+        shutil.copyfile(work / "legacy/original.md", folder / "documents/input sample.md")
+
+    def point(folder):
+        env = dict(os.environ, LINK=str(link), TARGET=str(folder / "engram.cmd"),
+                   DOCUMENTS=str(folder / "documents"))
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", """
+            $ErrorActionPreference = 'Stop'
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LINK)
+            $link.TargetPath = $env:TARGET
+            $link.Arguments = 'apps run notepad++ -- -multiInst -nosession'
+            $link.WorkingDirectory = $env:DOCUMENTS
+            $link.Save()
+        """], check=True, env=env, timeout=30)
+        job.write_text(f'@echo off\ncd /d "%~dp0..\\{folder.name}\\documents" || exit /b 1\n'
+                       f'if "%~1"=="where" "%~dp0..\\{folder.name}\\engram.cmd" apps path pandoc\n'
+                       f'"%~dp0..\\{folder.name}\\engram.cmd" apps run pandoc -- %*\n', encoding="ascii")
+
+    def run(*args, code=0):
+        result = subprocess.run(["cmd.exe", "/d", "/c", job.name, *args], cwd=callers,
+                                capture_output=True, text=True, errors="replace", timeout=40)
+        assert result.returncode == code, (result.stdout, result.stderr)
+        return result.stdout if not code else result.stderr
+
+    def check(folder, version, color):
+        editor = apps_store.location(folder / "_sys", "notepad++")
+        _shortcut_start(link, editor)
+        style = ElementTree.parse(editor.parent / "stylers.xml").find(
+            "GlobalStyles/WidgetStyle[@name='Default Style']")
+        assert style.get("fgColor").upper() == color
+        assert Path(run("where").strip()).resolve() == apps_store.location(folder / "_sys", "pandoc")
+        assert run("--version").splitlines()[0] == f"pandoc {version}"
+        assert ">Original document</h1>" in run("input sample.md", "-t", "html")
+
+    point(old)
+    check(old, "3.15", "000000")
+    backup = work / "prior callers"
+    shutil.copytree(callers, backup)
+    point(new)
+    check(new, "3.14", "1256AB")
+    bindings = _snapshot(callers)
+    prior = apps_store.location(root, "pandoc")
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "defaults/apps.json", root / "defaults/apps.json")
+    apps("cache", "pandoc", "--from", work / "media/pandoc.zip")
+    update = json.loads(apps("plan", "--update", "--add", "pandoc", "--offline",
+                             "--write-plan", "update.json", "--json"))
+    assert update["body"]["actions"][0]["operation"] == "update"
+    apps("apply", "--plan", "update.json", "--approve", update["digest"])
+    active = apps_store.location(root, "pandoc")
+    assert active != prior and active.is_relative_to(root)
+    check(new, "3.15", "1256AB")
+    assert _snapshot(callers) == bindings
+
+    document = new / "documents/input sample.md"
+    document.write_bytes(b"# New edit after switch\n")
+    active.rename(active.with_suffix(".unavailable"))
+    assert "save new work separately" in run("input sample.md", "-t", "html", code=4)
+    # All synchronous jobs and editor windows have exited. Preserve the divergent file first.
+    rescue = work / "preserved edit.md"
+    with rescue.open("xb") as stream:
+        stream.write(document.read_bytes())
+    assert apps_artifact.hashed(rescue) == apps_artifact.hashed(document)
+    for original in backup.iterdir():
+        shutil.copyfile(original, callers / original.name)
+    check(old, "3.15", "000000")
+    assert (old / "documents/input sample.md").read_bytes() == b"# Original document\n"
+    assert document.read_bytes() == rescue.read_bytes() == b"# New edit after switch\n"
 
 
 def _check_portakit_commands(root, work, label):
