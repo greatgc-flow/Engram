@@ -75,7 +75,13 @@ Estimates cover hands-on rehearsal with a working candidate, available hosts and
 
 Apply T090–T096 unchanged. An instruction to reinstall alone cannot satisfy the released_clients gate. Keep the old service available during the support window. A remaining caller with no tested alternative blocks retirement of that source. No fixed waiting period proves readiness.
 
-#### Prepare the unsigned transition offline
+#### Reader compatibility rehearsal
+
+The [Windows recovery script](../../../tools/feasibility/windows_pack_recovery.py) needs full Git history. It restores the 3.13.2 catalog reader and PowerShell helper from dc672ed2, checks their Windows file hashes against the release manifest and uses a disposable root containing both installed Lite packs. The released reader must verify signed sequence 3 and reject each proposed URL. The helper stages only the compatible reader and synthetic version metadata. The registry, signed catalog, signature and trust file must remain byte-identical. The replacement reader must verify the same catalog and accept both proposed URLs. The following launch checks run after media removal.
+
+The synthetic version only exercises the helper's version ordering. The test uses the current core dependencies and never installs the unsigned draft. It ends before channel delivery. For T097, check the actual fresh distribution and updater separately, including which catalog an older installation receives. Confirm both signed payloads and bootstrap downloads without the original repository. Keep retirement on hold until that evidence and the user recovery route are available.
+
+### Prepare the unsigned transition offline
 
 On Windows, run this from the reviewed development checkout with a new output path outside the checkout. The existing package builder excludes pack ZIPs from the core distribution. Keep the release media separate.
 

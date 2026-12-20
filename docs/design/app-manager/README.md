@@ -4,7 +4,7 @@ Use this branch in a disposable Windows x64 Engram folder. Production releases a
 
 ## Moving from a standalone installation
 
-Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. The published client still needs the original download service.
+Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. Engram 3.13.2 accepts only the original host for online pack downloads. Keep its signed catalog intact. If the host is unavailable, use matching [local ZIPs](#local-pack-media) with the installed catalog or wait for a verified replacement distribution. Never edit download URLs by hand.
 
 1. **Save your work.** Close apps and stop background writers. Back up documents, custom tool roots, settings, kit files and application data outside both installations. For databases use a supported export and test restore. Keep secrets and private models local. Check space for both copies.
 2. **Install fresh.** Verify the new distribution, extract it to an empty folder and run its own launcher from that folder. For portable tools follow [Try the pilot](#try-the-pilot). For signed packs use full setup and check `engram pack list`. Do not copy runtime folders, virtual environments, registries or old executables. Leave system installers and manual pip/npm projects under their existing owners.
