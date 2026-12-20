@@ -2,6 +2,17 @@
 
 The screens below describe the target. See [the current pilot](README.md#try-the-pilot) for implemented commands. Manual examples below are guidance only. Do not paste them into an unreviewed environment. No automation in this package launches them.
 
+## First-move decisions
+
+Follow the [four-step guide](README.md#moving-from-a-standalone-installation). Reuse the existing screens. No wizard is required.
+
+| Situation | Operator action | Stop condition |
+|---|---|---|
+| New portable tools only | Initialize the app runtime in an empty folder and choose tools. Skip import unless requested. | The plan requires an unavailable prerequisite or an unexpected system action. |
+| Content or AI pack | Use full setup and review the signed pack list. Check a representative task before changing references. | A required runtime, approved payload or data restore is missing. |
+| Existing custom setup | Preview a saved selection if useful. Inspect actual source folders separately. Close both copies before approved settings transfer. | Unmapped data, changed settings or an untested backup requires review. |
+| Failed first launch after switch | Stop the new instance. Save current work independently. Return shortcuts and jobs to the old copy only when its data is safe to open. | Any running second writer or incompatible database requires owner recovery first. |
+
 ## Screens and interaction
 
 | View | Shown | Action and next view |

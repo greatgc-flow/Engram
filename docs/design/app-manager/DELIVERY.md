@@ -15,8 +15,9 @@ Each work item begins with one failing test against a synthetic fixture, adds th
 | W4 · host delivery | W1 | T053 → stage-only cache, separate interactive assist and offline enforcement | T053–066, fake installer receipts, cancelled and reboot paths, network-denied run | 2–4 d |
 | W5 · product sets | W2, W3, W4 | T067 → packs, media, local AI, optional Office and manual guides | T067–084, independent and combined pack smoke, profile diagnostics | 4–7 d |
 | W6 · cutover rehearsal | W5 | T085 then T090 → move, recovery and bridge release fixtures | T085–096, Windows matrix, restore proof and legacy compatibility report | 3–6 d |
+| W7 · first move | W6 component evidence | T097 → independent distribution and user procedure | T097–104, separated by release and source | See below |
 
-*Planning assumption, one experienced developer, eight-hour days. Serial 19–34 engineering days. With three available workstreams after W1 the longest dependency path is W0 → W1 → W3 → W5 → W6, about 15–27 working days excluding integration overhead, product qualification queues, signing, approvals and waiting for older clients. Estimates are not commitments. Ship internal previews at W2 and a file-only pilot after W2+W3, without waiting for repository retirement. If W4 is blocked, keep affected rows GUIDE_ONLY and continue offline pilot testing. Re-estimate after W1 and W3.
+*W0–W6 planning assumption, one experienced developer, eight-hour days. Serial 19–34 engineering days. With three available workstreams after W1 the longest dependency path is W0 → W1 → W3 → W5 → W6, about 15–27 working days excluding integration overhead, product qualification queues, signing, approvals and waiting for older clients. Estimates are not commitments. Ship internal previews at W2 and a file-only pilot after W2+W3, without waiting for repository retirement. If W4 is blocked, keep affected rows GUIDE_ONLY and continue offline pilot testing. Re-estimate after W1 and W3.
 
 ### RED entry contract
 
@@ -57,12 +58,20 @@ Proposed on 2026-12-20 for the first standalone-to-Engram move. Keep the [user p
 
 **Release choice.** Prefer one integrated distribution containing the compatible validator and a newly signed catalog pointing to Engram. This can skip a separate bridge client only if older clients cannot consume incompatible metadata and all supported users have a tested independent reinstall or rescue path. Confirm the distribution channel and support commitments before choosing. Otherwise use the staged bridge in step 2. Neither route changes historical catalogs or authorizes publication.
 
-| Order | Work and exit check | Current evidence |
-|---|---|---|
-| 1 | Prepare a verified candidate, approved payloads and one guide available outside the retiring sources. Inventory references and preserve history in parallel. | Pilot only. Both signed downloads still use the original source. |
-| 2 | On clean Windows block the original remotes and start with no old root or cache. Install both Lite packs and representative tools from the candidate. Repeat offline with a separately supplied verified kit including runtimes. Check missing media fails safely. | NOT_RUN for a released independent distribution. Existing offline ZIP tests cover only part of this case. |
-| 3 | Rehearse the user procedure with copies. Check a document conversion, editor preferences and plugin choice, and a private restore on a second host where applicable. Restart, run a normal update, then rehearse fallback without overwriting newer data. | Component tests only. Real client handoff and separate private recovery remain open. |
-| 4 | After approval, release and communicate the new entry point, support window and offline rescue. Account for jobs, shortcuts, downstream callers and supported clients per source. | HOLD pending release and evidence. |
+**Execution plan for W7.** Start with the first failed precondition. The baseline catalog at 7276579 still points both Lite payloads at the original repository. A production candidate has not been evaluated. These eight [acceptance cases](acceptance.csv) remain separate from W0–W6.
+
+| Order and dependency | Responsible role and work | Exit evidence | Estimated effort |
+|---|---|---|---|
+| A · T097 first | Release maintainer inventories required downloads, bootstrap inputs, update channel and legacy readers. Prepare the distribution and guide through the existing release process. | Candidate identity, origin list and channel compatibility result. Stop if either pack still requires a retiring source. | 0.5–1 day |
+| B · T098–T099 after A | Windows tester uses two isolated clean environments, one with original remotes blocked and one disconnected. Include missing-media recovery. | Verified input and output hashes, clean root, network observations and actual launches. | 1–2 days |
+| C · T100 alongside B | App maintainer rehearses fresh selection and optional import with disposable copies. | Compare original bytes, preferences, plugin choices and a real conversion after restart. | 0.5–1 day |
+| D · T101 independently | Private operator tests export and restore on a second authorized host. | Retain results locally. An unresolved private restore blocks the affected source only. | 1–2 days |
+| E · T102–T103 after relevant B–D checks | Operator switches test callers, updates and rehearses a failed launch after a user edit. | Verified paths, sample results and proof that both old and newly edited data survive. | 0.5–1 day |
+| F · T104 after release approval and actual distribution | Release owner tests rescue from the independent guide and reconciles each source with support and downstream records. Start history preservation during A. | Independent per-source review using the existing packet. Keep unresolved sources on hold. | 0.5–1 day plus the communicated support window |
+
+Estimates cover hands-on rehearsal with a working candidate, available hosts and reviewed inputs. Exclude engineering fixes, signing, external approvals, evidence collection from users and elapsed support time. A → B → E → F drives the public sequence if C is ready. D joins E only for affected deployments. Release approval, archive and deletion remain distinct decisions.
+
+**Evidence rules.** Use one record per case, candidate and relevant source. Record the build digest, environment, input state, observed result and retained evidence reference. Omit sensitive details from public reports. Use NOT_RUN until the scenario is exercised, FAIL for an observed mismatch and PASS only for the stated scope. Recheck affected results when payloads or the release channel change. A CI run on the repository does not promote any W7 case by itself.
 
 Apply T090–T096 unchanged. An instruction to reinstall alone cannot satisfy the released_clients gate. Keep the old service available during the support window. A remaining caller with no tested alternative blocks retirement of that source. No fixed waiting period proves readiness.
 
@@ -102,7 +111,7 @@ Linux passed 176 app tests with two Windows skips. T038 exercises reviewed local
 
 ### Installer gate on 2026-12-18
 
-The matrix now has 96/96 scoped passes. See [the Windows evidence and exclusions](README.md#installer-evidence-on-2026-12-18). Reproduce with `python -m pytest _sys/tests/unit/test_apps_handoff.py -k "one_use_review_ticket or windows_installer_cancel"` on Windows. Linux skips the native dialog. Keep production assisted launch gated on reviewed publisher identity, admission and a separate vendor trial. ContentFlow, PortaKit and local operator materials remain on HOLD.
+The W0–W6 matrix reached 96/96 scoped passes. See [the Windows evidence and exclusions](README.md#installer-evidence-on-2026-12-18). Reproduce with `python -m pytest _sys/tests/unit/test_apps_handoff.py -k "one_use_review_ticket or windows_installer_cancel"` on Windows. Linux skips the native dialog. Keep production assisted launch gated on reviewed publisher identity, admission and a separate vendor trial. ContentFlow, PortaKit and local operator materials remain on HOLD.
 
 ### Installed file comparison on 2026-12-18
 

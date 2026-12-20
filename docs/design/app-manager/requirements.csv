@@ -17,3 +17,7 @@ R15,W5,Keep feature-level tool and data requirements distinct,T072 T073 T074 T07
 R16,W5,Keep AI profile local and separately managed,T079 T080 T081 T082 T083 T084
 R17,W6,"Preserve portability, privacy and operator ownership",T085 T086 T087 T088 T089
 R18,W6,Retire sources only after functional and recovery parity,T090 T091 T092 T093 T094 T095 T096
+R19,W7,Install from a verified independent distribution without legacy roots or remotes,T097 T098 T099
+R20,W7,Restore only chosen settings and data through their owners and keep private recovery separate,T100 T101
+R21,W7,Switch callers after validation and preserve work through update and fallback,T102 T103
+R22,W7,Qualify each released replacement and rescue route before ending source support,T104
