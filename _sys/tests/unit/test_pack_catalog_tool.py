@@ -228,3 +228,68 @@ def test_keygen_refuses_existing_file(tmp_path, monkeypatch, suffix):
     assert error.value.code == 1
     assert existing.read_bytes() == b"existing file"
     assert list(tmp_path.iterdir()) == [existing]
+
+
+@pytest.fixture
+def transition_root(tmp_path):
+    """Verify the real catalog in isolation, using a native test verifier on Linux."""
+    root = tmp_path / "copy" / "_sys"
+    source = Path(__file__).resolve().parents[2]
+    defaults = root / "defaults/packages"
+    shutil.copytree(source / "defaults/packages", defaults)
+    verifier = root / "core/pack-verifier"
+    if os.name == "nt":
+        shutil.copytree(source / "core/pack-verifier", verifier)
+    else:
+        openssl = shutil.which("openssl")
+        if not openssl:
+            pytest.skip("OpenSSL CLI is unavailable")
+        verifier.mkdir(parents=True)
+        shutil.copy2(openssl, verifier / "openssl.exe")
+        trust = defaults / "update-trust.json"
+        _write_json(trust, json.loads(trust.read_bytes()) | {
+            "verifier_sha256": sha256(Path(openssl).read_bytes()).hexdigest(),
+            "verifier_dependencies": {},
+        })
+    return root
+
+
+def test_T097_prepare_transition_offline(transition_root, tmp_path):
+    root = transition_root
+    out = tmp_path / "pack media"
+    defaults = root / "defaults/packages"
+    before = {p: p.read_bytes() for p in defaults.rglob("*") if p.is_file()}
+    args = ["prepare-transition", "--root", str(root), "--out", str(out)]
+    assert pack_catalog.main(args) == 0
+    assert before == {p: p.read_bytes() for p in defaults.rglob("*") if p.is_file()}
+    assert sum(p.is_file() for p in (out / "releases").rglob("*")) == 20
+    draft = out / "draft.json"
+    proposal = json.loads(draft.read_bytes())
+    original = json.loads((defaults / "update-catalog.json").read_bytes())
+    assert proposal["sequence"] == original["sequence"] + 1
+    assert proposal["expires_at"] == original["expires_at"]
+    assert len(proposal["releases"]) == 2
+    for old, new in zip(original["releases"], proposal["releases"], strict=True):
+        assert new == old | {"source_url": old["source_url"].replace("/ContentFlow/", "/Engram/")}
+        payload = out / "releases" / new["source_url"].split("/download/")[1]
+        assert payload.is_file()
+    with pytest.raises(SystemExit):
+        pack_catalog.main(args)
+    pack_catalog.build(root, draft, out / "manifests")
+    assert json.loads((defaults / "update-catalog.json").read_bytes())["releases"] == proposal["releases"]
+    with pytest.raises(ValueError):
+        verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+
+
+@pytest.mark.parametrize("damage", ["signature", "manifest"])
+def test_T097_reject_changed_transition_input(transition_root, tmp_path, damage):
+    defaults = transition_root / "defaults/packages"
+    damaged = defaults / "update-catalog.sig"
+    if damage == "manifest":
+        ref = json.loads((defaults / "update-catalog.json").read_bytes())["releases"][0]
+        damaged = defaults / "manifests" / (ref["manifest_sha256"] + ".json")
+    damaged.write_bytes(b"changed")
+    out = tmp_path / "media"
+    with pytest.raises(ValueError):
+        pack_catalog.prepare_transition(transition_root, out)
+    assert not out.exists()

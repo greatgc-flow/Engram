@@ -72,6 +72,46 @@ def _manifest_inputs(root, manifests, candidates, historical):
     return inputs
 
 
+def prepare_transition(root, out):
+    """Stage reviewed release media and an unsigned draft without altering the source."""
+    out = out.resolve()
+    catalog._require(not out.exists() and not out.is_relative_to(root.resolve()),
+                     "choose a new output directory outside the system root")
+    current = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
+                     "review the changed pack selection")
+    doc = catalog.decode_metadata(catalog.read_metadata(root, _CATALOG, _LIMIT))
+    catalog._require(doc["sequence"] == current.sequence and
+                     doc["releases"] == list(current.candidates.values()), "catalog changed")
+    draft = {"sequence": current.sequence + 1, "expires_at": doc["expires_at"], "releases": []}
+    restore = Path(__file__).resolve().parents[2] / "packs/restore_sources.py"
+    with TemporaryDirectory(dir=out.parent) as temp:
+        stage = Path(temp) / "media"
+        subprocess.run([sys.executable, "-I", "-B", str(restore), str(stage), "--releases-only"],
+                       check=True, timeout=90)
+        manifests = stage / "manifests"
+        manifests.mkdir()
+        for (package, _), ref in current.candidates.items():
+            release = pack_installed._release(root, ref)
+            tag = f"{package}-v{release.version}"
+            stem = f"{package}-{release.version}"
+            folder = stage / "releases" / tag
+            suffix = f"{tag}/{stem}.zip"
+            catalog._require(ref.get("source_url") ==
+                             "https://github.com/greatgc-flow/ContentFlow/releases/download/" + suffix,
+                             "unexpected original pack source")
+            raw = (folder / f"{stem}.manifest.json").read_bytes()
+            pack_installed.parse_release_manifest(raw, ref)
+            pack_installed._archive_members((folder / f"{stem}.zip").read_bytes(), release)
+            (manifests / f"{stem}.json").write_bytes(raw)
+            url = "https://github.com/greatgc-flow/Engram/releases/download/" + suffix
+            catalog.validate_source_url(url)
+            draft["releases"].append(ref | {"source_url": url})
+        (stage / "draft.json").write_bytes(catalog.canonical_catalog_bytes(draft))
+        stage.rename(out)
+    print(f"Unsigned draft sequence {draft['sequence']}. No signing or publishing. HOLD retirement.")
+
+
 def build(root, draft, manifests):
     policy = catalog._document(catalog.read_metadata(root, _TRUST, _LIMIT),
                                catalog._TRUST_FIELDS - {"catalog_sha256"}, "invalid core catalog trust policy",
@@ -165,7 +205,9 @@ def main(argv=None):
     signer.add_argument("--key", type=Path, required=True)
     signer.add_argument("--openssl", default="openssl", help="signing OpenSSL executable (default: openssl on PATH)")
     signer.add_argument("--passin-env", metavar="NAME", help="read the signing passphrase from environment variable NAME")
-    for command in (builder, signer):
+    transition = commands.add_parser("prepare-transition", help="stage local pack media and an unsigned Engram draft")
+    transition.add_argument("--out", type=Path, required=True)
+    for command in (builder, signer, transition):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
     args = parser.parse_args(argv)
     try:
@@ -175,7 +217,9 @@ def main(argv=None):
             root = args.root.absolute()
             if (root / "_sys").is_dir():
                 root /= "_sys"
-            if args.command == "build":
+            if args.command == "prepare-transition":
+                prepare_transition(root, args.out)
+            elif args.command == "build":
                 build(root, args.draft, args.manifests)
             else:
                 sign(root, args.key, args.openssl, passin_env=args.passin_env)
