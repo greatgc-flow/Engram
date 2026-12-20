@@ -329,3 +329,18 @@ def test_T099_check_media_before_install(transition_root, tmp_path, monkeypatch,
     ai.write_bytes(original)
     assert pack_catalog.main(args) == 0
     assert not (transition_root / "data").exists()
+
+
+def test_T097_bridge_reader_requires_both_new_origins(transition_root, tmp_path):
+    from tools.feasibility.windows_pack_recovery import check_reader
+
+    media = tmp_path / "media"
+    pack_catalog.prepare_transition(transition_root, media)
+    draft = json.loads((media / "draft.json").read_bytes())
+    reader = Path(__file__).resolve().parents[2] / "core/pack_update_catalog.py"
+    check_reader(transition_root, reader, draft, legacy=False)
+    # One old source would leave the paired reinstall dependent on the retiring repository.
+    ref = draft["releases"][1]
+    ref["source_url"] = ref["source_url"].replace("/Engram/", "/ContentFlow/")
+    with pytest.raises(ValueError, match="origin"):
+        check_reader(transition_root, reader, draft, legacy=False)

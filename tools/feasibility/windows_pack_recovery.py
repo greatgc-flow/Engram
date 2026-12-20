@@ -1,7 +1,9 @@
 """Rehearse clean Lite installation and offline recovery in disposable Windows roots."""
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -49,6 +51,72 @@ def prepare_root(folder, cache):
     return root
 
 
+def check_reader(root, reader, draft, *, legacy):
+    """Verify signed inputs first. Only exercise URL policy on the unsigned proposal."""
+    module = runpy.run_path(str(reader))
+    current = module["verify_shipped_catalog"](root, now=datetime.now(timezone.utc))
+    expected = []
+    for ref in current.candidates.values():
+        url = ref["source_url"].replace("/greatgc-flow/ContentFlow/", "/greatgc-flow/Engram/")
+        if url == ref["source_url"]:
+            raise ValueError("unexpected baseline origin")
+        expected.append(ref | {"source_url": url})
+    if len(expected) != 2 or draft["releases"] != expected or draft["sequence"] != current.sequence + 1:
+        raise ValueError("unexpected transition origin or release selection")
+    for ref in expected:
+        try:
+            module["validate_source_url"](ref["source_url"])
+        except ValueError as exc:
+            if not legacy or str(exc) != "invalid pack source_url":
+                raise
+        else:
+            if legacy:
+                raise AssertionError("legacy reader accepted a proposed URL")
+
+
+def rehearse_bridge(folder, root, draft):
+    """Run the released Windows helper against a disposable, already populated root."""
+    revision = "dc672ed2ae8620fbbc0668caa059a8a8882d7565"  # v3.13.2
+    hashes = json.loads((SYSTEM / "core/release-manifests/3.13.2.json").read_bytes())["files"]
+
+    def released(name):
+        path = "_sys/core/" + name
+        raw = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT)
+        windows = raw.replace(b"\n", b"\r\n")
+        if sha256(windows).hexdigest().upper() != hashes[path]:
+            raise ValueError(f"release manifest mismatch for {name}")
+        return windows
+
+    helper = folder / "core_update_helper.ps1"
+    helper.write_bytes(released(helper.name))
+    reader = root / "core/pack_update_catalog.py"
+    reader.write_bytes(released(reader.name))
+    check_reader(root, reader, draft, legacy=True)
+    protected = [root / "data/state/package-registry.json", *(root / "defaults/packages").glob("update-*")]
+    before = {p: p.read_bytes() for p in protected}
+    staged = folder / "bridge"
+    core = staged / "_sys/core"
+    core.mkdir(parents=True)
+    shutil.copyfile(SYSTEM / "core" / reader.name, core / reader.name)
+    # Synthetic monotonic version for the helper's local handoff only.
+    (root / "core/version.json").write_text('{"version":"3.13.2"}', encoding="ascii")
+    (core / "version.json").write_text('{"version":"3.13.3"}', encoding="ascii")
+    journal = folder / "journal.json"
+    plan = folder / "plan.json"
+    plan.write_text(json.dumps({"target_dir": str(root.parent), "staged_dir": str(staged),
+                                "backup_dir": str(folder / "backup"), "journal_path": str(journal),
+                                "skip_process_wait": True, "current_version": "3.13.2",
+                                "target_version": "3.13.3"}), encoding="ascii")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", str(helper), "-PlanPath", str(plan)], check=True, timeout=60)
+    assert json.loads(journal.read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
+    assert reader.read_bytes() == (core / reader.name).read_bytes()
+    assert before == {p: p.read_bytes() for p in protected}
+    check_reader(root, reader, draft, legacy=False)
+    print(json.dumps({"released_helper": "3.13.2", "legacy_urls_rejected": 2, "bridge_urls_accepted": 2,
+                      "signed_catalog_and_registry_unchanged": True}))
+
+
 def rehearse_fresh(folder, cache):
     media = folder / "offline media"
     subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
@@ -86,6 +154,7 @@ def rehearse_fresh(folder, cache):
         source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"
         installed = pack_cli.run({"sys_dir": root, "args": [*args, "--from", str(source)]})
         assert installed["exit_code"] == 0, installed
+    rehearse_bridge(folder, root, json.loads((media / "draft.json").read_bytes()))
     media.rename(folder / "disconnected")
     findings, unresolved, _ = pack_installed.inspect_installed(root, current, allow_download=False)
     assert not unresolved and {r.package: r.state for r in findings} == {
