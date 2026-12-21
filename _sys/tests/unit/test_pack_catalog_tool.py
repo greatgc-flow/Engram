@@ -444,6 +444,7 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     system = tmp_path / "Windows"
     monkeypatch.setenv("SYSTEMROOT", str(system))
     monkeypatch.setenv("PATH", "host-toolchain")
+    monkeypatch.setenv("PSMODULEPATH", "host-modules")
     monkeypatch.setenv("PYTHONHOME", "host-python")
     monkeypatch.setattr(drill, "build_drill", fixture)
     calls = []
@@ -453,4 +454,5 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     assert args[0] == system / "System32/WindowsPowerShell/v1.0/powershell.exe"
     assert "host-toolchain" not in options["env"]["PATH"]
     assert "PYTHONHOME" not in options["env"]
+    assert "PSMODULEPATH" not in options["env"]
     assert args[-1].is_file() and options["check"]

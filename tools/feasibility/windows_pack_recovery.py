@@ -265,7 +265,7 @@ def standalone_drill(folder, media):
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
     shell = system / "WindowsPowerShell/v1.0"
     env["PATH"] = os.pathsep.join(map(str, (system, system.parent, shell)))
-    for key in ("PYTHONPATH", "PYTHONHOME", "ENGRAM_SYS_DIR", "VIRTUAL_ENV"):
+    for key in ("PYTHONPATH", "PYTHONHOME", "ENGRAM_SYS_DIR", "VIRTUAL_ENV", "PSMODULEPATH"):
         env.pop(key, None)
     subprocess.run([shell / "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                     "Bypass", "-File", extracted / "tools/feasibility/offline_drill.ps1"],

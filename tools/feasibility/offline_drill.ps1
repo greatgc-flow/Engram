@@ -12,11 +12,18 @@ New-Item -ItemType Directory -Path $temp | Out-Null
 try {
     $zip = Join-Path $temp 'engine.zip'
     Copy-Item -LiteralPath $source -Destination $zip
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $pin.sha256) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zip))).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    if ($digest -ne $pin.sha256) {
         throw 'Embedded engine checksum mismatch'
     }
     $engine = Join-Path $temp 'engine'
-    Expand-Archive -LiteralPath $zip -DestinationPath $engine
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $engine)
     & (Join-Path $engine 'python.exe') -I -B -X utf8 (Join-Path $PSScriptRoot 'windows_pack_recovery.py') --offline-media $media
     if ($LASTEXITCODE -ne 0) { throw 'Offline rehearsal failed' }
 } finally {
