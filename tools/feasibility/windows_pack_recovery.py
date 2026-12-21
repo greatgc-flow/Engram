@@ -262,7 +262,7 @@ def standalone_drill(folder, media):
         archive.extractall(extracted)
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     env = os.environ.copy()
-    system = Path(env["SystemRoot"]) / "System32"
+    system = Path(os.environ["SYSTEMROOT"]) / "System32"
     shell = system / "WindowsPowerShell/v1.0"
     env["PATH"] = os.pathsep.join(map(str, (system, system.parent, shell)))
     for key in ("PYTHONPATH", "PYTHONHOME", "ENGRAM_SYS_DIR", "VIRTUAL_ENV"):

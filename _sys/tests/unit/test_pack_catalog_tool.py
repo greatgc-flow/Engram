@@ -431,3 +431,26 @@ def test_T097_exact_independent_pack_origins():
                     urls["ai" if name == "contentflow" else "contentflow"]):
             with pytest.raises(ValueError):
                 pack_catalog.check_origin(name, "1.0.0", bad)
+
+
+def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    def fixture(media, output):
+        with ZipFile(output, "w") as bundle:
+            bundle.writestr("tools/feasibility/offline_drill.ps1", "# fixture")
+
+    system = tmp_path / "Windows"
+    monkeypatch.setenv("SYSTEMROOT", str(system))
+    monkeypatch.setenv("PATH", "host-toolchain")
+    monkeypatch.setenv("PYTHONHOME", "host-python")
+    monkeypatch.setattr(drill, "build_drill", fixture)
+    calls = []
+    monkeypatch.setattr(drill.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+    drill.standalone_drill(tmp_path, tmp_path / "media")
+    (args, options), = calls
+    assert args[0] == system / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    assert "host-toolchain" not in options["env"]["PATH"]
+    assert "PYTHONHOME" not in options["env"]
+    assert args[-1].is_file() and options["check"]
