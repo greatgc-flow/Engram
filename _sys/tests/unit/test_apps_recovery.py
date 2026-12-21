@@ -198,3 +198,24 @@ def test_T104_recover_documented_3132_inputs(tmp_path):
         command = f'.\\engram.cmd pack install {ref["package_id"]} --from "D:\\{path}"'
         assert command in guide.splitlines()
         assert command + " --verify-only" in guide.splitlines()
+
+
+def test_T104_standalone_rescue_kit(tmp_path):
+    from zipfile import ZipFile
+
+    first = tmp_path / "first.zip"
+    other = tmp_path / "repeat.zip"
+    for dest in (first, other):
+        result = restore(dest, "--rescue-3132")
+        assert result.returncode == 0, result.stderr
+    assert first.read_bytes() == other.read_bytes()
+    assert restore(first, "--rescue-3132").returncode != 0
+    with ZipFile(first) as kit, ZipFile(ROOT / "packs/recovery/releases.zip") as source:
+        selected = [p for p in source.namelist() if p.startswith(("contentflow-v0.2.1/", "ai-v0.1.0/"))]
+        assert len(selected) == 10
+        assert sorted(kit.namelist()) == sorted(["README.md"] + ["releases/" + p for p in selected])
+        for name in selected:
+            assert kit.read("releases/" + name) == source.read(name)
+        guide = kit.read("README.md").decode("utf-8")
+        assert "--verify-only" in guide and "restore_sources.py" not in guide
+        assert "3.13.2" in guide and "3.12" in guide

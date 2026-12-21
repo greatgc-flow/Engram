@@ -21,13 +21,9 @@ If launch fails, pause the job, save new edits outside both roots and close all 
 
 ### Recover missing ZIPs on Engram 3.13.2
 
-Use this pilot route for **absent** Lite packs on a working 3.13.2 installation with managed Python 3.12. Keep any installed pack and user data intact. The published client does not include the recovery export. Use a separate, reviewed Engram source checkout containing the public recovery files. No checkout of the original pack repository is needed.
+Use this pilot route for **absent** Lite packs on a working Engram 3.13.2 installation with managed Python 3.12. Keep installed packs and user data intact. The kit does not install Python or replace Engram.
 
-In Command Prompt, start in the reviewed **source checkout**. Choose a new folder outside the installation. Stop if the export fails.
-
-```bat
-python -I -B packs\restore_sources.py "D:\Engram Rescue" --releases-only
-```
+Compare the outer ZIP's SHA-256 with the digest provided separately by its maintainer. Extract it once to a new folder outside Engram, for example `D:\Engram Rescue`. The README and `releases` folder must be directly inside that folder. Leave the two inner ZIPs intact. Adjust the paths below if needed. Use Command Prompt.
 
 Switch to the **installed 3.13.2 folder**. Clear any shell override pointing at a different installation. Check the list first. Verify each required ZIP before installing anything. Stop on any error and keep the existing catalog and trust files.
 
@@ -47,6 +43,16 @@ Run only the lines for missing packs and confirm each prompt. Version 3.13.2 tak
 ```
 
 Disconnect the recovery media. For ContentFlow run **bin\contentflow.cmd brief preview --json**. For AI run **bin\engram-ai.cmd --version**. Keep the media until the installed packs work.
+
+### Prepare rescue media from source
+
+The 3.13.2 distribution does not include the recovery export. A maintainer can build the standalone kit in a reviewed Engram checkout without contacting the original pack host. Use a new output path. Supply the printed SHA-256 separately. Recipients need only the kit and the prerequisites above.
+
+```bat
+python -I -B packs\restore_sources.py "D:\Engram-3.13.2-Lite-Rescue.zip" --rescue-3132
+```
+
+For a local export of all historical release files, use `--releases-only` with a new directory instead.
 
 ### Local pack media
 

@@ -142,8 +142,12 @@ def rehearse_legacy_rescue(folder, cache):
     registry = root / "data/state/package-registry.json"
     assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
     media = folder / "Engram Rescue"
+    kit = folder / "Engram-3.13.2-Lite-Rescue.zip"
     subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
-                    media, "--releases-only"], check=True, timeout=90)
+                    kit, "--rescue-3132"], check=True, timeout=90)
+    with ZipFile(kit) as bundle:
+        bundle.extractall(media)
+    kit.unlink()
     commands = []
     for package, version in (("contentflow", "0.2.1"), ("ai", "0.1.0")):
         source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"

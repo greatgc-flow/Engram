@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 ARCHIVE = Path(__file__).resolve().with_name("recovery")
 TREES = {
@@ -91,10 +91,34 @@ def _restore(name, dest):
         raise ValueError("Original Git tree mismatch")
 
 
+def _rescue_3132(stage):
+    """Package just the public Lite releases supported by Engram 3.13.2."""
+    guide = (ARCHIVE.parents[1] / "docs/design/app-manager/README.md").read_text(encoding="utf-8")
+    start = guide.index("### Recover missing ZIPs on Engram 3.13.2")
+    end = guide.index("### Prepare rescue media from source", start)
+    output = stage.parent / "rescue.zip"
+    with ZipFile(output, "x") as kit:
+        def add(name, data):
+            entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            kit.writestr(entry, data)
+
+        add("README.md", guide[start:end].rstrip().encode("utf-8") + b"\n")
+        for tag in ("contentflow-v0.2.1", "ai-v0.1.0"):
+            files = sorted((stage / "releases" / tag).iterdir())
+            if len(files) != 5:
+                raise ValueError("Review the rescue release inventory")
+            for path in files:
+                add(path.relative_to(stage).as_posix(), path.read_bytes())
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rescue-3132", action="store_true", help="create a standalone Lite rescue ZIP")
+    mode.add_argument(
         "--releases-only",
         action="store_true",
         help="restore only the 20 reviewed public release files",
@@ -105,12 +129,17 @@ def main():
         parser.error("Choose a new destination")
     with TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp) / "snapshot"
-        names = ("releases",) if args.releases_only else (*TREES, "releases")
+        names = ("releases",) if args.releases_only or args.rescue_3132 else (*TREES, "releases")
         for name in names:
             _restore(name, stage)
+        if args.rescue_3132:
+            stage = _rescue_3132(stage)
         if dest.exists() or dest.is_symlink():
             raise FileExistsError(dest)
         stage.rename(dest)
+    if args.rescue_3132:
+        print("Pilot rescue ZIP SHA-256:", hashlib.sha256(dest.read_bytes()).hexdigest())
+        return
     scope = (
         "release export only"
         if args.releases_only
