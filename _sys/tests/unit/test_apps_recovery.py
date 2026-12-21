@@ -254,3 +254,16 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
                             capture_output=True, text=True, timeout=30)
     assert failed.returncode == 1 and "HOLD" in failed.stderr
     assert "private-fixture" not in failed.stdout + failed.stderr
+
+
+def test_T104_reject_substituted_client_before_extracting(tmp_path):
+    from tools.feasibility.windows_pack_recovery import extract_released_client
+    from zipfile import ZipFile
+
+    snapshot = tmp_path / "portable.zip"
+    target = tmp_path / "client"
+    with ZipFile(snapshot, "w") as fixture:
+        fixture.writestr("engram.cmd", "unreviewed")
+    with pytest.raises(ValueError, match="3.13.2"):
+        extract_released_client(snapshot, target)
+    assert not target.exists()

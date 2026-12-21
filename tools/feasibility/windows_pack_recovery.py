@@ -1,6 +1,7 @@
 """Rehearse clean Lite installation and offline recovery in disposable Windows roots."""
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,7 @@ def archive(folder, version, package="contentflow"):
     return str(path)
 
 
-def prepare_root(folder, cache):
+def prepare_root(folder, cache, *, released=False):
     root = folder / "_sys"
     env_manifest.write_manifest(root, {"schema_version": env_manifest.SCHEMA_VERSION,
                                       "install_id": env_manifest.new_install_id(),
@@ -46,6 +47,8 @@ def prepare_root(folder, cache):
     result = python_cli.run({"sys_dir": root, "args": [
         "install", "3.12", "--offline", "--cache-dir", str(cache), "--yes", "--json"]})
     assert result["exit_code"] == 0, result
+    if released:
+        return root
     shutil.copytree(SYSTEM / "core/pack-verifier", root / "core/pack-verifier")
     defaults = root / "defaults/packages"
     shutil.copytree(SYSTEM / "defaults/packages/manifests", defaults / "manifests")
@@ -118,16 +121,24 @@ def rehearse_bridge(folder, root, draft):
                       "signed_catalog_and_registry_unchanged": True}))
 
 
+def extract_released_client(snapshot, target):
+    """Use only the reviewed public portable asset, including its own verifier and defaults."""
+    payload = snapshot.read_bytes()
+    if sha256(payload).hexdigest() != "a6e578d45af36a7bcdc822f4ce3654dc559c477f1012f496e3ab601527cb4ac7":
+        raise ValueError("Engram 3.13.2 portable asset digest mismatch")
+    with ZipFile(BytesIO(payload)) as archive:
+        archive.extractall(target)
+
+
 def rehearse_legacy_rescue(folder, cache):
     """Exercise the 3.13.2 command surface with no user-saved pack archives."""
     target = folder / "client"
-    root = prepare_root(target, cache)
     snapshot = folder / "client.zip"
-    subprocess.run(["git", "archive", "--format=zip", "-o", snapshot, RELEASE_3132,
-                    "engram.cmd", "_sys/core", "_sys/checks", "_sys/cli", "_sys/config",
-                    "_sys/defaults", "_sys/dispatch.json", "_sys/env.json"], cwd=ROOT, check=True)
-    with ZipFile(snapshot) as archive:
-        archive.extractall(target)
+    url = "https://github.com/greatgc-flow/Engram/releases/download/v3.13.2/Engram-v3.13.2-portable-x64.zip"
+    subprocess.run(["curl.exe", "-fsSL", "--retry", "2", url, "-o", snapshot], check=True, timeout=90)
+    extract_released_client(snapshot, target)
+    root = prepare_root(target, cache, released=True)
+    print(json.dumps({"portable_asset": "3.13.2", "asset_digest": "PASS"}))
     # Supply the launcher's prerequisite separately from the registered pack runtime.
     runtime = pack_install._managed_python(root, "contentflow")
     shutil.copytree(runtime.parent, root / "env/python")
