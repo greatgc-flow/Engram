@@ -381,3 +381,23 @@ def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_pat
     assert pack_catalog.main(["check-media", "--clean", "--root", str(transition_root),
                               "--media", str(media)]) == 0
     assert not (transition_root / "data").exists()
+
+
+def test_T099_drill_exports_only_selected_files(tmp_path):
+    from tools.feasibility.windows_pack_recovery import copy_drill_media
+
+    source = tmp_path / "operator"
+    source.mkdir()
+    (source / "draft.json").write_bytes(b"unsigned")
+    (source / "settings.json").write_bytes(b"local only")
+    selected = source / "python" / "launcher.zip"
+    selected.parent.mkdir()
+    selected.write_bytes(b"selected")
+    target = tmp_path / "drill"
+    copy_drill_media(source, target, [selected])
+    assert [p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()] == ["python/launcher.zip"]
+    assert (target / "python/launcher.zip").read_bytes() == selected.read_bytes()
+    with pytest.raises(FileExistsError):
+        copy_drill_media(source, target, [selected])
+    with pytest.raises(ValueError):
+        copy_drill_media(source, tmp_path / "bad", [target / "python/launcher.zip"])

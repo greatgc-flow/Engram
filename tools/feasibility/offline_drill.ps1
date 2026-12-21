@@ -1,0 +1,24 @@
+# Run only from the verified, extracted drill ZIP. No host Python, Git or downloads.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$media = Join-Path $root 'media'
+$pin = (Get-Content -LiteralPath (Join-Path $root '_sys\defaults\runtimes.json') -Raw -Encoding UTF8 | ConvertFrom-Json).runtimes.python
+if ($pin.version -notmatch '^3\.\d+\.\d+$' -or $pin.sha256 -notmatch '^[a-f0-9]{64}$') {
+    throw 'Invalid embedded engine pin'
+}
+$source = Join-Path $media ("python\python-{0}-embed-amd64.zip" -f $pin.version)
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('drill-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $temp | Out-Null
+try {
+    $zip = Join-Path $temp 'engine.zip'
+    Copy-Item -LiteralPath $source -Destination $zip
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $pin.sha256) {
+        throw 'Embedded engine checksum mismatch'
+    }
+    $engine = Join-Path $temp 'engine'
+    Expand-Archive -LiteralPath $zip -DestinationPath $engine
+    & (Join-Path $engine 'python.exe') -I -B -X utf8 (Join-Path $PSScriptRoot 'windows_pack_recovery.py') --offline-media $media
+    if ($LASTEXITCODE -ne 0) { throw 'Offline rehearsal failed' }
+} finally {
+    Remove-Item -LiteralPath $temp -Recurse -Force
+}

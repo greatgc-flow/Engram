@@ -216,6 +216,63 @@ def install_converter(root, media):
     return apps
 
 
+def copy_drill_media(source_media, target_dir, files):
+    target_dir.mkdir()
+    for source in files:
+        target = target_dir / source.relative_to(source_media)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def build_drill(source_media, output):
+    """Export committed code and five checked payloads for a disposable offline host."""
+    sys.path.insert(0, str(ROOT))
+    from tools.release.pack_catalog import check_media
+
+    if output.suffix.lower() != ".zip" or output.exists():
+        raise ValueError("Supply a new drill ZIP path")
+    paths = ["engram.cmd", "_sys/core", "_sys/defaults", "_sys/dispatch.json",
+             "tools/__init__.py", "tools/release/pack_catalog.py",
+             "tools/feasibility/windows_pack_recovery.py", "tools/feasibility/offline_drill.ps1"]
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp)
+        bundle = stage / "drill.zip"
+        subprocess.run(["git", "archive", "--format=zip", "-o", bundle, revision, *paths],
+                       cwd=ROOT, check=True, timeout=90)
+        with ZipFile(bundle) as archive:
+            archive.extractall(stage)
+        selected = check_media(stage / "_sys", source_media, clean=True)
+        copy_drill_media(source_media, stage / "media", selected)
+        verified = check_media(stage / "_sys", stage / "media", clean=True)
+        with ZipFile(bundle, "a") as archive:
+            for path in verified:
+                archive.write(path, path.relative_to(stage).as_posix())
+        with bundle.open("rb") as src, output.open("xb") as dest:
+            shutil.copyfileobj(src, dest)
+    from core.apps_artifact import hashed
+    print(json.dumps({"revision": revision, "drill_sha256": hashed(output), "inputs": len(verified)}))
+
+
+def standalone_drill(folder, media):
+    output = folder / "offline drill.zip"
+    build_drill(media, output)
+    extracted = folder / "standalone"
+    with ZipFile(output) as archive:
+        archive.extractall(extracted)
+    assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
+    env = os.environ.copy()
+    system = Path(env["SystemRoot"]) / "System32"
+    shell = system / "WindowsPowerShell/v1.0"
+    env["PATH"] = os.pathsep.join(map(str, (system, system.parent, shell)))
+    for key in ("PYTHONPATH", "PYTHONHOME", "ENGRAM_SYS_DIR", "VIRTUAL_ENV"):
+        env.pop(key, None)
+    subprocess.run([shell / "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                    "Bypass", "-File", extracted / "tools/feasibility/offline_drill.ps1"],
+                   cwd=extracted, env=env, check=True, timeout=240)
+    print(json.dumps({"standalone_drill": "PASS", "engine": "embedded"}))
+
+
 def rehearse_fresh(folder, cache):
     media = folder / "offline media"
     subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
@@ -226,6 +283,7 @@ def rehearse_fresh(folder, cache):
     shutil.copyfile(cache / name, media / "python" / name)
     stage_apps(media)
     rehearse_media(folder, media, bridge=True)
+    standalone_drill(folder, media)
 
 
 def rehearse_media(folder, source_media, *, bridge=False):
@@ -235,10 +293,7 @@ def rehearse_media(folder, source_media, *, bridge=False):
 
     files = check_media(SYSTEM, source_media, clean=True)
     media = folder / "local kit"
-    for source in files:
-        target = media / source.relative_to(source_media)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+    copy_drill_media(source_media, media, files)
     check = [sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
              "check-media", "--clean", "--root", SYSTEM, "--media", media]
     missing_pack = next((media / "releases").glob("ai-v*/ai-*.zip"))
@@ -347,6 +402,11 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Rehearsal requires assertions")
     sys.addaudithook(deny_network)
+    if sys.argv[1:2] == ["--build-drill"]:
+        if len(sys.argv) != 4:
+            raise SystemExit("Supply reviewed media and a new ZIP path")
+        build_drill(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
+        sys.exit(0)
     if sys.argv[1:2] == ["--offline-media"]:
         if len(sys.argv) != 3:
             raise SystemExit("Supply one reviewed media folder")
