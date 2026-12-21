@@ -221,3 +221,36 @@ def test_T104_standalone_rescue_kit(tmp_path):
         guide = kit.read("README.md").decode("utf-8")
         assert "--verify-only" in guide and "restore_sources.py" not in guide
         assert "3.13.2" in guide and "3.12" in guide
+
+
+def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
+    from packs.review_migration import GATES, review
+
+    identity = {"source": "private-fixture", "revision": "a" * 40}
+    packet = tmp_path / "packet.json"
+    evidence = {}
+
+    def record(gate, **fields):
+        raw = json.dumps(dict(identity, gate=gate, result="PASS", reference="local-only", **fields)).encode()
+        (tmp_path / gate).write_bytes(raw)
+        evidence[gate] = hashlib.sha256(raw).hexdigest()
+        packet.write_text(json.dumps(dict(identity, evidence=evidence)), encoding="utf-8")
+
+    for gate in GATES:
+        record(gate)
+    assert review(packet)["missing"] == ["restore"]
+    proof = dict(source_host="alpha", target_host="beta", backup_sha256="c" * 64,
+                 verified_sha256="c" * 64, original_detached=True, inference="PASS", retrieval="PASS")
+    for change in ({"target_host": "alpha"}, {"original_detached": False}, {"inference": "NOT_RUN"},
+                   {"retrieval": "FAIL"}, {"verified_sha256": "d" * 64}):
+        record("restore", **(proof | change))
+        assert review(packet)["retirement"] == "HOLD"
+    record("restore", **proof)
+    result = review(packet)
+    assert result["retirement"] == "ARCHIVE_CANDIDATE"
+    assert all(value not in json.dumps(result) for value in ("alpha", "beta", "private-fixture", "local-only"))
+    absent = tmp_path / "private-fixture.json"
+    failed = subprocess.run([sys.executable, "-I", str(ROOT / "packs/review_migration.py"), str(absent)],
+                            capture_output=True, text=True, timeout=30)
+    assert failed.returncode == 1 and "HOLD" in failed.stderr
+    assert "private-fixture" not in failed.stdout + failed.stderr
