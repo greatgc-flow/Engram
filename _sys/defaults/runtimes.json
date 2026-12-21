@@ -236,9 +236,9 @@
             ]
         },
         "exiftool": {
-            "version": "13.68",
-            "url": "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/exiftool-13.68_64.zip",
-            "sha256": "dc4baa1618be2f9d51bfa361e2a173b7b4a37709cedd1dc191b9c1ec81c3887b",
+            "version": "13.69",
+            "url": "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/exiftool-13.69_64.zip",
+            "sha256": "a56dd5850b8f6f276360a5eb3bb624cf332395e268b6834610bfac95a2e543eb",
             "type": "zip",
             "bin": "ExifTool.exe",
             "install_mechanism": "zip_tool",
