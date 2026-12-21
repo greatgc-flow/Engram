@@ -344,3 +344,36 @@ def test_T097_bridge_reader_requires_both_new_origins(transition_root, tmp_path)
     ref["source_url"] = ref["source_url"].replace("/Engram/", "/ContentFlow/")
     with pytest.raises(ValueError, match="origin"):
         check_reader(transition_root, reader, draft, legacy=False)
+
+
+def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_path, monkeypatch):
+    from core import apps_catalog, python_install, python_provider
+    from core.python_artifact import Artifact
+
+    media = tmp_path / "kit"
+    pack_catalog.prepare_transition(transition_root, media)
+    payload = b"managed"
+    pin = Artifact("20261215", "3.12.16", 1, sha256(payload).hexdigest(), len(payload))
+    monkeypatch.setattr(python_install, "offline_artifacts", lambda: [pin])
+    (media / "python").mkdir()
+    (media / "python" / python_provider.asset_name(pin)).write_bytes(payload)
+    defaults = transition_root / "defaults"
+    _write_json(defaults / "runtimes.json", {"runtimes": {"python": {
+        "version": "3.15.3", "sha256": sha256(b"engine").hexdigest()}}})
+    variant = {"pin": "3.15", "integrity": "sha256:" + sha256(b"converter").hexdigest(), "id": "pandoc"}
+    monkeypatch.setattr(apps_catalog, "load", lambda root: {"items": {"pandoc": {"variants": [variant]}}})
+    engine = media / "python/python-3.15.3-embed-amd64.zip"
+    converter = media / "pandoc.zip"
+    with pytest.raises(ValueError, match="embed-amd64.zip.*pandoc.zip"):
+        pack_catalog.check_media(transition_root, media, clean=True)
+    engine.write_bytes(b"broken")
+    converter.write_bytes(b"broken")
+    with pytest.raises(ValueError, match="embed-amd64.zip"):
+        pack_catalog.check_media(transition_root, media, clean=True)
+    engine.write_bytes(b"engine")
+    with pytest.raises(ValueError, match="pandoc.zip"):
+        pack_catalog.check_media(transition_root, media, clean=True)
+    converter.write_bytes(b"converter")
+    assert pack_catalog.main(["check-media", "--clean", "--root", str(transition_root),
+                              "--media", str(media)]) == 0
+    assert not (transition_root / "data").exists()

@@ -112,7 +112,7 @@ def prepare_transition(root, out):
     print(f"Unsigned draft sequence {draft['sequence']}. No signing or publishing. HOLD retirement.")
 
 
-def check_media(root, media):
+def check_media(root, media, *, clean=False):
     """Check the two Lite packs and managed runtime before modifying a fresh root."""
     from core import python_install, python_provider
 
@@ -128,8 +128,25 @@ def check_media(root, media):
         folder = media / "releases" / f"{package}-v{release.version}"
         packs[folder / f"{package}-{release.version}.zip"] = release
 
-    missing = [str(p.relative_to(media)) for p in (runtime, *packs) if not p.is_file()]
+    required = [runtime, *packs]
+    if clean:
+        from core import apps_artifact, apps_catalog
+
+        engine = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
+        version = engine["version"]
+        catalog._require(re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version), "invalid Python pin")
+        launcher = media / "python" / f"python-{version}-embed-amd64.zip"
+        converter = media / "pandoc.zip"
+        variant = apps_catalog.load(root)["items"]["pandoc"]["variants"][0]
+        required.extend([launcher, converter])
+    missing = [str(p.relative_to(media)) for p in required if not p.is_file()]
     catalog._require(not missing, "missing media: " + ", ".join(missing))
+    if clean:
+        catalog._require(apps_artifact.hashed(launcher) == engine["sha256"], f"invalid {launcher.name}")
+        try:
+            apps_artifact.verify(converter, variant)
+        except ValueError as exc:
+            raise ValueError(f"{converter.name}: {exc}") from exc
     catalog._require(runtime.stat().st_size == pin.size and
                      sha256(runtime.read_bytes()).hexdigest() == pin.sha256, f"invalid {runtime.name}")
     for path, release in packs.items():
@@ -138,6 +155,8 @@ def check_media(root, media):
             pack_installed._archive_members(path.read_bytes(), release)
         except ValueError as exc:
             raise ValueError(f"{path.name}: {exc}") from exc
+    if clean:
+        print(f"Verified embedded Python {version} and Pandoc {variant['pin']}.")
     print(f"Verified Python {pin.version} and both Lite archives for catalog {current.sequence}. No installation.")
 
 
@@ -237,6 +256,7 @@ def main(argv=None):
     transition = commands.add_parser("prepare-transition", help="stage local pack media and an unsigned Engram draft")
     transition.add_argument("--out", type=Path, required=True)
     check = commands.add_parser("check-media", help="verify both Lite archives and offline Python 3.12")
+    check.add_argument("--clean", action="store_true", help="also require embedded Python and Pandoc")
     check.add_argument("--media", type=Path, required=True)
     for command in (builder, signer, transition, check):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
@@ -251,7 +271,7 @@ def main(argv=None):
             if args.command == "prepare-transition":
                 prepare_transition(root, args.out)
             elif args.command == "check-media":
-                check_media(root, args.media)
+                check_media(root, args.media, clean=args.clean)
             elif args.command == "build":
                 build(root, args.draft, args.manifests)
             else:
