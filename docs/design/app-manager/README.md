@@ -54,6 +54,17 @@ python -I -B packs\restore_sources.py "D:\Engram-3.13.2-Lite-Rescue.zip" --rescu
 
 For a local export of all historical release files, use `--releases-only` with a new directory instead.
 
+### Rehearse a clean offline selection
+
+Use a disposable Windows x64 test machine with Python and the reviewed development checkout. Prepare [the five inputs](DELIVERY.md#prepare-the-unsigned-transition-offline) on a connected machine first. Disconnect the test machine before running these commands. Keep the kit and checkout separate from any existing installation.
+
+```bat
+python -I -B tools\release\pack_catalog.py check-media --clean --root . --media "D:\Review\pack-media"
+python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"
+```
+
+The second command copies the five verified files to temporary storage. It tests a missing runtime and pack, restores the copies, initializes the apps-only engine, installs Pandoc and both Lite packs, then moves the temporary media away before launching them. The original kit stays untouched. The temporary installation is discarded. Preserve the console result and the separate host network observation locally. This drill requires an existing interpreter to run the harness. For a lasting installation use the normal setup and the following pack procedure.
+
 ### Local pack media
 
 Use the following commands with this development branch. For 3.13.2 use the preceding procedure.
