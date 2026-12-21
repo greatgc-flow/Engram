@@ -112,6 +112,43 @@ def prepare_transition(root, out):
     print(f"Unsigned draft sequence {draft['sequence']}. No signing or publishing. HOLD retirement.")
 
 
+def check_origin(package, version, url):
+    catalog.validate_source_url(url)
+    expected = (f"https://github.com/greatgc-flow/Engram/releases/download/"
+                f"{package}-v{version}/{package}-{version}.zip")
+    catalog._require(url == expected, f"{package} requires its exact Engram release URL")
+
+
+def check_channels(root, fresh, updated):
+    """Compare two delivered trees without executing either channel's code."""
+    def system(folder):
+        return (folder / "_sys" if (folder / "_sys").is_dir() else folder).resolve(strict=True)
+
+    roots = [system(folder) for folder in (root, fresh, updated)]
+    catalog._require(len(set(roots)) == 3, "supply distinct reference, fresh and updated roots")
+    reference, fresh, updated = roots
+    current = catalog.verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
+    catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
+                     "review the changed pack selection")
+    reader = "core/pack_update_catalog.py"
+    expected = {name: catalog.read_metadata(reference, name, _LIMIT)
+                for name in (_CATALOG, _SIGNATURE, _TRUST, reader)}
+    for label, target in (("fresh", fresh), ("updated", updated)):
+        for name, raw in expected.items():
+            part = "reader" if name == reader else name
+            catalog._require(catalog.read_metadata(target, name, _LIMIT) == raw,
+                             f"{label} channel differs from reference: {part}")
+        for ref in current.candidates.values():
+            pack_installed._release(target, ref)
+
+    for (package, _), ref in current.candidates.items():
+        release = pack_installed._release(reference, ref)
+        catalog._require("/greatgc-flow/ContentFlow/" not in ref["source_url"],
+                         "signed pack downloads still depend on ContentFlow")
+        check_origin(package, release.version, ref["source_url"])
+    print(f"Both channels match signed sequence {current.sequence} and Engram origins. Downloads untested.")
+
+
 def check_media(root, media, *, clean=False):
     """Check the two Lite packs and managed runtime before modifying a fresh root."""
     from core import python_install, python_provider
@@ -259,7 +296,10 @@ def main(argv=None):
     check = commands.add_parser("check-media", help="verify both Lite archives and offline Python 3.12")
     check.add_argument("--clean", action="store_true", help="also require embedded Python and Pandoc")
     check.add_argument("--media", type=Path, required=True)
-    for command in (builder, signer, transition, check):
+    channels = commands.add_parser("check-channels", help="compare delivered pack metadata with a trusted build")
+    channels.add_argument("--fresh", type=Path, required=True)
+    channels.add_argument("--updated", type=Path, required=True)
+    for command in (builder, signer, transition, check, channels):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
     args = parser.parse_args(argv)
     try:
@@ -273,6 +313,8 @@ def main(argv=None):
                 prepare_transition(root, args.out)
             elif args.command == "check-media":
                 check_media(root, args.media, clean=args.clean)
+            elif args.command == "check-channels":
+                check_channels(root, args.fresh, args.updated)
             elif args.command == "build":
                 build(root, args.draft, args.manifests)
             else:

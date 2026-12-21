@@ -56,14 +56,23 @@ For a local export of all historical release files, use `--releases-only` with a
 
 ### Rehearse a clean offline selection
 
-Use a disposable Windows x64 test machine with Python and the reviewed development checkout. Prepare [the five inputs](DELIVERY.md#prepare-the-unsigned-transition-offline) on a connected machine first. Disconnect the test machine before running these commands. Keep the kit and checkout separate from any existing installation.
+On the preparation PC, use Python, Git and a clean checkout of the reviewed commit. Prepare [the five inputs](DELIVERY.md#prepare-the-unsigned-transition-offline) first. Choose a new output path outside the checkout.
 
 ```bat
-python -I -B tools\release\pack_catalog.py check-media --clean --root . --media "D:\Review\pack-media"
-python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"
+python -I -B tools\feasibility\windows_pack_recovery.py --build-drill "D:\Review\pack-media" "D:\Review\Engram-drill.zip"
 ```
 
-The second command copies the five verified files to temporary storage. It tests a missing runtime and pack, restores the copies, initializes the apps-only engine, installs Pandoc and both Lite packs, then moves the temporary media away before launching them. The original kit stays untouched. The temporary installation is discarded. Preserve the console result and the separate host network observation locally. This drill requires an existing interpreter to run the harness. For a lasting installation use the normal setup and the following pack procedure.
+Record the printed revision and SHA-256 separately. The ZIP contains committed launcher and test code, shipped defaults, both Python archives, Pandoc and both Lite ZIPs. Keep this internal rehearsal separate from the 3.13.2 rescue kit.
+
+On a disposable Windows x64 PC, disconnect networking and check the ZIP against the digest from the preparation PC. Stop on any mismatch. Extract to a short new local folder. In PowerShell, from the extracted folder, run the following command under the host's script policy.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1
+```
+
+No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, temporarily removes the managed runtime and one pack from a copy, checks refusal, restores them, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use the normal setup and the following pack procedure.
+
+With an existing checkout and Python, use `python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"` to exercise just the inner rehearsal.
 
 ### Local pack media
 

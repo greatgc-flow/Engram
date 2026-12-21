@@ -109,7 +109,17 @@ The default check uses the checkout's offline runtime pin and the target's signe
 
 For [the clean rehearsal](README.md#rehearse-a-clean-offline-selection), also put the embedded archive from the Python entry in `_sys/defaults/runtimes.json` at `python/python-3.15.3-embed-amd64.zip` and the current Pandoc ZIP from `_sys/defaults/apps.json` at `pandoc.zip`. Use the exact engine filename for the reviewed revision. The `--clean` check validates both extra digests. The offline rehearsal copies only the five selected inputs. The default CI path downloads the two extras before the drill and also exercises the reader bridge and historical clients. The audit hook covers the Python parent only. Record machine isolation separately.
 
-T097 requires verified independent signed URLs and a compatibility check for both the actual installer and updater. T098 and T099 require isolated clean environments and a verified candidate. The development harness uses a temporary manifest, checkout code, local pack APIs and a preinstalled test interpreter. It cannot certify those scenarios alone.
+T097 requires verified independent signed URLs and a compatibility check for both the actual installer and updater. T098 and T099 require isolated clean environments and a verified candidate. The standalone drill supplies its own interpreter and committed code. It still uses a temporary manifest and local pack APIs. CI restricts the child PATH to Windows directories and runs the extracted ZIP, while the preparation process has network access. Neither drill establishes machine isolation or qualifies a production distribution.
+
+#### Compare the delivered channels
+
+Use three distinct directories after obtaining the reviewed reference, a fresh installation and the result of a real update. The reference must be trusted independently because its catalog verifier runs locally. Never designate an unreviewed delivery as the reference.
+
+```bat
+python -I -B tools\release\pack_catalog.py check-channels --root D:\Reviewed --fresh D:\Fresh --updated D:\Updated
+```
+
+The tool checks the reference signature, compares the catalog, signature, trust file and reader bytes in both deliveries, and validates both active manifests and version-specific Engram URLs. It reads the delivered trees without running their binaries. Sequence 3 must fail because both URLs still reference ContentFlow. Matching files alone leave live asset availability, actual update routing and older reader behavior unverified. Retain T097 until those checks pass.
 
 **Shared release controls and staged fallback**
 

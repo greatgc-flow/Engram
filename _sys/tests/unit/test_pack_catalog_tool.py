@@ -401,3 +401,33 @@ def test_T099_drill_exports_only_selected_files(tmp_path):
         copy_drill_media(source, target, [selected])
     with pytest.raises(ValueError):
         copy_drill_media(source, tmp_path / "bad", [target / "python/launcher.zip"])
+
+
+def test_T097_signed_channels_reject_old_origins_and_divergent_readers(transition_root, tmp_path):
+    root = transition_root
+    reader = "core/pack_update_catalog.py"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / reader, root / reader)
+    fresh, updated = tmp_path / "fresh", tmp_path / "updated"
+    for channel in (fresh, updated):
+        shutil.copytree(root, channel / "_sys")
+    with pytest.raises(ValueError, match="distinct"):
+        pack_catalog.check_channels(root, fresh, fresh / "_sys")
+    with pytest.raises(ValueError, match="ContentFlow"):
+        pack_catalog.check_channels(root, fresh, updated)
+    (updated / "_sys" / reader).write_bytes(b"outdated reader")
+    with pytest.raises(ValueError, match="updated.*reader"):
+        pack_catalog.check_channels(root, fresh, updated)
+    (fresh / "_sys/defaults/packages/update-catalog.sig").write_bytes(bytes(64))
+    with pytest.raises(ValueError, match="fresh.*update-catalog.sig"):
+        pack_catalog.check_channels(root, fresh, updated)
+
+
+def test_T097_exact_independent_pack_origins():
+    urls = {name: f"https://github.com/greatgc-flow/Engram/releases/download/{name}-v1.0.0/{name}-1.0.0.zip"
+            for name in ("contentflow", "ai")}
+    for name, url in urls.items():
+        pack_catalog.check_origin(name, "1.0.0", url)
+        for bad in (url.replace("Engram", "ContentFlow"), url.replace("v1.0.0", "v1.0.1"),
+                    urls["ai" if name == "contentflow" else "contentflow"]):
+            with pytest.raises(ValueError):
+                pack_catalog.check_origin(name, "1.0.0", bad)
