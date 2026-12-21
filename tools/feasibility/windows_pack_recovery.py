@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ROOT / "_sys"
 sys.path.insert(0, str(SYSTEM))
 
-from core import env_manifest, pack_cli, pack_install, pack_installed, pack_launch, python_cli, python_install, python_provider
+from core import apps_catalog, env_manifest, pack_cli, pack_install, pack_installed, pack_launch, python_cli, python_install, python_provider
 from core.pack_update_catalog import verify_shipped_catalog
 
 RELEASE_3132 = "dc672ed2ae8620fbbc0668caa059a8a8882d7565"
@@ -164,30 +164,87 @@ def rehearse_legacy_rescue(folder, cache):
     print(json.dumps({"legacy_cli": "3.13.2", "rescue_from_engram": "PASS", "media_detached": True}))
 
 
+def stage_apps(media):
+    """Online preparation only. The offline rehearsal validates both files before use."""
+    engine = apps_catalog.read(SYSTEM / "defaults/runtimes.json")["runtimes"]["python"]
+    converter = apps_catalog.load(SYSTEM)["items"]["pandoc"]["variants"][0]
+    for url, path in [(engine["url"], media / "python" / engine["url"].split("/")[-1]),
+                      (converter["origin"], media / "pandoc.zip")]:
+        subprocess.run(["curl.exe", "-fsSL", "--retry", "2", url, "-o", path],
+                       check=True, timeout=120)
+
+
+def install_converter(root, media):
+    for name in ("core", "defaults"):
+        shutil.copytree(SYSTEM / name, root / name, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(SYSTEM / "dispatch.json", root / "dispatch.json")
+    shutil.copyfile(ROOT / "engram.cmd", root.parent / "engram.cmd")
+    env = os.environ.copy()
+    for key in ("ENGRAM_SYS_DIR", "PYTHONPATH", "PYTHONHOME"):
+        env.pop(key, None)
+
+    def apps(*args, answer=""):
+        result = subprocess.run(["cmd.exe", "/d", "/c", "engram.cmd", "apps", *args],
+                                cwd=root.parent, env=env, input=answer, capture_output=True,
+                                text=True, encoding="utf-8", errors="replace", timeout=90)
+        assert result.returncode == 0, (args, result.stdout, result.stderr)
+        return result.stdout
+
+    engine = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
+    name = f"python-{engine['version']}-embed-amd64.zip"
+    setup = root / "data/setup-files"
+    setup.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(media / "python" / name, setup / name)
+    apps("init", "--offline", answer="y\n")
+    apps("cache", "pandoc", "--from", media / "pandoc.zip")
+    plan = json.loads(apps("plan", "--add", "pandoc", "--offline",
+                           "--write-plan", "convert.json", "--json"))
+    assert [item["id"] for item in plan["body"]["actions"]] == ["pandoc"]
+    apps("apply", "--plan", "convert.json", "--approve", plan["digest"])
+    return apps
+
+
 def rehearse_fresh(folder, cache):
     media = folder / "offline media"
     subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
                     "prepare-transition", "--root", SYSTEM, "--out", media], check=True, timeout=120)
-    check = [sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
-             "check-media", "--root", SYSTEM, "--media", media]
     pin = next(a for a in python_install.offline_artifacts() if a.version.startswith("3.12."))
     name = python_provider.asset_name(pin)
+    (media / "python").mkdir()
+    shutil.copyfile(cache / name, media / "python" / name)
+    stage_apps(media)
+    rehearse_media(folder, media, bridge=True)
+
+
+def rehearse_media(folder, source_media, *, bridge=False):
+    """Copy only pinned inputs. Never rename or edit the operator's kit."""
+    sys.path.insert(0, str(ROOT))
+    from tools.release.pack_catalog import check_media
+
+    files = check_media(SYSTEM, source_media, clean=True)
+    media = folder / "local kit"
+    for source in files:
+        target = media / source.relative_to(source_media)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    check = [sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
+             "check-media", "--clean", "--root", SYSTEM, "--media", media]
     missing_pack = next((media / "releases").glob("ai-v*/ai-*.zip"))
     detached = folder / missing_pack.name
+    runtime = next((media / "python").glob("cpython-*.tar.gz"))
+    runtime.rename(folder / runtime.name)
     missing_pack.rename(detached)
     failed = subprocess.run(check, capture_output=True, text=True, timeout=90)
-    assert failed.returncode == 1 and name in failed.stderr and missing_pack.name in failed.stderr, failed
+    assert failed.returncode == 1 and missing_pack.name in failed.stderr and runtime.name in failed.stderr, failed
+    assert not (folder / "new installation").exists()
+    (folder / runtime.name).rename(runtime)
     detached.rename(missing_pack)
-    runtime_cache = media / "python"
-    runtime_cache.mkdir()
-    shutil.copyfile(cache / name, runtime_cache / name)
     subprocess.run(check, check=True, timeout=90)
     print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS"}))
-    root = prepare_root(folder / "new installation", runtime_cache)
-    defaults = root / "defaults/packages"
+    root = prepare_root(folder / "new installation", media / "python")
+    apps = install_converter(root, media)
     # Only the original signed inputs are trusted. The draft stays outside the client.
-    for name in ("update-catalog.json", "update-trust.json", "update-catalog.sig"):
-        shutil.copyfile(SYSTEM / "defaults/packages" / name, defaults / name)
     current = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     registry = root / "data/state/package-registry.json"
     assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
@@ -201,13 +258,19 @@ def rehearse_fresh(folder, cache):
         source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"
         installed = pack_cli.run({"sys_dir": root, "args": [*args, "--from", str(source)]})
         assert installed["exit_code"] == 0, installed
-    rehearse_bridge(folder, root, json.loads((media / "draft.json").read_bytes()))
     media.rename(folder / "disconnected")
     findings, unresolved, _ = pack_installed.inspect_installed(root, current, allow_download=False)
     assert not unresolved and {r.package: r.state for r in findings} == {
         "contentflow": "CURRENT", "ai": "CURRENT"}, findings
     assert pack_launch.main("contentflow", ["brief", "preview", "--json"], root=root) == 0
     assert pack_launch.main("ai", ["--version"], root=root) == 0
+    sample = root.parent / "offline sample.md"
+    sample.write_text("# Offline conversion", encoding="ascii")
+    assert ">Offline conversion</h1>" in apps("run", "pandoc", "--", sample, "-t", "html")
+    assert not (root / "env/python").exists()
+    print(json.dumps({"offline_conversion": "PASS", "apps_only_bootstrap": "PASS"}))
+    if bridge:
+        rehearse_bridge(folder, root, json.loads((source_media / "draft.json").read_bytes()))
     print(json.dumps({"fresh_offline_pair": "PASS", "missing_media": "PASS",
                       "catalog_sequence": current.sequence, "media_detached": True}))
 
@@ -270,7 +333,15 @@ def rehearse(folder, cache, version, revision):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Rehearsal requires assertions")
     sys.addaudithook(deny_network)
+    if sys.argv[1:2] == ["--offline-media"]:
+        if len(sys.argv) != 3:
+            raise SystemExit("Supply one reviewed media folder")
+        with TemporaryDirectory(prefix="kit-") as temp:
+            rehearse_media(Path(temp).resolve(), Path(sys.argv[2]).resolve())
+        sys.exit(0)
     with TemporaryDirectory(prefix="fresh-") as temp:
         rehearse_fresh(Path(temp).resolve(), Path(sys.argv[1]).resolve())
     with TemporaryDirectory(prefix="rescue-") as temp:

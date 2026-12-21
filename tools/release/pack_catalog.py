@@ -158,6 +158,7 @@ def check_media(root, media, *, clean=False):
     if clean:
         print(f"Verified embedded Python {version} and Pandoc {variant['pin']}.")
     print(f"Verified Python {pin.version} and both Lite archives for catalog {current.sequence}. No installation.")
+    return tuple(required)
 
 
 def build(root, draft, manifests):

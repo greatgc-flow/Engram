@@ -374,6 +374,10 @@ def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_pat
     with pytest.raises(ValueError, match="pandoc.zip"):
         pack_catalog.check_media(transition_root, media, clean=True)
     converter.write_bytes(b"converter")
+    (media / "operator.txt").write_bytes(b"out of scope")
+    selected = pack_catalog.check_media(transition_root, media, clean=True)
+    assert len(selected) == 5 and engine in selected and converter in selected
+    assert all(p.name not in {"operator.txt", "draft.json"} for p in selected)
     assert pack_catalog.main(["check-media", "--clean", "--root", str(transition_root),
                               "--media", str(media)]) == 0
     assert not (transition_root / "data").exists()
