@@ -87,6 +87,12 @@ The [Windows run at 1011e83](https://github.com/greatgc-flow/Engram/actions/runs
 
 The original launcher listed ContentFlow Lite 0.2.1 and AI Lite 0.1.0 as installed. After detaching the media, the generated commands ran a sample brief and the AI version check. This covers absent packs with a working Python prerequisite. The checkout supplies the export, which is absent from the released client. T104 remains NOT_RUN pending a distributed rescue route and reconciliation of support records. No machine-wide network isolation or production download was tested.
 
+#### Standalone rescue kit on 2026-12-21
+
+The [Windows run at 010aa34](https://github.com/greatgc-flow/Engram/actions/runs/50733420661/job/156552312471) installed both missing packs from the [standalone kit](README.md#prepare-rescue-media-from-source) through the 3.13.2 launcher. Both commands ran after media removal. The recipient needs working Engram 3.13.2 and managed Python 3.12. Only the maintainer needs the source checkout. The kit contains the guide and ten public release files, including the two original ZIPs, licenses and inventories.
+
+The tested Windows ZIP has SHA-256 `05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e`. An initial Linux build placed SHA256SUMS first. Explicit case-insensitive member ordering reproduced the Windows digest on Linux. Compare this digest only for this revision of the guide and pack inputs. The outer ZIP is a pilot artifact. The installed client verifies the inner ZIPs against its signed catalog. T104 still requires actual distribution and support reconciliation.
+
 #### Prepare the unsigned transition offline
 
 On Windows, run this from the reviewed development checkout with a new output path outside the checkout. The existing package builder excludes pack ZIPs from the core distribution. Keep the release media separate.

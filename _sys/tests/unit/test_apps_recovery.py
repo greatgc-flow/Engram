@@ -213,7 +213,9 @@ def test_T104_standalone_rescue_kit(tmp_path):
     with ZipFile(first) as kit, ZipFile(ROOT / "packs/recovery/releases.zip") as source:
         selected = [p for p in source.namelist() if p.startswith(("contentflow-v0.2.1/", "ai-v0.1.0/"))]
         assert len(selected) == 10
-        assert sorted(kit.namelist()) == sorted(["README.md"] + ["releases/" + p for p in selected])
+        # Match Windows ordering even on case-sensitive build hosts.
+        ordered = sorted(selected, key=lambda name: (not name.startswith("contentflow-"), name.casefold()))
+        assert kit.namelist() == ["README.md"] + ["releases/" + name for name in ordered]
         for name in selected:
             assert kit.read("releases/" + name) == source.read(name)
         guide = kit.read("README.md").decode("utf-8")

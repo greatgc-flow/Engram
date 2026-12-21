@@ -105,7 +105,7 @@ def _rescue_3132(stage):
 
         add("README.md", guide[start:end].rstrip().encode("utf-8") + b"\n")
         for tag in ("contentflow-v0.2.1", "ai-v0.1.0"):
-            files = sorted((stage / "releases" / tag).iterdir())
+            files = sorted((stage / "releases" / tag).iterdir(), key=lambda path: path.name.casefold())
             if len(files) != 5:
                 raise ValueError("Review the rescue release inventory")
             for path in files:
