@@ -146,6 +146,31 @@ def test_T094_reject_unlisted_export(tmp_path, extra):
     assert not out.exists() and archive.exists()
 
 
+def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path):
+    from packs.review_migration import review
+
+    identity = dict(source="contentflow", revision="a" * 40)
+    route = dict(route="reinstall", result="PASS", reference="local-proof")
+    packet = tmp_path / "packet.json"
+
+    def missing(routes):
+        receipt = dict(identity, gate="downstream", result="PASS", reference="local-inventory",
+                       supported_callers=["interactive", "scheduled"], verified_routes=routes)
+        raw = json.dumps(receipt).encode()
+        (tmp_path / "downstream").write_bytes(raw)
+        evidence = {"downstream": hashlib.sha256(raw).hexdigest()}
+        packet.write_text(json.dumps(dict(identity, evidence=evidence)), encoding="utf-8")
+        result = review(packet)
+        assert "scheduled" not in json.dumps(result)
+        return "downstream" in result["missing"]
+
+    assert missing({"interactive": route})
+    assert missing({"interactive": route, "unknown": route})
+    assert missing({"interactive": route, "scheduled": route | {"result": "NOT_RUN"}})
+    assert missing({"interactive": route, "scheduled": route | {"reference": " "}})
+    assert not missing({"interactive": route, "scheduled": route})
+
+
 def test_T087_T095_T096_migration_evidence(tmp_path):
     import hashlib
     import json
@@ -167,8 +192,9 @@ def test_T087_T095_T096_migration_evidence(tmp_path):
     assert check()["portable"] == "CONDITIONAL"
     assert check()["retirement"] == "HOLD"
     for key in gates:
+        fields = dict(supported_callers=[], verified_routes={}) if key == "downstream" else {}
         raw = json.dumps({"source": source, "revision": doc["revision"], "gate": key,
-                          "result": "PASS", "reference": "fixture"}).encode()
+                          "result": "PASS", "reference": "fixture", **fields}).encode()
         (tmp_path / key).write_bytes(raw)
         doc["evidence"][key] = hashlib.sha256(raw).hexdigest()
     assert check()["retirement"] == "ARCHIVE_CANDIDATE"
@@ -237,7 +263,7 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
         packet.write_text(json.dumps(dict(identity, evidence=evidence)), encoding="utf-8")
 
     for gate in GATES:
-        record(gate)
+        record(gate, **(dict(supported_callers=[], verified_routes={}) if gate == "downstream" else {}))
     assert review(packet)["missing"] == ["restore"]
     backup = tmp_path / "private-copy"
     payload = b"local test backup"

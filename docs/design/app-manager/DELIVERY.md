@@ -172,6 +172,19 @@ On the independent private host run `python -I packs/review_migration.py PATH/pa
 
 For private recovery use an opaque source alias distinct from the two public source names. The `restore` receipt also requires different nonempty `source_host` and `target_host` aliases, matching lowercase `backup_sha256` and `verified_sha256` for the transferred backup, boolean `original_detached` set to true and both `inference` and `retrieval` equal to `PASS`. Keep raw probe output, queries, host identities and evidence outside this repository. Do not populate a result from a fixture. Only the public names ContentFlow and portakit (case insensitive) use the general restore receipt.
 
+For each source, list the inventoried caller aliases in the `downstream` receipt. Supply one verified replacement route per alias. For example, the additional fields for one caller are
+
+```json
+{
+  "supported_callers": ["job-1"],
+  "verified_routes": {
+    "job-1": {"route": "side-by-side reinstall", "result": "PASS", "reference": "local-proof-1"}
+  }
+}
+```
+
+Use an empty list and empty object only when the independently reviewed inventory confirms zero callers. Missing, extra or unverified routes leave the source on HOLD. The operator must still confirm that the inventory covers all users, shortcuts and scheduled jobs.
+
 For a local completeness check run `python -I packs/review_migration.py PATH/packet.json` separately per source. Keep the directory outside Git. Supply source, revision (full commit), outside_writes (redacted observed scopes) and evidence (gate name to SHA-256). Each sibling file named for a gate in GATES must contain JSON with matching source, revision, gate, result PASS and a nonempty reference to the independently reviewed evidence. Missing or changed receipts yield HOLD. An observed outside write downgrades portability to CONDITIONAL. Empty observations leave portability UNVERIFIED. The tool checks packet consistency and private backup bytes. Review the underlying evidence independently. Even a complete packet can only yield ARCHIVE_CANDIDATE. It never grants approval or performs a repository action.
 
 ### Manual review on 2026-12-17

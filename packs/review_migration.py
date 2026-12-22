@@ -80,6 +80,20 @@ def private_restore(receipt, backup):
     )
 
 
+def downstream(receipt):
+    """Reconcile the local caller inventory without printing any aliases."""
+    callers = receipt.get("supported_callers")
+    routes = receipt.get("verified_routes")
+    return (
+        isinstance(callers, list) and isinstance(routes, dict)
+        and all(isinstance(c, str) and c.strip() for c in callers)
+        and len(callers) == len(routes) and set(callers) == routes.keys()
+        and all(isinstance(row, dict) and row.get("result") == "PASS"
+                and all(isinstance(row.get(k), str) and row[k].strip() for k in ("route", "reference"))
+                for row in routes.values())
+    )
+
+
 def matches(path, expected, identity, backup):
     if not expected or path.is_symlink() or not path.is_file():
         return False
@@ -92,6 +106,7 @@ def matches(path, expected, identity, backup):
             isinstance(receipt, dict)
             and all(receipt.get(k) == v for k, v in identity.items())
             and receipt.get("result") == "PASS"
+            and (identity["gate"] != "downstream" or downstream(receipt))
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
                  or private_restore(receipt, backup))
