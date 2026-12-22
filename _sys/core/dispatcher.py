@@ -232,7 +232,13 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
     ctx = _build_ctx(cmd, extra_args)
     failures = []
 
-    for op_id in pipelines[cmd]:
+    pipeline = pipelines[cmd]
+    if cmd == "update" and any(a.split("=", 1)[0] in ("--manual", "--rollback", "--to")
+                               for a in extra_args):
+        from core import updater
+        if updater.manual_scope(updater._parse_args(extra_args)):
+            pipeline = ["update.run"]
+    for op_id in pipeline:
         if op_id == "state.write":
             if not failures:
                 _write_state(ctx)

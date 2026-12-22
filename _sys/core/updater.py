@@ -132,6 +132,12 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     return parsed
 
 
+def manual_scope(args):
+    from core.manual_update import TOOLS
+    names = check_tool_updates.normalize_only_list(args.only) or []
+    return args.manual or args.rollback or (args.to_version is not None and bool(set(names) & set(TOOLS)))
+
+
 def run(ctx: dict[str, Any]) -> dict[str, Any]:
     with ExitStack() as lifecycle:
         return _run_update(ctx, lifecycle)
@@ -283,8 +289,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     normalized_only = check_tool_updates.normalize_only_list(getattr(args, "only", None))
     only_set = set(normalized_only) if normalized_only is not None else None
     from core import manual_update
-    if args.manual or args.rollback or (args.to_version is not None and only_set
-                                        and only_set.intersection(manual_update.TOOLS)):
+    if manual_scope(args):
         return manual_update.run(_SYS_DIR, args, normalized_only)
     if only_set == {_EXTRA_PYTHON}:
         from core import python_cli

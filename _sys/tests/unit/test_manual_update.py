@@ -90,3 +90,36 @@ def test_failed_install_restores_previous_pin(sandbox, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _: "codex@0.180.0")
     assert run("--only", "codex", "--manual") == "failed"
     assert manual.entry(manual.provisioner._load_tool_catalog(root), "codex")["version"] == state["codex"]
+
+
+@pytest.mark.parametrize("verb,args", [
+    ("update", ["--manual", "--check"]),
+    ("update", ["--only", "codex", "--to", "0.179.0", "-y"]),
+    ("rollback", ["--only", "codex"]),
+])
+def test_manual_dispatch_does_not_migrate_or_snapshot(monkeypatch, verb, args):
+    from core import dispatcher
+    calls = []
+    monkeypatch.setattr(dispatcher, "_build_ctx", lambda cmd, argv: {"args": argv})
+    monkeypatch.setattr(dispatcher, "_run_operation", lambda op, cfg, ctx: calls.append(op))
+    dispatcher.run_pipeline(verb, args)
+    assert calls == ["update.run"]
+
+
+@pytest.mark.parametrize("name,metadata,expected", [
+    ("exiftool", "exiftool-13.9_64.zip exiftool-13.69_64.zip", "13.69"),
+    ("agy", '{"version":"1.6.1"}', "1.6.1"),
+    ("codex", '{"version":"0.179.0"}', "0.179.0"),
+    ("claude", '{"version":"2.1.354"}', "2.1.354"),
+])
+def test_vendor_metadata(monkeypatch, name, metadata, expected):
+    monkeypatch.setattr(manual, "fetch", lambda url: metadata)
+    assert manual.latest(name) == expected
+
+
+def test_unreviewed_archive_refused(sandbox, monkeypatch):
+    root, state = sandbox
+    state["exiftool"] = "13.69"
+    monkeypatch.setattr(manual, "latest", lambda name: "13.70")
+    assert run("--manual", "--only", "exiftool", "--yes") == "failed"
+    assert not (root / "runtimes.json").exists()

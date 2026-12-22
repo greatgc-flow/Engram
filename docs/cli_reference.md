@@ -147,6 +147,9 @@ Description:
   Opens PATH as a workspace: a folder starts VS Code there; a file is run
   (.py with the managed Python, .bat/.cmd directly, anything else with its
   default app). Without PATH the default workspace is opened.
+  Set ENGRAM_STARTUP to cmd for a shell only or to an absolute .exe path
+  for a single application. Clear it to restore the VS Code default.
+  Explicit paths take precedence over ENGRAM_STARTUP.
   Relative PATH uses the caller directory. ARGS are passed to script files.
   Use explicit open PATH; bare paths are not commands.
   Double-clicking Engram.exe opens VS Code without a persistent console.
@@ -331,7 +334,8 @@ Options:
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
   --to X.Y.Z       With --only python: explicit target (default: latest
-                   patch in the installed minor)
+                   patch in the installed minor). With codex or claude:
+                   select a manual npm pin (default: no manual update).
   --latest         With --only python or nodejs: discover the latest version;
                    Python uses the highest stable release, Node its existing
                    channel and major guard. No pin fallback (default: off)

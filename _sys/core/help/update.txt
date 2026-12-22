@@ -143,7 +143,8 @@ Options:
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
   --to X.Y.Z       With --only python: explicit target (default: latest
-                   patch in the installed minor)
+                   patch in the installed minor). With codex or claude:
+                   select a manual npm pin (default: no manual update).
   --latest         With --only python or nodejs: discover the latest version;
                    Python uses the highest stable release, Node its existing
                    channel and major guard. No pin fallback (default: off)
