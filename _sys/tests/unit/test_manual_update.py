@@ -128,3 +128,51 @@ def test_unreviewed_archive_refused(sandbox, monkeypatch):
     monkeypatch.setattr(manual, "latest", lambda name: "13.70")
     assert run("--manual", "--only", "exiftool", "--yes") == "failed"
     assert not (root / "runtimes.json").exists()
+
+
+def test_portable_npm_manifest_follows_update_and_rollback(tmp_path, monkeypatch):
+    """Use the real provisioner and receipts, replacing only external processes."""
+    from types import SimpleNamespace
+    from core import provisioner
+
+    root = tmp_path / "_sys"
+    defaults = root / "defaults"
+    defaults.mkdir(parents=True)
+    filename = provisioner.TOOL_CATALOG_FILENAME
+    shutil.copy(Path(__file__).parents[2] / "defaults" / filename, defaults)
+    prefix = provisioner.npm_global_dir(root)
+    prefix.mkdir(parents=True)
+    node = prefix.parent / "node.exe"
+    node.touch()
+    shim = prefix / "codex.cmd"
+    shim.write_text("0.179.0")
+    monkeypatch.setattr(updater, "_SYS_DIR", root)
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a: False)
+    monkeypatch.setattr(provisioner, "_is_peer_leased", lambda *a: False)
+    monkeypatch.delenv("ENGRAM_PEER_PROBE", raising=False)
+
+    def npm(argv, **kwargs):
+        assert argv[0] == str(node)
+        if argv[2] == "view":
+            return SimpleNamespace(stdout='"sha512-fixture"')
+        assert argv[2:4] == ["install", "-g"]
+        assert kwargs["env"]["NPM_CONFIG_PREFIX"] == str(prefix)
+        assert argv[4].startswith("@openai/codex@")
+        shim.write_text(argv[4].rsplit("@", 1)[1])
+
+    def canary(folder, config, **kwargs):
+        assert folder == prefix
+        assert config["argv"] == ["codex.cmd", "--version"]
+        return True, "codex-cli " + shim.read_text()
+
+    monkeypatch.setattr(provisioner.subprocess, "run", npm)
+    monkeypatch.setattr(provisioner, "_run_canary", canary)
+    for args, expected in [
+        (("--only", "codex", "--to", "0.180.0", "-y"), "0.180.0"),
+        (("--rollback", "--only", "codex", "-y"), "0.179.0"),
+    ]:
+        assert run(*args) == "success"
+        receipt = json.loads((root / "tools/codex/.install_manifest.json").read_text())
+        row = manual.entry(provisioner._load_tool_catalog(root), "codex")
+        assert receipt["declared_version"] == row["version"] == shim.read_text() == expected
+        assert receipt["source_config_hash"] == provisioner._canon_hash(row)

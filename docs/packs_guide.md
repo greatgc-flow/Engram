@@ -121,3 +121,19 @@ Define `$tools` and `$name` again in each new terminal before running these comm
 | Remove | `Remove-Item -Recurse "$tools\$name"` |
 
 `pip install -U` updates the named tool and installs any dependency it newly requires. It upgrades other dependencies only when the new version needs them. If an update breaks a tool, pin the previous version. faster-whisper is a Python library with no command. Use its environment's `python.exe` for scripts that import it.
+
+## Manage npm tools yourself
+
+Keep user npm tools in their own project folders. For Engram's portable Claude, Codex and agy, follow [manual tool updates](../README.md#manual-tool-updates). Updating a separate global install can leave the portable version unchanged.
+
+In an Engram CMD window, change to an empty folder outside `_sys` and run `npm init -y` once. For an existing project, use a working copy with its own `package.json` and `package-lock.json`. Keep the previous pair together for recovery. Replace NAME, VERSION and COMMAND with the package, reviewed release and its executable name.
+
+| Task | Command |
+| --- | --- |
+| Inspect installed versions | `npm ls --depth=0` |
+| Check available versions | `npm outdated` |
+| Install or update one exact version | `npm install --save-exact NAME@VERSION` |
+| Run the project copy | `.\node_modules\.bin\COMMAND.cmd --version` |
+| Restore the previous dependency set | In a new folder with the previous project files and lock, run `npm ci` and then `npm ls --depth=0`. |
+
+Review lifecycle scripts before installation. Keep referenced local archives available at the same relative paths. Test the new copy before changing your launcher. Neither pip nor npm project maintenance requires PeerHub.
