@@ -38,7 +38,21 @@ def _cli_result(res: dict, *, mode: str, sys_dir: Path | None = None) -> dict:
     detail = res.get("detail", "")
     failure_detail = ""
     if sys_dir is not None and status != "success":
-        failures = [r for r in env_ops.read_journal(sys_dir)
+        records = env_ops.read_journal(sys_dir)
+        if (phase == "ROLLED_BACK" and records and res.get("op_id")
+                and records[0].get("op_id") == res["op_id"] and res.get("failed_step")):
+            step = res["failed_step"]
+            error = next((r.get("error", "") for r in reversed(records)
+                          if r.get("state") == "failed" and r.get("name") == step), "")
+            # Never echo arbitrary subprocess output or local paths.
+            detail = f"{step} failed ({detail})"
+            if error.startswith(("Holders active: PID ", "Offline bootstrap missing.",
+                                 "Bootstrap checksum mismatch.", "Bootstrap download failed.",
+                                 "Staged Python cannot import pip or virtualenv.")):
+                detail += f". {error}"
+            elif error.startswith(("get-pip failed:", "virtualenv install failed:")):
+                detail += ". " + error.split(":", 1)[0] + ". Check package availability."
+        failures = [r for r in records
                     if r.get("state") == "failed" and r.get("error", "").startswith(
                         ("[Warning] Python minor update preflight failed:",
                          "[Warning] Venv dependency verification failed:"))]

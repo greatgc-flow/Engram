@@ -88,5 +88,20 @@ The full command reference is [`cli_reference.md`](cli_reference.md); every comm
 
 ## Python version updates
 
+Close processes using the target Python or venv before applying an update. If
+preflight reports a PID, identify and close the application normally before
+retrying. A clean rollback means the requested update failed. Run
+`engram doctor` to confirm the retained version before another attempt.
+
+The development build restores a missing or empty
+`_sys/data/setup-files/get-pip.py` from PyPA when online and checks the
+download against the reviewed SHA-256 before caching it. Existing nonempty
+copies remain operator-managed. Offline installations need a trusted local
+copy and the required packages. If PyPA changes the download, review the new
+release before refreshing the pin. A staged Python must import pip and
+virtualenv before a venv refresh or rebuild can replace the live interpreter.
+For 3.13.2, restore the missing file from [PyPA](https://bootstrap.pypa.io/get-pip.py)
+before retrying `engram update --only python --yes`. Keep backups until verification.
+
 Patch vs minor selection, `--latest`/`--to`, the minor-jump readiness check and the unpinned-hash warning are
 documented once, in the `engram update` section of [`cli_reference.md`](cli_reference.md#engram-update).

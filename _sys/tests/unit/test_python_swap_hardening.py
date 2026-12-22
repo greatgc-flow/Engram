@@ -670,3 +670,50 @@ def test_swap_post_write_failure_stays_committed_and_retries_only_pending(patch_
     assert json.loads((w.sys / "runtimes.json").read_text())["runtimes"]["python"]["version"] == TARGET_PATCH
     assert env_manifest.read_manifest(w.sys).data["python"]["version"] == TARGET_PATCH
     assert env_ops.active_journal(w.sys) is None
+
+
+@pytest.mark.parametrize("mode", ["online", "offline", "bad-digest", "missing-module"])
+def test_patch_requires_bootstrap_before_swap(patch_world, monkeypatch, mode):
+    w = patch_world
+    before = w.snapshot()
+    script = w.sys / "data/setup-files/get-pip.py"
+    script.unlink()
+    data = b"# PyPA fixture"
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(data).hexdigest(), raising=False)
+    calls = []
+
+    def download(url, destination):
+        calls.append(url)
+        destination.write_bytes(b"truncated" if mode == "bad-digest" else data)
+
+    w.downloader = download
+    original = w.runner
+
+    def runner(argv, timeout):
+        if mode == "missing-module" and "import pip, virtualenv" in argv:
+            return 1, "No module named virtualenv"
+        return original(argv, timeout)
+
+    w.runner = runner
+    result = run(w, w.plan(offline=mode == "offline"))
+    assert calls == ([] if mode == "offline" else ["https://bootstrap.pypa.io/get-pip.py"])
+    if mode == "online":
+        assert result["status"] == "success"
+        assert script.read_bytes() == data
+        assert any("import pip, virtualenv" in argv for argv in w.calls)
+    else:
+        assert result["failed_step"] == "stage"
+        assert w.snapshot() == before
+        assert not any(r.get("name") == "swap" for r in env_ops.read_journal(w.sys))
+        if mode != "missing-module":
+            assert not script.exists()
+
+
+def test_patch_reports_holder_pid_without_local_path(patch_world):
+    w = patch_world
+    steps = python_manager.plan_python_update(
+        w.sys, w.target, url="https://example.invalid/p.zip", installed=w.installed,
+        holders=lambda _: [{"pid": 4352, "exe": "private-location/python.exe"}])
+    result = repair._cli_result(run(w, steps), mode="apply", sys_dir=w.sys)
+    assert "preflight" in result["detail"] and "4352" in result["detail"]
+    assert "private-location" not in str(result)

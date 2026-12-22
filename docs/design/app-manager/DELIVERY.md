@@ -300,3 +300,12 @@ Rechecked the 52 app identities, 11 runtime and development requirement rows, sh
 - ComparePlus 3.1.0 and Miller 6.25.0 matched published ZIP hashes. Claude Code 2.1.354 matched the registry SHA-512 and package metadata. Keep npm and pip updates manual.
 - The [WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/t/tesseract-ocr/tesseract/5.5.6) now covers Tesseract 5.5.6. The installer matched the vendor and WinGet SHA-256 and measured 20,531,742 bytes. Keep the machine installer separate from portable state. No installer was launched. Regenerate saved plans and refill selected caches.
 - Resolve the Windows x64 Python 3.14 wheel set with Hindsight API Slim 1.4.0 fixed before selecting transitive versions. Unrestricted resolution proposed a downgrade to 1.3.0. Twelve wheels changed including the primary package. The lock still contains 197 wheels plus the separate database wheel. All twelve changed wheels passed offline hash verification. Eight OpenTelemetry prerelease pins remain constrained. Check the provider workflow for actual imports and fresh-cluster recovery. This does not establish cross-host restoration of private data.
+
+### Python maintenance regression on 2026-12-22
+
+The released client recovered after closing the process using its venv and restoring
+the missing bootstrap file. Treat these as separate checks. See the [recovery guide](../../env_resilience_guide.md#python-version-updates).
+The swap suite covers missing online and offline bootstrap files, an unexpected
+digest, missing staged modules and PID reporting without local paths. The online
+download was verified separately in a disposable directory. This evidence does
+not qualify a complete disconnected distribution or release T097 through T099.

@@ -17,6 +17,26 @@ Runner = Callable[[list[str], float], tuple[int, str]]
 Downloader = Callable[[str, Path], None]
 
 
+# PyPA bootstrap reviewed 2026-12-22. Pin automatic recovery downloads only.
+GET_PIP_SHA256 = "5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f"
+
+
+def _restore_bootstrap(script: Path, offline: bool, downloader: Downloader) -> None:
+    if script.is_file() and script.stat().st_size:
+        return
+    if offline:
+        raise RuntimeError("Offline bootstrap missing. Restore get-pip.py in data/setup-files.")
+    with tempfile.TemporaryDirectory(dir=script.parent) as folder:
+        candidate = Path(folder) / script.name
+        try:
+            downloader("https://bootstrap.pypa.io/get-pip.py", candidate)
+            if provisioner._hash_file(candidate, "sha256") != GET_PIP_SHA256:
+                raise RuntimeError("Bootstrap checksum mismatch. Review the PyPA get-pip.py release.")
+            candidate.replace(script)
+        except OSError as exc:
+            raise RuntimeError("Bootstrap download failed. Check access to bootstrap.pypa.io.") from exc
+
+
 def failure_reason(value) -> str:
     text = venv_manager.sanitize_url(" ".join(str(value).split()))
     text = text.encode("ascii", "backslashreplace").decode()
@@ -518,7 +538,8 @@ def plan_python_update(
             raise RuntimeError(f"Low disk space: need {required}")
         busy = holders([py_dir, venv_dir])
         if busy:
-            raise RuntimeError(f"Holders active: {busy}")
+            pids = ", ".join(str(item["pid"]) for item in busy if str(item.get("pid", "")).isdigit())
+            raise RuntimeError(f"Holders active: PID {pids or 'unknown'}. Close these processes and retry.")
         ctx.data["classification"] = change
         ctx.data["python_update"] = {
             "target_version": target_version,
@@ -611,6 +632,8 @@ def plan_python_update(
 
         executable = staged_python / "python.exe"
         pip_script = sys_dir / "data" / "setup-files" / "get-pip.py"
+        if refresh or rebuild:
+            _restore_bootstrap(pip_script, offline, downloader)
         if pip_script.exists():
             bootstrap = [str(executable), str(pip_script), "--no-warn-script-location"]
             if offline:
@@ -625,6 +648,10 @@ def plan_python_update(
             if rc != 0:
                 raise RuntimeError(f"virtualenv install failed: {output}")
 
+        if refresh or rebuild:
+            rc, _ = runner([str(executable), "-c", "import pip, virtualenv"], 30.0)
+            if rc:
+                raise RuntimeError("Staged Python cannot import pip or virtualenv. Check bootstrap files.")
         check_version(executable, "Staged python")
         if prepare_only:
             snapshot = venv_manager.build_snapshot(
