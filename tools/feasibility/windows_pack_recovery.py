@@ -257,6 +257,7 @@ def build_drill(source_media, output):
 def run_disconnected(extracted):
     """A failed isolation request must never retry in the connected host."""
     subprocess.run(["docker", "run", "--rm", "--network", "none",
+                    "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
                     "--mount", rf"type=bind,source={extracted},target=C:\kit,readonly",
                     "mcr.microsoft.com/windows/servercore:ltsc2022",
                     "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",

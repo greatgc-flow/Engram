@@ -469,6 +469,8 @@ def test_T099_isolated_drill_mounts_only_read_only_kit(tmp_path, monkeypatch):
     (args, options), = calls
     assert args[:3] == ["docker", "run", "--rm"]
     assert args[args.index("--network") + 1] == "none"
+    assert args[args.index("--workdir") + 1] == r"C:\t"
+    assert r"TEMP=C:\t" in args and r"TMP=C:\t" in args
     assert args.count("--mount") == 1
     assert args[args.index("--mount") + 1] == f"type=bind,source={kit},target=C:\\kit,readonly"
     assert args[-1] == "-RequireDisconnected"
