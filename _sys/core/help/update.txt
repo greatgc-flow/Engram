@@ -9,6 +9,12 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh]
        engram update -o python|nodejs --latest [-y] [options]
 
 Description:
+  --manual --check compares portable versions with vendor releases.
+  --manual selects one installed tool. For a specific npm version use
+  --only codex or --only claude with --to. Confirm the exact version after
+  running the PeerHub event probe separately. Even -y needs confirmation.
+  ExifTool and agy require a reviewed archive pin. Rollback reinstalls the
+  previous pin online. Close the selected tool before applying changes.
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
   Unscoped update includes managed app packs. It verifies the shipped
@@ -114,6 +120,8 @@ Python dependency blocks:
   The kind is advisory; ambiguous or overlapping diagnostics are unknown.
 
 Options:
+  --manual         Select a portable manual tool (default: off)
+  --rollback       Reinstall one previous manual pin (default: off)
   --yes, -y        Apply without asking (default: plan for Python or --latest;
                    otherwise ask first)
   --check          Print the plan only; exit 1 for failed or unchecked
@@ -156,7 +164,11 @@ Examples:
   engram update --check
   engram update --check --without-pack
   engram update --check --without-python-versions
-  engram update --only claude,codex,agy --yes
+  engram update --manual --check
+  engram update --manual
+  engram update --only codex --manual
+  engram update --only codex --to 0.179.0
+  engram rollback --only codex
   engram update --only python --yes
   engram update --only python-versions --offline --check --json
   engram update --only python --to 3.14.8 --yes

@@ -233,7 +233,7 @@ def test_self_update_peer_deferred_when_in_use(tmp_path, monkeypatch):
     assert res["status"] == "in_use_deferred"
 
 
-def test_updater_run_agy_self_update(tmp_path, monkeypatch, capsys):
+def test_legacy_agy_self_update_requires_manual_selection(tmp_path, monkeypatch, capsys):
     sys_dir = tmp_path / "_sys"
     tools_dir = sys_dir / "tools" / "agy"
     tools_dir.mkdir(parents=True)
@@ -282,9 +282,5 @@ def test_updater_run_agy_self_update(tmp_path, monkeypatch, capsys):
 
     res = updater.run({"args": ["--yes", "--only", "agy"]})
     assert res["status"] == "success"
-    assert updated_called
-    out = capsys.readouterr().out
-    assert "Updating agy (in-place)..." in out
-    assert "agy 1.1.5: self-updating; engram update runs 'agy update'" in out
-    assert "[OK] agy updated: 1.1.5 -> 1.2.8" in out
-
+    assert not updated_called
+    assert "Updating agy (in-place)" not in capsys.readouterr().out

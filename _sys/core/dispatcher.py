@@ -189,6 +189,8 @@ def _run_operation(op_id: str, op_cfg: dict, ctx: dict):
 
 def run_pipeline(cmd: str, extra_args: list) -> None:
     # Public entry passes its original argv intact; normalize only here.
+    if cmd == "rollback":
+        cmd, extra_args = "update", ["--rollback", *extra_args]
     if cmd == "open":
         cmd = "start"
     if cmd == "menu":

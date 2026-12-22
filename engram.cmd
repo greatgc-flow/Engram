@@ -69,6 +69,7 @@ set "SUBCMD=%~1"
 :: Help for any verb is a static file: print it before any setup/Python check (works on a fresh folder)
 set "_HELPVERB="
 for %%V in (open update python pack apps doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
+if /i "%SUBCMD%"=="rollback" set "_HELPVERB=update"
 if not defined _HELPVERB goto :verb_help_done
 if /i "%~2"=="-h" goto :verb_help_out
 if /i "%~2"=="--help" goto :verb_help_out
@@ -127,6 +128,7 @@ if /i "%SUBCMD%"=="-v" goto :show_version
 
 :: Public verbs; paths require explicit open PATH. No automatic migration.
 if /i "%SUBCMD%"=="open" goto :cmd_open
+if /i "%SUBCMD%"=="rollback" goto :cmd_update
 if /i "%SUBCMD%"=="update" goto :cmd_update
 if /i "%SUBCMD%"=="python" goto :cmd_python
 if /i "%SUBCMD%"=="apps" goto :cmd_apps
@@ -165,6 +167,7 @@ exit /b 2
 :help_topic
 if not "%~3"=="" goto :usage_surplus
 set "_HV_FILE="
+if /i "%~2"=="rollback" set "_HV_FILE=%SYS_PATH%\core\help\update.txt"
 for %%V in (help --help -h /?) do if /i "%~2"=="%%V" goto :show_help
 for %%F in ("%SYS_PATH%\core\help\*.txt") do if /i "%%~nF"=="%~2" if /i not "%%~nF"=="index" set "_HV_FILE=%%~fF"
 if defined _HV_FILE (

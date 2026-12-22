@@ -91,6 +91,8 @@ def _env_update_args(args_list: list[str]) -> list[str]:
 def _parse_args(args: list[str]) -> argparse.Namespace:
     parser = cli_help.CliParser("update")
     parser.add_argument("--yes", "-y", action="store_true")
+    parser.add_argument("--manual", action="store_true")
+    parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--refresh", "-r", action="store_true")
@@ -280,6 +282,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     normalized_only = check_tool_updates.normalize_only_list(getattr(args, "only", None))
     only_set = set(normalized_only) if normalized_only is not None else None
+    from core import manual_update
+    if args.manual or args.rollback or (args.to_version is not None and only_set
+                                        and only_set.intersection(manual_update.TOOLS)):
+        return manual_update.run(_SYS_DIR, args, normalized_only)
     if only_set == {_EXTRA_PYTHON}:
         from core import python_cli
         flags = ["update"]
@@ -435,6 +441,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             ai_clis_updates.append(update)
             
     repairs_needed = check_components(sys_dir).get("missing", [])
+    if only_set is None:
+        repairs_needed = [r for r in repairs_needed if r.split("/")[-1] not in manual_update.TOOLS]
     if only_set is not None:
         alias_map = {}
         for tool in catalog.get("tools", []):
@@ -571,7 +579,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         if not isinstance(tool, dict):
             continue
         tid = tool.get("tool_id")
-        if not tid:
+        if not tid or tid in manual_update.TOOLS:
             continue
         u_cfg = tool.get("update", {})
         if u_cfg.get("mechanism") == "self_update":
@@ -839,6 +847,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         deploy_ctx = dict(ctx)
         if only_set is not None:
             deploy_ctx["only"] = only_set
+        else:
+            deploy_ctx["exclude"] = manual_update.TOOLS
         deploy_result = provisioner.deploy(deploy_ctx)
         if deploy_result.get("status") == "error":
             print(f"Provisioner deploy error: {deploy_result.get('detail')}")

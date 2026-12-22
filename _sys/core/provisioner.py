@@ -898,11 +898,12 @@ def _already_current(dest_dir: Path, manifest_path: Path, cfg: dict, declared_ve
     return True
 
 
-def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False) -> dict:
+def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *, isolated: bool = False) -> dict:
     """Install `name` (a runtimes.json `tools` entry) if missing or stale.
     Read-only no-op if the manifest already matches the declared version."""
     sys_dir = sys_dir or _default_sys_dir()
-    _drain_deferred_lazy(orch, sys_dir, skip_kind="tool", skip_name=name)
+    if not isolated:
+        _drain_deferred_lazy(orch, sys_dir, skip_kind="tool", skip_name=name)
 
     _, _, TOOLS = _load_runtimes(sys_dir)
     cfg = TOOLS.get(name)
@@ -1146,7 +1147,7 @@ def _resolve_tool_from_catalog(catalog: dict, tool_or_alias: str) -> dict | None
     return None
 
 
-def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False) -> dict:
+def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *, isolated: bool = False) -> dict:
     """Install a peer CLI if missing, or update it if tool-catalog.v1.json's pinned
     version changed. `peer` may be a tool_id (claude/codex/agy) or an alias (cc/cx/ag/...)."""
     sys_dir = sys_dir or _default_sys_dir()
@@ -1157,7 +1158,8 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         return {"status": "error", "detail": f"Peer {peer!r} not found in tool-catalog.v1.json"}
 
     tool_id = tool_entry.get("tool_id", peer)
-    _drain_deferred_lazy(orch, sys_dir, skip_kind="peer", skip_name=tool_id)
+    if not isolated:
+        _drain_deferred_lazy(orch, sys_dir, skip_kind="peer", skip_name=tool_id)
 
     install = tool_entry.get("install", {})
     mechanism = install.get("mechanism")
@@ -1527,6 +1529,9 @@ def deploy(ctx: dict) -> dict:
     only_filter = ctx.get("only")
     if only_filter is not None:
         only_filter = {str(x).lower() for x in only_filter}
+    if only_filter is None and ctx.get("exclude"):
+        only_filter = ({key.lower() for key in V} | set(TOOLS) | {"python", "venv"} |
+                       {item["tool_id"] for item in catalog.get("tools", [])}) - set(ctx["exclude"])
     _ACTIVE_ONLY_FILTER = only_filter
 
     installed = []
