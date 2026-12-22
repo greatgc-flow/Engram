@@ -74,6 +74,14 @@ No checkout, Git or preinstalled Python is needed on the test PC. The script ver
 
 With an existing checkout and Python, use `python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"` to exercise just the inner rehearsal.
 
+For an automated rehearsal on a Windows Server 2022 runner with Docker in Windows container mode, use the following command from the reviewed checkout. The preparation host needs Python, Git and network access. Only the guest runs disconnected.
+
+```bat
+python -I -B tools\feasibility\windows_pack_recovery.py --disconnected
+```
+
+The [isolation checks](DELIVERY.md#disconnected-windows-drill) require a read-only kit, no guest networking and a short temporary path. A missing Docker engine or failed container stops the command. There is no retry on the connected host.
+
 ### Local pack media
 
 Use the following commands with this development branch. For 3.13.2 use the preceding procedure.

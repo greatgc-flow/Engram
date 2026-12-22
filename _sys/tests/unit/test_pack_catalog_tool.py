@@ -440,6 +440,7 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     def fixture(media, output):
         with ZipFile(output, "w") as bundle:
             bundle.writestr("tools/feasibility/offline_drill.ps1", "# fixture")
+        return sha256(output.read_bytes()).hexdigest()
 
     system = tmp_path / "Windows"
     monkeypatch.setenv("SYSTEMROOT", str(system))
@@ -490,3 +491,19 @@ def test_T099_isolated_drill_never_falls_back(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         drill.run_disconnected(tmp_path)
     assert len(calls) == 1
+
+
+def test_T099_changed_outer_kit_never_reaches_container(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    def replaced(media, output):
+        with ZipFile(output, "w") as kit:
+            kit.writestr("unreviewed.txt", "unexpected")
+        return "0" * 64
+
+    monkeypatch.setattr(drill, "build_drill", replaced)
+    monkeypatch.setattr(drill, "run_disconnected", lambda path: pytest.fail("started changed kit"))
+    with pytest.raises(ValueError, match="drill ZIP"):
+        drill.standalone_drill(tmp_path, tmp_path / "media", disconnected=True)
+    assert not (tmp_path / "standalone").exists()

@@ -248,10 +248,12 @@ def build_drill(source_media, output):
         with ZipFile(bundle, "a") as archive:
             for path in verified:
                 archive.write(path, path.relative_to(stage).as_posix())
+        from core.apps_artifact import hashed
+        digest = hashed(bundle)
         with bundle.open("rb") as src, output.open("xb") as dest:
             shutil.copyfileobj(src, dest)
-    from core.apps_artifact import hashed
-    print(json.dumps({"revision": revision, "drill_sha256": hashed(output), "inputs": len(verified)}))
+    print(json.dumps({"revision": revision, "drill_sha256": digest, "inputs": len(verified)}))
+    return digest
 
 
 def run_disconnected(extracted):
@@ -268,10 +270,14 @@ def run_disconnected(extracted):
 
 def standalone_drill(folder, media, *, disconnected=False):
     output = folder / "offline drill.zip"
-    build_drill(media, output)
+    expected = build_drill(media, output)
     extracted = folder / "standalone"
-    with ZipFile(output) as archive:
+    payload = output.read_bytes()
+    if sha256(payload).hexdigest() != expected:
+        raise ValueError("Transferred drill ZIP differs from the verified build")
+    with ZipFile(BytesIO(payload)) as archive:
         archive.extractall(extracted)
+    del payload
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     if disconnected:
         return run_disconnected(extracted)
@@ -356,9 +362,11 @@ def rehearse_media(folder, source_media, *, bridge=False):
     assert pack_launch.main("ai", ["--version"], root=root) == 0
     sample = root.parent / "offline sample.md"
     sample.write_text("# Offline conversion", encoding="ascii")
-    assert ">Offline conversion</h1>" in apps("run", "pandoc", "--", sample, "-t", "html")
+    html = apps("run", "pandoc", "--", sample, "-t", "html")
+    assert ">Offline conversion</h1>" in html
     assert not (root / "env/python").exists()
-    print(json.dumps({"offline_conversion": "PASS", "apps_only_bootstrap": "PASS"}))
+    print(json.dumps({"offline_conversion": "PASS", "apps_only_bootstrap": "PASS",
+                      "sample_html_sha256": sha256(html.encode("utf-8")).hexdigest()}))
     if bridge:
         rehearse_bridge(folder, root, json.loads((source_media / "draft.json").read_bytes()))
     print(json.dumps({"fresh_offline_pair": "PASS", "missing_media": "PASS",
