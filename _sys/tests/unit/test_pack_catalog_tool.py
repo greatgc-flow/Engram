@@ -559,3 +559,74 @@ def test_T097_reject_old_bootstrap_origin_in_all_copies(transition_root, tmp_pat
         shutil.copytree(transition_root, tmp_path / label)
     with pytest.raises(ValueError, match="bootstrap origin"):
         pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
+
+
+def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
+    """A disposable signed candidate and simulated transfers exercise the public command."""
+    from core import apps_artifact, pack_artifact, python_install
+
+    root = transition_root
+    original = tmp_path / "original"
+    pack_catalog.prepare_transition(root, original)
+    fresh, updated, output = (tmp_path / n for n in ("fresh", "updated", "media"))
+    args = ["check-channels", "--root", str(root), "--fresh", str(fresh),
+            "--updated", str(updated), "--stage-media", str(output)]
+    for target in (fresh, updated):
+        shutil.copytree(root, target)
+    with pytest.raises(SystemExit) as exc:
+        pack_catalog.main(args)
+    assert exc.value.code == 1 and not output.exists()
+
+    openssl = root / "core/pack-verifier/openssl.exe"
+    key = tmp_path / "fixture.pem"
+    subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", key], check=True)
+    public = subprocess.check_output([openssl, "pkey", "-in", key, "-pubout"]).decode("ascii")
+    trust = root / pack_catalog._TRUST
+    _write_json(trust, json.loads(trust.read_bytes()) | {"public_key_pem": public})
+    pack_catalog.build(root, original / "draft.json", original / "manifests")
+    pack_catalog.sign(root, key, openssl)
+    defaults = root / "defaults"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "defaults/tool-catalog.v1.json",
+                    defaults / "tool-catalog.v1.json")
+    runtimes = json.loads((defaults / "runtimes.json").read_bytes())
+    runtimes["runtimes"]["python"]["sha256"] = sha256(b"engine").hexdigest()
+    _write_json(defaults / "runtimes.json", runtimes)
+    apps = json.loads((defaults / "apps.json").read_bytes())
+    converter = next(r for r in apps["records"] if r["id"] == "pandoc")
+    converter["integrity"] = "sha256:" + sha256(b"converter").hexdigest()
+    _write_json(defaults / "apps.json", apps)
+    _write_json(root / pack_catalog._PINS, {"release": "20261215", "artifacts": [
+        {"version": "3.12.16", "asset_id": 1, "sha256": sha256(b"managed").hexdigest(),
+         "size": 7, "support_through": "2099-12-31"}]})
+    for target in (fresh, updated):
+        shutil.copytree(root, target, dirs_exist_ok=True)
+
+    downloads = []
+
+    def download(url, stream, size, **kwargs):
+        assert url.startswith("https://github.com/greatgc-flow/Engram/releases/download/")
+        downloads.append(url)
+        stream.write((original / "releases" / url.split("/download/")[1]).read_bytes())
+
+    def pandoc(cache, variant):
+        assert variant["origin"] == converter["origin"]
+        path = cache / "converter"
+        path.write_bytes(b"converter")
+        return path
+
+    monkeypatch.setattr(pack_artifact, "download_exact", download)
+    monkeypatch.setattr(apps_artifact, "acquire", pandoc)
+    monkeypatch.setattr(python_install, "_download", lambda path, pin: path.write_bytes(b"managed"))
+    monkeypatch.setattr(pack_catalog, "_fetch_engine", lambda url, path: path.write_bytes(b"bad"))
+    with pytest.raises(SystemExit):
+        pack_catalog.main(args)
+    assert not output.exists()
+    downloads.clear()
+    monkeypatch.setattr(pack_catalog, "_fetch_engine", lambda url, path: path.write_bytes(b"engine"))
+    assert pack_catalog.main(args) == 0
+    assert len(set(downloads)) == 2
+    assert set(pack_catalog.check_media(root, output, clean=True)) == {p for p in output.rglob("*") if p.is_file()}
+    assert not any((tree / "data").exists() for tree in (root, fresh, updated))
+    with pytest.raises(SystemExit):
+        pack_catalog.main(args)
+    assert len(downloads) == 2

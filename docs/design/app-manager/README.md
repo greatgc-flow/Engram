@@ -86,6 +86,8 @@ The [isolation checks](DELIVERY.md#disconnected-windows-drill) require a read-on
 
 Use the following commands with this development branch. For 3.13.2 use the preceding procedure.
 
+Once the independently signed release is available, [stage the five verified inputs](DELIVERY.md#stage-independent-release-media) on the preparation host. The current sequence 3 is ineligible.
+
 For a fresh installation of **both** Lite packs, check the copied media before installing either pack. Start in the reviewed development checkout with full setup available. Use the [media preparation steps](DELIVERY.md#prepare-the-unsigned-transition-offline) for the same revision. ContentFlow requires managed Python 3.12 and AI can share it.
 
 ```bat

@@ -131,6 +131,19 @@ python -I -B tools\release\pack_catalog.py check-channels --root D:\Reviewed --f
 
 The tool checks the reference signature, compares the catalog, signature, trust file and reader bytes in both deliveries, and validates both active manifests and version-specific Engram URLs. It also compares the shipped bootstrap script, artifact acquisition code, Python provider and installer, runtime defaults, app catalog and offline pins. Even if all copies agree, the embedded Python and Pandoc origins must match the exact versioned upstream URLs. It reads the delivered trees without running their binaries. Sequence 3 must fail because both URLs still reference ContentFlow. Matching files alone leave live asset availability, actual update routing and older reader behavior unverified. Retain T097 until those checks pass.
 
+#### Stage independent release media
+
+After independent signed assets are available, use an online Windows preparation host with the original repositories blocked. Keep the three reviewed directories separate. Choose a new output folder outside all three.
+
+```bat
+python -I -B tools\release\pack_catalog.py check-channels --root D:\Reviewed --fresh D:\Fresh --updated D:\Updated --stage-media D:\Review\candidate-media
+python -I -B tools\release\pack_catalog.py check-media --clean --root D:\Reviewed --media D:\Review\candidate-media
+```
+
+The first command checks both channels before any download. It uses empty temporary caches for the signed Engram Lite ZIPs, managed Python 3.12, the embedded launcher and portable Pandoc. Only verified files move to the destination. Repeat the second command against the transferred copy before using it offline. The download step never installs a tool, invokes a system installer or contacts the original pack repository.
+
+On 2026-12-23 a disposable test signature and simulated transfers exercised this path, including a damaged engine and an existing output directory. Live independent downloads, clean installation of the actual candidate and disconnected recovery of that candidate remain NOT_RUN. Retain the network observations and candidate digest separately.
+
 **Shared release controls and staged fallback**
 
 1. Before moving or retiring anything export recoverable repositories with all branches/tags, unmerged PR refs, LFS if present, release assets, issue/PR metadata and required CI evidence. Independently inventory external download URLs, package indexes, install docs, workflows and downstream references. Restore in an isolated workspace and compare digests. Keep a separate archive for private material. Check permission and license boundaries before each import.

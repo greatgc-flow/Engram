@@ -155,15 +155,46 @@ def _check_bootstrap(expected):
                          "unexpected Pandoc bootstrap origin or pin")
     except (KeyError, TypeError) as exc:
         raise ValueError("invalid bootstrap metadata") from exc
-    _managed_pin(expected[_PINS])
+    return engine, app, _managed_pin(expected[_PINS])
 
 
-def check_channels(root, fresh, updated):
+def _fetch_engine(url, path):
+    # The pinned python.org URL is direct. Do not follow redirects.
+    subprocess.run(["curl.exe", "-q", "-fsS", "--max-filesize", "67108864",
+                    "--output", path, url], check=True, timeout=120)
+
+
+def _stage_media(root, current, bootstrap, output):
+    """Use empty caches and publish only the five verified payloads."""
+    from core import apps_artifact, pack_artifact, python_install, python_provider
+
+    engine, converter, pin = bootstrap
+    with TemporaryDirectory(dir=output.parent) as temp:
+        cache = Path(temp) / "cache"
+        cache.mkdir()
+        stage = Path(temp) / "media"
+        runtimes = stage / "python"
+        runtimes.mkdir(parents=True)
+        for (package, _), ref in current.candidates.items():
+            release = pack_installed._release(root, ref)
+            archive = pack_artifact.ensure_artifact(cache, release)
+            folder = stage / "releases" / f"{package}-v{release.version}"
+            folder.mkdir(parents=True)
+            archive.rename(folder / f"{package}-{release.version}.zip")
+        python_install._download(runtimes / python_provider.asset_name(pin), pin)
+        _fetch_engine(engine["url"], runtimes / engine["url"].rsplit("/", 1)[1])
+        apps_artifact.acquire(cache, converter).rename(stage / "pandoc.zip")
+        check_media(root, stage, clean=True)
+        stage.rename(output)
+
+
+def check_channels(root, fresh, updated, *, stage_media=None):
     """Compare two delivered trees without executing either channel's code."""
     def system(folder):
         return (folder / "_sys" if (folder / "_sys").is_dir() else folder).resolve(strict=True)
 
-    roots = [system(folder) for folder in (root, fresh, updated)]
+    folders = [folder.resolve(strict=True) for folder in (root, fresh, updated)]
+    roots = [system(folder) for folder in folders]
     catalog._require(len(set(roots)) == 3, "supply distinct reference, fresh and updated roots")
     reference, fresh, updated = roots
     current = catalog.verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
@@ -180,13 +211,20 @@ def check_channels(root, fresh, updated):
         for ref in current.candidates.values():
             pack_installed._release(target, ref)
 
-    _check_bootstrap(expected)
+    bootstrap = _check_bootstrap(expected)
     for (package, _), ref in current.candidates.items():
         release = pack_installed._release(reference, ref)
         catalog._require("/greatgc-flow/ContentFlow/" not in ref["source_url"],
                          "signed pack downloads still depend on ContentFlow")
         check_origin(package, release.version, ref["source_url"])
-    print(f"Both channels match signed sequence {current.sequence} and Engram origins. Downloads untested.")
+    if stage_media is not None:
+        output = stage_media.resolve()
+        catalog._require(not output.exists() and not any(output.is_relative_to(r) for r in folders + roots),
+                         "choose a new media directory outside the reviewed system trees")
+        _stage_media(reference, current, bootstrap, output)
+        print(f"Verified five downloads for signed sequence {current.sequence}. No installation.")
+    else:
+        print(f"Both channels match signed sequence {current.sequence} and Engram origins. Downloads untested.")
 
 
 def check_media(root, media, *, clean=False):
@@ -338,6 +376,7 @@ def main(argv=None):
     channels = commands.add_parser("check-channels", help="compare delivered pack metadata with a trusted build")
     channels.add_argument("--fresh", type=Path, required=True)
     channels.add_argument("--updated", type=Path, required=True)
+    channels.add_argument("--stage-media", type=Path, help="download and verify five inputs into a new folder")
     for command in (builder, signer, transition, check, channels):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
     args = parser.parse_args(argv)
@@ -353,7 +392,7 @@ def main(argv=None):
             elif args.command == "check-media":
                 check_media(root, args.media, clean=args.clean)
             elif args.command == "check-channels":
-                check_channels(root, args.fresh, args.updated)
+                check_channels(root, args.fresh, args.updated, stage_media=args.stage_media)
             elif args.command == "build":
                 build(root, args.draft, args.manifests)
             else:
