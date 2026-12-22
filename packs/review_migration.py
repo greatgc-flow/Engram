@@ -58,8 +58,15 @@ def compare_history(source, restored):
     }
 
 
-def private_restore(receipt):
-    """Check local evidence consistency only. Host labels are operator-assigned aliases."""
+def backup_matches(backup, digest):
+    if backup is None or backup.is_symlink() or not backup.is_file() or not backup.stat().st_size:
+        return False
+    with backup.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+
+
+def private_restore(receipt, backup):
+    """Check the transferred bytes locally. Host labels are operator-assigned aliases."""
     source, target = (receipt.get(key) for key in ("source_host", "target_host"))
     digest = receipt.get("backup_sha256")
     return (
@@ -69,10 +76,11 @@ def private_restore(receipt):
         and receipt.get("verified_sha256") == digest
         and receipt.get("original_detached") is True
         and receipt.get("inference") == receipt.get("retrieval") == "PASS"
+        and backup_matches(backup, digest)
     )
 
 
-def matches(path, expected, identity):
+def matches(path, expected, identity, backup):
     if not expected or path.is_symlink() or not path.is_file():
         return False
     try:
@@ -86,7 +94,7 @@ def matches(path, expected, identity):
             and receipt.get("result") == "PASS"
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
-                 or private_restore(receipt))
+                 or private_restore(receipt, backup))
             and isinstance(receipt.get("reference"), str)
             and bool(receipt["reference"].strip())
         )
@@ -94,7 +102,7 @@ def matches(path, expected, identity):
         return False
 
 
-def review(path):
+def review(path, backup=None):
     doc = json.loads(path.read_bytes())
     identity = {k: doc[k] for k in ("source", "revision")}
     if not isinstance(identity["source"], str) or not identity["source"].strip() or not re.fullmatch("[a-f0-9]{40}", identity["revision"]):
@@ -102,7 +110,7 @@ def review(path):
     evidence = doc.get("evidence", {})
     missing = [
         key for key in GATES
-        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key})
+        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup)
     ]
     # Never echo local paths, private identities or the contents of observations.
     outside = doc.get("outside_writes")
@@ -117,15 +125,16 @@ def review(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packet", type=Path, nargs="?")
+    parser.add_argument("--backup", type=Path, help="Local transferred backup for a private packet")
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
     args = parser.parse_args()
-    if bool(args.packet) == bool(args.compare_history):
+    if bool(args.packet) == bool(args.compare_history) or (args.backup and not args.packet):
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
         if args.compare_history:
             print(json.dumps(compare_history(*args.compare_history)))
         else:
-            print(json.dumps(review(args.packet)))
+            print(json.dumps(review(args.packet, args.backup)))
     except subprocess.CalledProcessError:
         parser.exit(1, "Git history verification failed. HOLD.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
