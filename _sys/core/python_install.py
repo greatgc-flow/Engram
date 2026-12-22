@@ -50,7 +50,12 @@ class InstallPlan:
 
 def offline_artifacts():
     """Use the reviewed pins shipped with this version of Engram."""
-    doc = json.loads(_OFFLINE_PINS.read_text(encoding="utf-8"))
+    return parse_offline_artifacts(_OFFLINE_PINS.read_bytes())
+
+
+def parse_offline_artifacts(raw):
+    """Use identical validation for installation and detached media review."""
+    doc = json.loads(raw)
     today = datetime.now(timezone.utc).date()
     return [Artifact(doc["release"], row["version"], row["asset_id"], row["sha256"], row["size"])
             for row in doc["artifacts"] if today <= date.fromisoformat(row["support_through"])]

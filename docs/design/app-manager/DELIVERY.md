@@ -105,7 +105,7 @@ The command verifies the shipped signature, both active Lite manifest references
 
 For the paired offline rehearsal, create a Python subfolder under the prepared media. Copy the Windows x64 install-only archive matching the supported 3.12 entry in [_sys/defaults/python-offline-artifacts.json](../../../_sys/defaults/python-offline-artifacts.json) from the reviewed runtime cache. At release 20261215 the relative path is `python/cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz`. Keep the original filename. Follow the [pre-install check](README.md#local-pack-media) on the destination copy.
 
-The default check uses the checkout's offline runtime pin and the target's signed catalog. Use the same revision for both. It lists missing inputs together, checks runtime size and SHA-256 and validates both ZIPs against the signed manifests. It ignores the unsigned draft.
+The default check reads the offline runtime pin and signed catalog from the supplied target root. It requires exactly one supported 3.12 artifact and uses the installer's pin parser. It lists missing inputs together, checks runtime size and SHA-256 and validates both ZIPs against the signed manifests. It ignores the unsigned draft.
 
 For [the clean rehearsal](README.md#rehearse-a-clean-offline-selection), also put the embedded archive from the Python entry in `_sys/defaults/runtimes.json` at `python/python-3.15.3-embed-amd64.zip` and the current Pandoc ZIP from `_sys/defaults/apps.json` at `pandoc.zip`. Use the exact engine filename for the reviewed revision. The `--clean` check validates both extra digests. The offline rehearsal copies only the five selected inputs. The default CI path downloads the two extras before the drill and also exercises the reader bridge and historical clients. The audit hook covers the Python parent only. Record machine isolation separately.
 
@@ -129,7 +129,7 @@ Use three distinct directories after obtaining the reviewed reference, a fresh i
 python -I -B tools\release\pack_catalog.py check-channels --root D:\Reviewed --fresh D:\Fresh --updated D:\Updated
 ```
 
-The tool checks the reference signature, compares the catalog, signature, trust file and reader bytes in both deliveries, and validates both active manifests and version-specific Engram URLs. It reads the delivered trees without running their binaries. Sequence 3 must fail because both URLs still reference ContentFlow. Matching files alone leave live asset availability, actual update routing and older reader behavior unverified. Retain T097 until those checks pass.
+The tool checks the reference signature, compares the catalog, signature, trust file and reader bytes in both deliveries, and validates both active manifests and version-specific Engram URLs. It also compares the shipped bootstrap script, artifact acquisition code, Python provider and installer, runtime defaults, app catalog and offline pins. Even if all copies agree, the embedded Python and Pandoc origins must match the exact versioned upstream URLs. It reads the delivered trees without running their binaries. Sequence 3 must fail because both URLs still reference ContentFlow. Matching files alone leave live asset availability, actual update routing and older reader behavior unverified. Retain T097 until those checks pass.
 
 **Shared release controls and staged fallback**
 

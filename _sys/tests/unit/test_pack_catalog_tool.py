@@ -237,6 +237,11 @@ def transition_root(tmp_path):
     source = Path(__file__).resolve().parents[2]
     defaults = root / "defaults/packages"
     shutil.copytree(source / "defaults/packages", defaults)
+    for name in ("defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
+                 "core/bootstrap.bat", "core/python_install.py", "core/python_provider.py",
+                 "core/pack_artifact.py", "core/pack_update_catalog.py"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / name, root / name)
     verifier = root / "core/pack-verifier"
     if os.name == "nt":
         shutil.copytree(source / "core/pack-verifier", verifier)
@@ -295,8 +300,8 @@ def test_T097_reject_changed_transition_input(transition_root, tmp_path, damage)
     assert not out.exists()
 
 
-def test_T099_check_media_before_install(transition_root, tmp_path, monkeypatch, capsys):
-    from core import python_install, python_provider
+def test_T099_check_media_before_install(transition_root, tmp_path, capsys):
+    from core import python_provider
     from core.python_artifact import Artifact
 
     media = tmp_path / "offline kit"
@@ -305,7 +310,9 @@ def test_T099_check_media_before_install(transition_root, tmp_path, monkeypatch,
     args = ["check-media", "--root", str(transition_root), "--media", str(media)]
     runtime = b"pinned runtime fixture"
     pin = Artifact("20261215", "3.12.16", 1, sha256(runtime).hexdigest(), len(runtime))
-    monkeypatch.setattr(python_install, "offline_artifacts", lambda: [pin])
+    _write_json(transition_root / "defaults/python-offline-artifacts.json", {
+        "release": pin.tag, "artifacts": [{"version": pin.version, "asset_id": pin.asset_id,
+        "sha256": pin.sha256, "size": pin.size, "support_through": "2099-12-31"}]})
     archive = media / "python" / python_provider.asset_name(pin)
     ai = media / "releases/ai-v0.1.0/ai-0.1.0.zip"
     original = ai.read_bytes()
@@ -347,14 +354,16 @@ def test_T097_bridge_reader_requires_both_new_origins(transition_root, tmp_path)
 
 
 def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_path, monkeypatch):
-    from core import apps_catalog, python_install, python_provider
+    from core import apps_catalog, python_provider
     from core.python_artifact import Artifact
 
     media = tmp_path / "kit"
     pack_catalog.prepare_transition(transition_root, media)
     payload = b"managed"
     pin = Artifact("20261215", "3.12.16", 1, sha256(payload).hexdigest(), len(payload))
-    monkeypatch.setattr(python_install, "offline_artifacts", lambda: [pin])
+    _write_json(transition_root / "defaults/python-offline-artifacts.json", {
+        "release": pin.tag, "artifacts": [{"version": pin.version, "asset_id": pin.asset_id,
+        "sha256": pin.sha256, "size": pin.size, "support_through": "2099-12-31"}]})
     (media / "python").mkdir()
     (media / "python" / python_provider.asset_name(pin)).write_bytes(payload)
     defaults = transition_root / "defaults"
@@ -523,3 +532,30 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
     assert "Start-Service" in calls[0][0][-1]
     assert calls[-1][0][:2] == ["docker", "info"]
     assert all(opts["check"] and opts["timeout"] > 0 for _, opts in calls)
+
+
+@pytest.mark.parametrize("channel,name", [
+    ("fresh", "core/bootstrap.bat"), ("updated", "defaults/python-offline-artifacts.json"),
+    ("updated", "core/pack_artifact.py"), ("fresh", "defaults/apps.json"),
+])
+def test_T097_channel_bootstrap_drift(transition_root, tmp_path, channel, name):
+    for label in ("fresh", "updated"):
+        shutil.copytree(transition_root, tmp_path / label)
+    (tmp_path / channel / name).write_bytes(b"drift")
+    with pytest.raises(ValueError, match=channel + ".*" + name):
+        pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
+
+
+@pytest.mark.parametrize("name", ["apps", "runtimes"])
+def test_T097_reject_old_bootstrap_origin_in_all_copies(transition_root, tmp_path, name):
+    path = transition_root / "defaults" / (name + ".json")
+    data = json.loads(path.read_bytes())
+    if name == "runtimes":
+        data["runtimes"]["python"]["url"] = "https://github.com/greatgc-flow/portakit/archive.zip"
+    else:
+        next(r for r in data["records"] if r["id"] == "pandoc")["origin"] = "https://github.com/greatgc-flow/ContentFlow/pandoc.zip"
+    _write_json(path, data)
+    for label in ("fresh", "updated"):
+        shutil.copytree(transition_root, tmp_path / label)
+    with pytest.raises(ValueError, match="bootstrap origin"):
+        pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")

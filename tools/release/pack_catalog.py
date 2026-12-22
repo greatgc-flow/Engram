@@ -119,6 +119,45 @@ def check_origin(package, version, url):
     catalog._require(url == expected, f"{package} requires its exact Engram release URL")
 
 
+_PINS = "defaults/python-offline-artifacts.json"
+_BOOTSTRAP = ("core/bootstrap.bat", "core/pack_artifact.py", "core/python_install.py",
+              "core/python_provider.py", "defaults/runtimes.json", "defaults/apps.json", _PINS)
+
+
+def _managed_pin(raw):
+    from core import python_install
+    try:
+        pins = [pin for pin in python_install.parse_offline_artifacts(raw)
+                if pin.version.startswith("3.12.")]
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError("invalid delivered Python offline pins") from exc
+    catalog._require(len(pins) == 1, "expected one supported offline Python 3.12 pin")
+    return pins[0]
+
+
+def _check_bootstrap(expected):
+    """Check origins before relying on a candidate that matches both channels."""
+    try:
+        engine = json.loads(expected["defaults/runtimes.json"])["runtimes"]["python"]
+        version = engine["version"]
+        catalog._require(re.fullmatch(r"3[.][0-9]+[.][0-9]+", version)
+                         and re.fullmatch("[0-9a-f]{64}", engine["sha256"])
+                         and engine["url"] == f"https://www.python.org/ftp/python/{version}/python-{version}-embed-amd64.zip",
+                         "unexpected embedded Python bootstrap origin or pin")
+        records = json.loads(expected["defaults/apps.json"])["records"]
+        converters = [row for row in records if row["id"] == "pandoc"]
+        catalog._require(len(converters) == 1, "review the Pandoc bootstrap selection")
+        app = converters[0]
+        pin = app["pin"]
+        catalog._require(re.fullmatch(r"[0-9]+(?:[.][0-9]+)+", pin)
+                         and re.fullmatch("sha256:[0-9a-f]{64}", app["integrity"])
+                         and app["origin"] == f"https://github.com/jgm/pandoc/releases/download/{pin}/pandoc-{pin}-windows-x86_64.zip",
+                         "unexpected Pandoc bootstrap origin or pin")
+    except (KeyError, TypeError) as exc:
+        raise ValueError("invalid bootstrap metadata") from exc
+    _managed_pin(expected[_PINS])
+
+
 def check_channels(root, fresh, updated):
     """Compare two delivered trees without executing either channel's code."""
     def system(folder):
@@ -132,7 +171,7 @@ def check_channels(root, fresh, updated):
                      "review the changed pack selection")
     reader = "core/pack_update_catalog.py"
     expected = {name: catalog.read_metadata(reference, name, _LIMIT)
-                for name in (_CATALOG, _SIGNATURE, _TRUST, reader)}
+                for name in (_CATALOG, _SIGNATURE, _TRUST, reader, *_BOOTSTRAP)}
     for label, target in (("fresh", fresh), ("updated", updated)):
         for name, raw in expected.items():
             part = "reader" if name == reader else name
@@ -141,6 +180,7 @@ def check_channels(root, fresh, updated):
         for ref in current.candidates.values():
             pack_installed._release(target, ref)
 
+    _check_bootstrap(expected)
     for (package, _), ref in current.candidates.items():
         release = pack_installed._release(reference, ref)
         catalog._require("/greatgc-flow/ContentFlow/" not in ref["source_url"],
@@ -151,13 +191,12 @@ def check_channels(root, fresh, updated):
 
 def check_media(root, media, *, clean=False):
     """Check the two Lite packs and managed runtime before modifying a fresh root."""
-    from core import python_install, python_provider
+    from core import python_provider
 
     current = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
                      "review the changed pack selection")
-    pin = next((a for a in python_install.offline_artifacts() if a.version.startswith("3.12.")), None)
-    catalog._require(pin is not None, "no supported offline Python 3.12 pin")
+    pin = _managed_pin(catalog.read_metadata(root, _PINS, _LIMIT))
     runtime = media / "python" / python_provider.asset_name(pin)
     packs = {}
     for (package, _), ref in current.candidates.items():
