@@ -356,3 +356,9 @@ could not connect to the Docker engine before guest creation. The hosted Windows
 entry point now starts a stopped Docker service and checks the engine before
 preparing media. Failure still aborts the disconnected drill without host fallback.
 Developer and self-hosted environments retain control of their own services.
+
+### Windows dependency review on 2026-12-23
+
+Use `pip index versions NAME --python-version 3.14 --implementation cp --platform win_amd64 --abi cp314 --only-binary :all:` for each requirement, shared build pin and provider package. Hypothesis moved to 6.177.3. The remaining ten runtime and development rows and setuptools matched. The database wheel remains at 0.18.1.
+
+Of 197 Hindsight pins, 177 matched the stable wheel index and twelve had newer versions. Eight OpenTelemetry prerelease rows had no confirmed stable replacement. Hold all other versions fixed, unpin the twelve and run `uv pip compile --python-version 3.14 --python-platform windows --only-binary :all:`. The unconstrained primary fell to 1.3.0. Set `hindsight-api-slim==1.4.1` and resolve again. The resulting 197-wheel set also advances claude-agent-sdk to 0.2.202 and both fastmcp packages to 3.4.17. All four changed wheels passed offline pip hash verification. Check the Windows provider job for runtime results. The SDK is separate from the manually managed Claude CLI.

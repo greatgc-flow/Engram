@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import sysconfig
 
-_VERSION = "1.4.0"
+_VERSION = "1.4.1"
 _NATIVE = ("asyncpg.protocol.protocol", "psycopg2._psycopg", "toktok._toktok",
            "numpy._core._multiarray_umath")
 _LOCAL_SETTINGS = {
