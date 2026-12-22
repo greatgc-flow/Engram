@@ -572,8 +572,8 @@ def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_relea
 
 @pytest.mark.parametrize("recovery", [
     pytest.param(None, id="move"),
-    pytest.param("resume", id="copy-resume"),
-    # Rollback repeats the offline rebuild after the interrupted copy on the Windows runner.
+    # Both copy paths reinstall a real venv after recovery and verify the original tree.
+    pytest.param("resume", id="copy-resume", marks=pytest.mark.timeout(120)),
     pytest.param("rollback", id="copy-rollback", marks=pytest.mark.timeout(120)),
 ])
 def test_relocate_rebuilds_pack_venv_offline(update_root, make_release, provision, monkeypatch, recovery, capsys):
