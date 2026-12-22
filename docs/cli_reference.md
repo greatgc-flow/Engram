@@ -349,15 +349,16 @@ Options:
 
 Examples:
   engram update
-  engram update --yes
-  engram update --check
-  engram update --check --without-pack
-  engram update --check --without-python-versions
   engram update --manual --check
   engram update --manual
   engram update --only codex --manual
   engram update --only codex --to 0.179.0
   engram rollback --only codex
+  engram update --yes
+  engram update --check
+  engram update --check --without-pack
+  engram update --check --without-python-versions
+  engram update --only nodejs,vscode --yes
   engram update --only python --yes
   engram update --only python-versions --offline --check --json
   engram update --only python --to 3.14.8 --yes
@@ -368,6 +369,7 @@ Examples:
 Exit codes:
   0   success or nothing to do; --check completed all requested checks
   1   an apply failed, --check found an unchecked item, or packs are unresolved
+      (manual-only items such as claude, codex and agy still exit 0)
   2   usage error (unknown option or component)
   3   declined at the prompt
   10-14  managed environment codes; 11 is preflight refusal before mutation
