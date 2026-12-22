@@ -185,6 +185,22 @@ def stage_apps(media):
                        check=True, timeout=120)
 
 
+def prepare_drill_launcher(root, media):
+    """Stage the separate launcher prerequisite only in the disposable test root."""
+    engine = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
+    archive = media / "python" / f"python-{engine['version']}-embed-amd64.zip"
+    payload = archive.read_bytes()
+    if sha256(payload).hexdigest() != engine["sha256"]:
+        raise ValueError("Changed embedded engine")
+    target = root / "env/python"
+    target.mkdir(parents=True)
+    with ZipFile(BytesIO(payload)) as bundle:
+        bundle.extractall(target)
+    result = env_manifest.commit_install({"sys_dir": root, "base_dir": root.parent,
+                                          "paths": {"state": root / "data/state"}})
+    assert not result.get("skipped")
+
+
 def install_converter(root, media):
     for name in ("core", "defaults"):
         shutil.copytree(SYSTEM / name, root / name, dirs_exist_ok=True,
@@ -195,12 +211,15 @@ def install_converter(root, media):
     for key in ("ENGRAM_SYS_DIR", "PYTHONPATH", "PYTHONHOME"):
         env.pop(key, None)
 
-    def apps(*args, answer=""):
-        result = subprocess.run(["cmd.exe", "/d", "/c", "engram.cmd", "apps", *args],
+    def command(*args, answer="", code=0):
+        result = subprocess.run(["cmd.exe", "/d", "/c", *args],
                                 cwd=root.parent, env=env, input=answer, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=90)
-        assert result.returncode == 0, (args, result.stdout, result.stderr)
-        return result.stdout
+        assert result.returncode == code, (args, result.stdout, result.stderr)
+        return result.stdout if code == 0 else result.stdout + result.stderr
+
+    def apps(*args, **kwargs):
+        return command("engram.cmd", "apps", *args, **kwargs)
 
     engine = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
     name = f"python-{engine['version']}-embed-amd64.zip"
@@ -213,7 +232,7 @@ def install_converter(root, media):
                            "--write-plan", "convert.json", "--json"))
     assert [item["id"] for item in plan["body"]["actions"]] == ["pandoc"]
     apps("apply", "--plan", "convert.json", "--approve", plan["digest"])
-    return apps
+    return command
 
 
 def copy_drill_media(source_media, target_dir, files):
@@ -350,8 +369,12 @@ def rehearse_media(folder, source_media, *, bridge=False):
     detached.rename(missing_pack)
     subprocess.run(check, check=True, timeout=90)
     print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS"}))
-    root = prepare_root(folder / "new installation", media / "python")
-    apps = install_converter(root, media)
+    root = folder / "new installation" / "_sys"
+    command = install_converter(root, media)
+    assert not (root / "env/python").exists()
+    prepare_drill_launcher(root, media)
+    command("engram.cmd", "python", "install", "3.12", "--offline",
+            "--cache-dir", media / "python", "--yes", "--json")
     # Only the original signed inputs are trusted. The draft stays outside the client.
     current = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     registry = root / "data/state/package-registry.json"
@@ -360,24 +383,23 @@ def rehearse_media(folder, source_media, *, bridge=False):
         version = pack_installed._release(root, ref).version
         args = ["install", package, "--offline", "--yes"]
         before = registry.read_bytes() if registry.exists() else None
-        missing = pack_cli.run({"sys_dir": root, "args": args})
-        assert missing["exit_code"] == 1 and "--from" in missing["detail"], missing
+        missing = command("engram.cmd", "pack", *args, code=1)
+        assert "--from" in missing, missing
         assert (registry.read_bytes() if registry.exists() else None) == before
         source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"
-        installed = pack_cli.run({"sys_dir": root, "args": [*args, "--from", str(source)]})
-        assert installed["exit_code"] == 0, installed
+        command("engram.cmd", "pack", *args, "--from", source)
     media.rename(folder / "disconnected")
     findings, unresolved, _ = pack_installed.inspect_installed(root, current, allow_download=False)
     assert not unresolved and {r.package: r.state for r in findings} == {
         "contentflow": "CURRENT", "ai": "CURRENT"}, findings
-    assert pack_launch.main("contentflow", ["brief", "preview", "--json"], root=root) == 0
-    assert pack_launch.main("ai", ["--version"], root=root) == 0
+    command("engram.cmd", "pack", "list")
+    command(r"bin\contentflow.cmd", "brief", "preview", "--json")
+    command(r"bin\engram-ai.cmd", "--version")
     sample = root.parent / "offline sample.md"
     sample.write_text("# Offline conversion", encoding="ascii")
-    html = apps("run", "pandoc", "--", sample, "-t", "html")
+    html = command("engram.cmd", "apps", "run", "pandoc", "--", sample, "-t", "html")
     assert ">Offline conversion</h1>" in html
-    assert not (root / "env/python").exists()
-    print(json.dumps({"offline_conversion": "PASS", "apps_only_bootstrap": "PASS",
+    print(json.dumps({"public_pack_commands": "PASS", "offline_conversion": "PASS", "apps_only_bootstrap": "PASS",
                       "sample_html_sha256": sha256(html.encode("utf-8")).hexdigest()}))
     if bridge:
         rehearse_bridge(folder, root, json.loads((source_media / "draft.json").read_bytes()))

@@ -67,10 +67,10 @@ Record the printed revision and SHA-256 separately. The ZIP contains committed l
 On a disposable Windows x64 PC, disconnect networking and check the ZIP against the digest from the preparation PC. Stop on any mismatch. Extract to a short new local folder. In PowerShell, from the extracted folder, run the following command under the host's script policy.
 
 ```powershell
-powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1
+powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected
 ```
 
-No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, temporarily removes the managed runtime and one pack from a copy, checks refusal, restores them, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use the normal setup and the following pack procedure.
+No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, temporarily removes the managed runtime and one pack from a copy, checks refusal, restores them, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. Look for `public_pack_commands` and `offline_conversion` with result `PASS`. The drill supplies a separate temporary launcher for the pack commands. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use the normal setup and the following pack procedure.
 
 With an existing checkout and Python, use `python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"` to exercise just the inner rehearsal.
 

@@ -630,3 +630,19 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         pack_catalog.main(args)
     assert len(downloads) == 2
+
+
+def test_T099_disposable_launcher_rejects_changed_engine(tmp_path):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    root = tmp_path / "_sys"
+    (root / "defaults").mkdir(parents=True)
+    _write_json(root / "defaults/runtimes.json", {"runtimes": {"python": {
+        "version": "3.15.3", "sha256": sha256(b"reviewed").hexdigest()}}})
+    media = tmp_path / "media"
+    (media / "python").mkdir(parents=True)
+    (media / "python/python-3.15.3-embed-amd64.zip").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="engine"):
+        drill.prepare_drill_launcher(root, media)
+    assert not (root / "env").exists()
+    assert not (root / "data").exists()
