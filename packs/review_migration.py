@@ -3,13 +3,59 @@
 import argparse
 import hashlib
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 GATES = (
     "branches", "tags", "issues", "pulls", "sidecars", "restore", "licenses",
     "privacy", "parity", "released_clients", "downstream", "support_window",
 )
+
+
+def history(repo):
+    """Compare local Git objects only. Ignore volatile synthetic merge refs."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def git(*args, data=b""):
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], env=env, input=data,
+            capture_output=True, check=True,
+        ).stdout.strip()
+
+    if (git("rev-parse", "--is-bare-repository", "--is-shallow-repository").splitlines()
+            != [b"true", b"false"] or (repo / "objects/info/alternates").exists()
+            or (repo / "objects").is_symlink()):
+        raise ValueError("Require a full standalone bare repository")
+    head = git("symbolic-ref", "HEAD")
+    refs = {}
+    for row in git("for-each-ref", "--format=%(objectname)%09%(refname)",
+                   "refs/heads", "refs/tags", "refs/pull").splitlines():
+        oid, ref = row.split(b"\t")
+        if ref.startswith((b"refs/heads/", b"refs/tags/")) or re.fullmatch(rb"refs/pull/[0-9]+/head", ref):
+            refs[ref] = oid
+    if head not in refs or not head.startswith(b"refs/heads/"):
+        raise ValueError("Missing default branch")
+    git("fsck", "--full", "--no-dangling")
+    count = int(git("rev-list", "--count", "--stdin", data=b"\n".join(refs.values()) + b"\n"))
+    return head, refs, count
+
+
+def compare_history(source, restored):
+    if source.samefile(restored) or (source / "objects").samefile(restored / "objects"):
+        raise ValueError("Require a separate restore")
+    head, refs, count = history(source)
+    if (head, refs, count) != history(restored):
+        raise ValueError("History mismatch")
+    return {
+        "git_history": "PASS", "commits": count, "retirement": "HOLD",
+        "branches": sum(r.startswith(b"refs/heads/") for r in refs),
+        "tags": sum(r.startswith(b"refs/tags/") for r in refs),
+        "pull_heads": sum(r.startswith(b"refs/pull/") for r in refs),
+    }
 
 
 def private_restore(receipt):
@@ -70,9 +116,17 @@ def review(path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("packet", type=Path)
+    parser.add_argument("packet", type=Path, nargs="?")
+    parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
     args = parser.parse_args()
+    if bool(args.packet) == bool(args.compare_history):
+        parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
-        print(json.dumps(review(args.packet)))
+        if args.compare_history:
+            print(json.dumps(compare_history(*args.compare_history)))
+        else:
+            print(json.dumps(review(args.packet)))
+    except subprocess.CalledProcessError:
+        parser.exit(1, "Git history verification failed. HOLD.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        parser.exit(1, "Invalid or unavailable local packet. HOLD.\n")
+        parser.exit(1, "Invalid or unavailable local evidence. HOLD.\n")

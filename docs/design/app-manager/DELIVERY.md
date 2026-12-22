@@ -155,6 +155,19 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 | PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
+### Git history replay on 2026-12-22
+
+For each public source, start with a fresh bare clone. Fetch PR heads with `git -C SOURCE fetch origin "+refs/pull/*/head:refs/pull/*/head"`. Compare the local object IDs and ref names against the remote's advertised heads, tags (excluding peeled entries) and PR heads. Repeat that inventory immediately before any retirement review.
+
+Run `git clone --mirror --no-local SOURCE RESTORED` into a fresh temporary directory. Run `python packs/review_migration.py --compare-history SOURCE RESTORED` locally. Both full object checks, default branches, selected refs and reachable commit counts matched. Synthetic PR merges are excluded.
+
+| Public source | Branches | Tags | PR heads | Reachable commits | Additional commits from PR heads |
+|---|---:|---:|---:|---:|---:|
+| ContentFlow | 1 | 4 | 18 | 132 | 0 |
+| PortaKit | 1 | 9 | 141 | 966 | 756 |
+
+The comparison cannot detect refs missing from both inputs. Keep retirement on HOLD. Temporary Git copies leave durable retention, LFS payloads, release assets, conversations and CI records unverified. PortaKit issues 25, 27 and 36 remain open.
+
 For private recovery use an opaque source alias distinct from the two public source names. The `restore` receipt also requires different nonempty `source_host` and `target_host` aliases, matching lowercase `backup_sha256` and `verified_sha256` for the transferred backup, boolean `original_detached` set to true and both `inference` and `retrieval` equal to `PASS`. Keep raw probe output, queries, host identities and evidence outside this repository. Do not populate a result from a fixture. Only the public names ContentFlow and portakit (case insensitive) use the general restore receipt.
 
 For a local completeness check run `python -I packs/review_migration.py PATH/packet.json` separately per source. Keep the directory outside Git. Supply source, revision (full commit), outside_writes (redacted observed scopes) and evidence (gate name to SHA-256). Each sibling file named for a gate in GATES must contain JSON with matching source, revision, gate, result PASS and a nonempty reference to the independently reviewed evidence. Missing or changed receipts yield HOLD. An observed outside write downgrades portability to CONDITIONAL. Empty observations leave portability UNVERIFIED. The tool checks packet consistency only. Review the underlying evidence independently. Even a complete packet can only yield ARCHIVE_CANDIDATE. It never grants approval or performs a repository action.

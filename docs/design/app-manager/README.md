@@ -304,6 +304,8 @@ The read-only comparison checks receipt versions, destinations and archive diges
 | PortaKit | 206 files including the full Aegis builder, 7-file runtime ZIP, legacy workflows, tests and research. The restored builder verified the original ZIP. | Complete functional adoption and confirm plugin and settings parity. |
 | Local operator inputs | `engram apps list --overlay PATH/stack.toml` projects a schema-1 service, primary/light model roles and manual framework requirements without exporting endpoints or credentials. Use the same overlay for plans. | Guide only. Keep private sources, history, models and locks separate. Check Node minimum, interpreter distribution and reviewed dependencies manually. |
 
+Before retirement review, [compare a separate Git restore including PR heads](DELIVERY.md#git-history-replay-on-2026-12-22). A branch and tag copy alone misses unmerged work.
+
 The recovery indexes pin the original paths, SHA-256 values and Git blob IDs. The restorer checks full source tree IDs and refuses an existing output or damaged archive. Original workflows remain inert inside each snapshot. Use the maintained sibling packages in this checkout for development. The snapshots are historical evidence. A scratch Git bundle rehearsal restored 23 ContentFlow and 151 PortaKit refs including pull refs, with matching ref lists and clean Git integrity checks. Bundles, issues, review discussions and CI history are outside the committed public snapshot. Preserve a durable, reviewed export before considering retirement. The public source and release archives do not confer permission to publish, sign or delete.
 
 ## Traceability

@@ -267,3 +267,45 @@ def test_T104_reject_substituted_client_before_extracting(tmp_path):
     with pytest.raises(ValueError, match="3.13.2"):
         extract_released_client(snapshot, target)
     assert not target.exists()
+
+
+def test_history_comparison_includes_unmerged_pulls(tmp_path):
+    source = tmp_path / "private-source.git"
+    copy = tmp_path / "restored.git"
+
+    def git(repo, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(repo), "-c", "user.name=Fixture",
+             "-c", "user.email=fixture@example.invalid", *args], text=True,
+        ).strip()
+
+    def compare(other):
+        result = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "packs/review_migration.py"),
+             "--compare-history", str(source), str(other)],
+            capture_output=True, text=True, timeout=30,
+        )
+        assert source.name not in result.stdout + result.stderr
+        return result
+
+    git(tmp_path, "init", "--bare", "-b", "main", str(source))
+    tree = git(source, "write-tree")
+    base = git(source, "commit-tree", tree, "-m", "base")
+    tip = git(source, "commit-tree", tree, "-p", base, "-m", "unmerged")
+    git(source, "update-ref", "refs/heads/main", base)
+    git(source, "tag", "-a", "v1", "-m", "release", base)
+    git(source, "update-ref", "refs/pull/7/head", tip)
+    git(tmp_path, "clone", "--mirror", "--no-local", str(source), str(copy))
+    result = compare(copy)
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {
+        "git_history": "PASS", "branches": 1, "tags": 1, "pull_heads": 1,
+        "commits": 2, "retirement": "HOLD",
+    }
+    assert compare(source).returncode == 1
+    assert compare(tmp_path / "missing").returncode == 1
+    git(copy, "update-ref", "-d", "refs/pull/7/head")
+    assert compare(copy).returncode == 1
+    git(copy, "update-ref", "refs/pull/7/head", tip)
+    git(copy, "tag", "-f", "v1", base)
+    assert compare(copy).returncode == 1
