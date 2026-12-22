@@ -208,7 +208,7 @@ def test_self_update_peer_agy(tmp_path, monkeypatch):
     rt_file = sys_dir / "runtimes.json"
     rt_file.write_text(json.dumps({"runtimes": {}, "tools": {}}), encoding="utf-8")
     doc_res = doctor.check_components(sys_dir)
-    assert "agy: active 1.2.8" in doc_res["detail"]
+    assert "agy: recorded 1.2.8, declared 1.1.5" in doc_res["detail"]
     assert doc_res["observed_versions"].get("agy") == "1.2.8"
 
 

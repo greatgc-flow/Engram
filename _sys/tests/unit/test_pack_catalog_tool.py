@@ -507,3 +507,19 @@ def test_T099_changed_outer_kit_never_reaches_container(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="drill ZIP"):
         drill.standalone_drill(tmp_path, tmp_path / "media", disconnected=True)
     assert not (tmp_path / "standalone").exists()
+
+
+def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    calls = []
+    monkeypatch.setattr(drill.subprocess, "run", lambda argv, **kw: calls.append((argv, kw)))
+    monkeypatch.setenv("RUNNER_OS", "Windows")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    drill.prepare_hosted_docker()
+    assert not calls
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    drill.prepare_hosted_docker()
+    assert "Start-Service" in calls[0][0][-1]
+    assert calls[-1][0][:2] == ["docker", "info"]
+    assert all(opts["check"] and opts["timeout"] > 0 for _, opts in calls)

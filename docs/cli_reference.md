@@ -316,6 +316,9 @@ Python dependency blocks:
 
 Options:
   --manual         Select a portable manual tool (default: off)
+  --sync           Record the local version for one --manual --only tool
+                   without changing pins or downloads (default: off).
+                   Use --check to compare first. No network is required.
   --rollback       Reinstall one previous manual pin (default: off)
   --yes, -y        Apply without asking (default: plan for Python or --latest;
                    otherwise ask first)
@@ -357,6 +360,7 @@ Options:
 Examples:
   engram update
   engram update --manual --check
+  engram update --manual --sync --only agy --check
   engram update --manual
   engram update --only codex --manual
   engram update --only codex --to 0.179.0

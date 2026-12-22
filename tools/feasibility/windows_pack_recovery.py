@@ -256,6 +256,18 @@ def build_drill(source_media, output):
     return digest
 
 
+def prepare_hosted_docker():
+    """Prepare only the disposable Windows runner, never a developer host."""
+    if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("RUNNER_OS") != "Windows":
+        return
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                    "$ErrorActionPreference='Stop'; $service=Get-Service docker; "
+                    "if ($service.Status -ne 'Running') { Start-Service docker }; "
+                    "$service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))"],
+                   check=True, timeout=60)
+    subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True, timeout=30)
+
+
 def run_disconnected(extracted):
     """A failed isolation request must never retry in the connected host."""
     subprocess.run(["docker", "run", "--rm", "--network", "none",
@@ -435,6 +447,7 @@ if __name__ == "__main__":
         raise SystemExit("Rehearsal requires assertions")
     sys.addaudithook(deny_network)
     if sys.argv[1:] == ["--disconnected"]:
+        prepare_hosted_docker()
         with TemporaryDirectory(prefix="isolated-") as temp:
             folder = Path(temp).resolve()
             standalone_drill(folder, prepare_media(folder), disconnected=True)

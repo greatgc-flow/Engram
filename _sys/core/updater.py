@@ -91,6 +91,7 @@ def _env_update_args(args_list: list[str]) -> list[str]:
 def _parse_args(args: list[str]) -> argparse.Namespace:
     parser = cli_help.CliParser("update")
     parser.add_argument("--yes", "-y", action="store_true")
+    parser.add_argument("--sync", action="store_true")
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--check", action="store_true")
@@ -110,6 +111,9 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--json", action="store_true")
     parsed = parser.parse_args(args)
     only = check_tool_updates.normalize_only_list(parsed.only) or []
+    if parsed.sync and (not parsed.manual or len(only) != 1 or parsed.rollback
+                        or parsed.to_version is not None or parsed.latest or parsed.refresh):
+        parser.error("--sync requires --manual --only TOOL with no update target")
     if parsed.without_pack and only:
         parser.error("--without-pack applies to an unscoped update")
     if parsed.without_python_versions and only:

@@ -176,3 +176,29 @@ def test_portable_npm_manifest_follows_update_and_rollback(tmp_path, monkeypatch
         row = manual.entry(provisioner._load_tool_catalog(root), "codex")
         assert receipt["declared_version"] == row["version"] == shim.read_text() == expected
         assert receipt["source_config_hash"] == provisioner._canon_hash(row)
+
+
+def test_sync_external_version_is_local_and_preserves_pin(sandbox, monkeypatch, capsys):
+    root, state = sandbox
+    state["agy"] = "1.6.1"
+    receipt = root / "tools/agy/.install_manifest.json"
+    receipt.parent.mkdir(parents=True)
+    record = {"tool": "agy", "declared_version": "1.1.5", "observed_version": "1.5.30",
+              "checksum_value": "original", "source_config_hash": "original"}
+    receipt.write_text(json.dumps(record))
+    monkeypatch.setattr(manual, "latest", lambda _: pytest.fail("unexpected network"))
+    args = ("--manual", "--sync", "--only", "agy")
+    assert run(*args, "--check") == "success"
+    assert json.loads(receipt.read_text()) == record
+    out = capsys.readouterr().out
+    assert "installed 1.6.1" in out and "recorded 1.5.30" in out
+    assert run(*args, "--yes") == "success"
+    assert json.loads(receipt.read_text()) == {**record, "observed_version": "1.6.1"}
+    assert not (root / "tool-catalog.v1.json").exists()
+    assert not (root / "data/state/manual-agy.json").exists()
+
+
+def test_sync_requires_one_explicit_manual_tool(sandbox):
+    for args in [("--sync",), ("--manual", "--sync"), ("--manual", "--sync", "-o", "codex", "--to", "0.180.0"),
+                 ("--manual", "--sync", "-o", "codex")]:
+        assert run(*args, "-y") == "failed"

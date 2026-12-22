@@ -309,3 +309,9 @@ The swap suite covers missing online and offline bootstrap files, an unexpected
 digest, missing staged modules and PID reporting without local paths. The online
 download was verified separately in a disposable directory. This evidence does
 not qualify a complete disconnected distribution or release T097 through T099.
+
+The [first hosted run](https://github.com/greatgc-flow/Engram/actions/runs/51033178730/job/157562166085)
+could not connect to the Docker engine before guest creation. The hosted Windows
+entry point now starts a stopped Docker service and checks the engine before
+preparing media. Failure still aborts the disconnected drill without host fallback.
+Developer and self-hosted environments retain control of their own services.

@@ -71,6 +71,8 @@ In the development build, run these commands from the portable installation you 
 
 Confirm the change or pass `-y`. Claude and Codex use portable npm. ExifTool and agy require a matching reviewed archive pin. Keep an independent backup for disconnected recovery. Bulk updates skip all four tools.
 
+After an external CLI update, compare the local executable with its recorded version using `engram update --manual --sync --only agy --check`. Omit `--check` to confirm an observation in an existing receipt. This leaves the installation pin, original checksums and rollback history unchanged. Doctor labels historical observations as recorded versions.
+
 Engram verifies the installed version. If you use PeerHub, restart it and optionally test compatibility there. A failed check leaves the rollback decision to you. Engram never requests a report or spends model quota. Keep [user pip](docs/packs_guide.md#manage-pip-tools-yourself) and [npm packages](docs/packs_guide.md#manage-npm-tools-yourself) under manual control.
 
 ## Optional app packs

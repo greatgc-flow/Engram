@@ -110,15 +110,44 @@ def apply(root, name, before, target, undo, history):
     print(f"{name} {before} -> {target} verified")
 
 
+def _sync_observation(root, name, args):
+    """Record only what the portable binary reports. Never attest a new install."""
+    path = root / "tools" / name / ".install_manifest.json"
+    if not path.is_file():
+        raise ValueError(f"No installation record for {name}")
+    raw = path.read_bytes()
+    receipt = json.loads(raw)
+    if not isinstance(receipt, dict) or receipt.get("tool", name) != name:
+        raise ValueError("Unexpected installation record")
+    current = installed(root, name)
+    if not current:
+        raise ValueError(f"Portable {name} is missing")
+    previous = receipt.get("observed_version") or receipt.get("declared_version")
+    print(f"{name}: installed {current}, recorded {previous or 'unknown'}")
+    if current == previous or args.dry_run or args.check:
+        return {"status": "success", "detail": "No record changed"}
+    if not args.yes and input("Record this observation only? [y/N] ").strip().lower() != "y":
+        return {"status": "success", "detail": "Cancelled"}
+    with env_lock.guard(root, env_ops.new_op_id("update")):
+        if env_ops.journal_blocks(root) or path.read_bytes() != raw or installed(root, name) != current:
+            raise ValueError("Environment busy or changed. Check again.")
+        receipt["observed_version"] = current
+        write(path, receipt)
+    print(f"{name}: recorded {current}. Installation pin and checksums unchanged.")
+    return {"status": "success", "detail": "Observation recorded"}
+
+
 def run(root, args, only):
     undo = args.rollback
     names = only or TOOLS
     try:
         if (not set(names) <= set(TOOLS) or (undo and (args.manual or args.to_version))
                 or ((undo or args.to_version is not None) and (not only or len(only) != 1))
-                or args.offline or args.force or args.all_packages or args.without_pack
+                or (args.offline and not args.sync) or args.force or args.all_packages or args.without_pack
                 or args.without_python_versions or args.allow_major_runtime_upgrade):
             raise ValueError("Choose a manual tool and one online operation")
+        if args.sync:
+            return _sync_observation(root, names[0], args)
         plans = {}
         failed = False
         for name in names:

@@ -214,7 +214,12 @@ def build_plan(
                     "findings": findings
                 }
             })
-            summary.append("Repair venv (fix findings)")
+            if (all(f.get("name") == "pip_leftovers" for f in findings)
+                    and not spec[-1]["params"]["pip_candidates"]):
+                summary.append("Pip leftovers kept. No verified duplicates to move. "
+                               "Run engram doctor for manual inspection steps.")
+            else:
+                summary.append("Repair venv (" + ", ".join(f["name"] for f in findings) + ")")
     elif drift.get("status") in ("moved", "copied"):
         if only is None or "venv" in only:
             spec.append({
