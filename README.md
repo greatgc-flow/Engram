@@ -114,6 +114,9 @@ copies are moved into a backup registry, never deleted outright.
 Double-clicking `Engram.exe` opens VS Code without a persistent console.
 The first run keeps the console for setup.
 Running `engram` with no arguments in a terminal keeps the sandbox shell.
+Set `set "ENGRAM_STARTUP=cmd"` in CMD before running `engram` for shell only.
+Use `set "ENGRAM_STARTUP=C:\Tools\Editor.exe"` to start one application with the sandbox environment.
+Use `set "ENGRAM_STARTUP="` to restore VS Code. Explicit `engram open PATH` takes precedence.
 VS Code output no longer prints in the terminal; it goes to the launcher log
 at `_sys/data/logs/launcher/vscode.log`.
 Hidden-mode launcher diagnostics and failures are logged in the same folder's `start_*.log`. If nothing opens and no new log appears, run `engram` in a terminal to see the error.
