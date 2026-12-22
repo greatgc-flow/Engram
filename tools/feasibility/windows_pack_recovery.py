@@ -254,13 +254,26 @@ def build_drill(source_media, output):
     print(json.dumps({"revision": revision, "drill_sha256": hashed(output), "inputs": len(verified)}))
 
 
-def standalone_drill(folder, media):
+def run_disconnected(extracted):
+    """A failed isolation request must never retry in the connected host."""
+    subprocess.run(["docker", "run", "--rm", "--network", "none",
+                    "--mount", rf"type=bind,source={extracted},target=C:\kit,readonly",
+                    "mcr.microsoft.com/windows/servercore:ltsc2022",
+                    "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", r"C:\kit\tools\feasibility\offline_drill.ps1", "-RequireDisconnected"],
+                   check=True, timeout=600)
+    print(json.dumps({"disconnected_drill": "PASS", "network": "none", "kit": "read-only"}))
+
+
+def standalone_drill(folder, media, *, disconnected=False):
     output = folder / "offline drill.zip"
     build_drill(media, output)
     extracted = folder / "standalone"
     with ZipFile(output) as archive:
         archive.extractall(extracted)
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
+    if disconnected:
+        return run_disconnected(extracted)
     env = os.environ.copy()
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
     shell = system / "WindowsPowerShell/v1.0"
@@ -273,15 +286,25 @@ def standalone_drill(folder, media):
     print(json.dumps({"standalone_drill": "PASS", "engine": "embedded"}))
 
 
-def rehearse_fresh(folder, cache):
+def prepare_media(folder, cache=None):
     media = folder / "offline media"
     subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
                     "prepare-transition", "--root", SYSTEM, "--out", media], check=True, timeout=120)
     pin = next(a for a in python_install.offline_artifacts() if a.version.startswith("3.12."))
     name = python_provider.asset_name(pin)
     (media / "python").mkdir()
-    shutil.copyfile(cache / name, media / "python" / name)
+    target = media / "python" / name
+    if cache is None:
+        subprocess.run(["curl.exe", "-fsSL", "--retry", "2", python_provider.download_url(pin),
+                        "-o", target], check=True, timeout=120)
+    else:
+        shutil.copyfile(cache / name, target)
     stage_apps(media)
+    return media
+
+
+def rehearse_fresh(folder, cache):
+    media = prepare_media(folder, cache)
     rehearse_media(folder, media, bridge=True)
     standalone_drill(folder, media)
 
@@ -402,6 +425,11 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Rehearsal requires assertions")
     sys.addaudithook(deny_network)
+    if sys.argv[1:] == ["--disconnected"]:
+        with TemporaryDirectory(prefix="isolated-") as temp:
+            folder = Path(temp).resolve()
+            standalone_drill(folder, prepare_media(folder), disconnected=True)
+        sys.exit(0)
     if sys.argv[1:2] == ["--build-drill"]:
         if len(sys.argv) != 4:
             raise SystemExit("Supply reviewed media and a new ZIP path")

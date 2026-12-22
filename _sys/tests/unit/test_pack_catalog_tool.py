@@ -456,3 +456,35 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     assert "PYTHONHOME" not in options["env"]
     assert "PSMODULEPATH" not in options["env"]
     assert args[-1].is_file() and options["check"]
+
+
+def test_T099_isolated_drill_mounts_only_read_only_kit(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    kit = tmp_path / "verified kit"
+    kit.mkdir()
+    calls = []
+    monkeypatch.setattr(drill.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+    drill.run_disconnected(kit)
+    (args, options), = calls
+    assert args[:3] == ["docker", "run", "--rm"]
+    assert args[args.index("--network") + 1] == "none"
+    assert args.count("--mount") == 1
+    assert args[args.index("--mount") + 1] == f"type=bind,source={kit},target=C:\\kit,readonly"
+    assert args[-1] == "-RequireDisconnected"
+    assert options["check"] and options["timeout"] > 0
+
+
+def test_T099_isolated_drill_never_falls_back(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    calls = []
+
+    def unavailable(args, **kwargs):
+        calls.append(args)
+        raise subprocess.CalledProcessError(125, args)
+
+    monkeypatch.setattr(drill.subprocess, "run", unavailable)
+    with pytest.raises(subprocess.CalledProcessError):
+        drill.run_disconnected(tmp_path)
+    assert len(calls) == 1

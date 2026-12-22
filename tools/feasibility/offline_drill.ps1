@@ -1,5 +1,15 @@
 # Run only from the verified, extracted drill ZIP. No host Python, Git or downloads.
+param([switch]$RequireDisconnected)
 $ErrorActionPreference = 'Stop'
+
+function Confirm-DrillIsolation {
+    $active = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' }
+    if ($active) { throw 'An active non-loopback interface prevents disconnected qualification' }
+    Write-Output 'Offline check: no active non-loopback interface'
+}
+
+if ($RequireDisconnected) { Confirm-DrillIsolation }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $media = Join-Path $root 'media'
 $pin = (Get-Content -LiteralPath (Join-Path $root '_sys\defaults\runtimes.json') -Raw -Encoding UTF8 | ConvertFrom-Json).runtimes.python
@@ -29,3 +39,4 @@ try {
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }
+if ($RequireDisconnected) { Confirm-DrillIsolation }
