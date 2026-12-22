@@ -209,9 +209,9 @@
             "sha3_256": "44f171f4e6a60b71f07863c30047862cf0a0d0dc980e9db2c11bb14ed447d890"
         },
         "oh-my-posh": {
-            "version": "33.4.2",
-            "url": "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v33.4.2/posh-windows-amd64.exe",
-            "sha256": "7b1b5ad40df59c2fe39eb87edb44b335f5d006634d521ad02d17886f585c4aa4",
+            "version": "33.4.4",
+            "url": "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v33.4.4/posh-windows-amd64.exe",
+            "sha256": "87489528021a703276adb4f36b3c070e74cd6c080daad568f30ec846be49a719",
             "type": "exe",
             "bin": "oh-my-posh.exe",
             "discovery_provider": "github_releases",

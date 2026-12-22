@@ -70,7 +70,7 @@ def test_bad_scope_version_and_busy_peer(sandbox, monkeypatch):
 @pytest.mark.parametrize("name,previous,target", [
     ("codex", "0.179.0", "0.180.0"),
     ("claude", "2.1.354", "2.1.355"),
-    ("agy", "1.1.5", "1.6.1"),
+    ("agy", "1.6.1", "1.6.2"),
 ])
 def test_independent_of_peerhub_even_with_stale_report(sandbox, monkeypatch, name, previous, target):
     root, state = sandbox
