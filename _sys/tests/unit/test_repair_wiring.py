@@ -738,7 +738,19 @@ def test_applied_minor_update_force_does_not_override_restore_failure(tmp_path, 
     def unexpected(*a, **kw):
         pytest.fail("preflight test must not download or run real pip")
 
+    # Supply a local bootstrap so both cases reach the restore gate without network.
+    script = archive.parent / "get-pip.py"
+    script.write_text("# fixture", encoding="utf-8")
+    bootstrap = [
+        [str(script), "--no-warn-script-location"],
+        ["-m", "pip", "install", "virtualenv"],
+        ["-c", "import pip, virtualenv"],
+    ]
+
     def runner(argv, timeout):
+        if bootstrap:
+            assert argv[1:] == bootstrap.pop(0)
+            return 0, ""
         assert argv[1:] == ["--version"]
         return 0, "Python 3.15.2"
 
@@ -758,6 +770,7 @@ def test_applied_minor_update_force_does_not_override_restore_failure(tmp_path, 
     ctx = SimpleNamespace(op_id="test-force-op", data={}, paths={})
     with pytest.raises(RuntimeError, match="preflight failed"):
         preflight_step.do(ctx)
+    assert not bootstrap
     assert len(calls) == 1
     assert "preflight_snapshot" not in ctx.data
     out = capsys.readouterr().out
