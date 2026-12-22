@@ -8,9 +8,9 @@
                 "claude",
                 "cc"
             ],
-            "version": "2.1.353",
+            "version": "2.1.354",
             "source": {
-                "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.353.tgz",
+                "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.354.tgz",
                 "archive_type": "npm_peer",
                 "discovery_provider": "npm",
                 "discovery_id": "@anthropic-ai/claude-code"

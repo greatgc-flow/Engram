@@ -34,7 +34,7 @@ Keep / for search, arrows and PageUp/PageDown for navigation, Space for toggle, 
 
 | Product | Legacy source status | Required promotion evidence | Existing-folder alternative |
 |---|---|---|---|
-| Tesseract 5.5.3 | ContentFlow links to an EXE with no trusted digest | Pin exact Windows build, publisher, size, SHA-256, redistribution decision and exit mapping | Imported exe, DLLs, required traineddata and synthetic page |
+| Tesseract 5.5.6 | ContentFlow links to an EXE with no trusted digest | Pin exact Windows build, publisher, size, SHA-256, redistribution decision and exit mapping | Imported exe, DLLs, required traineddata and synthetic page |
 | eSpeak NG 1.52.0 | MSI link, digest missing | Pin package architecture, identity, signer, size and digest | Explicit extracted image containing voice tree with voice-digest |
 | LibreOffice 26.8.3 | Directory link only | Resolve exact x64 installer independently, admit publisher, byte count, digest and version | Portable distribution as separate candidate after license, profile and relocation checks |
 | Driver, VC runtime, Office, Windows feature or database | Host-dependent | Detect condition and show vendor or organization handoff. No universal download | Never bind a guessed file from PATH |

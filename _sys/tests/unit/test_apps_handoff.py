@@ -62,7 +62,7 @@ def test_T054_exact_size_for_each_installer():
     c = apps_catalog.load(Path(__file__).resolve().parents[2])
     assert {k: v["exact_bytes"] for k, v in handoff.candidates(c).items()} == {
         "espeak-ng": 12765862,
-        "tesseract": 26573224,
+        "tesseract": 20531742,
         "libreoffice": 376311808,
     }
 
@@ -123,7 +123,7 @@ def test_T054_staged_receipt_only(tmp_path, monkeypatch, capsys):
         (
             "tesseract",
             "tesseract.exe",
-            "tesseract v5.5.3.20260724",
+            "tesseract v5.5.6.20261219",
             "--list-langs",
             "List of available languages (2):\neng\nkor",
         ),

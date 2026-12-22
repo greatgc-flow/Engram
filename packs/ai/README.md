@@ -14,7 +14,7 @@ ContentFlow and Engram.
 
 ## Hindsight dependency qualification
 
-`validation/windows-hindsight-cp314.lock.txt` pins 197 wheels for Hindsight API Slim 1.3.3
+`validation/windows-hindsight-cp314.lock.txt` pins 197 wheels for Hindsight API Slim 1.4.0
 and Windows x64 CPython 3.14.11. Use a separate disposable venv and a restricted
 Windows token. The [original WP0 receipt](https://github.com/greatgc-flow/Engram/actions/runs/46133472729/job/140943537909)
 covers the older 186-wheel set. Refer to the current Windows provider run for
