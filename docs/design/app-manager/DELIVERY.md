@@ -117,6 +117,10 @@ Run the [automated command](README.md#rehearse-a-clean-offline-selection) on a c
 
 The [first run](https://github.com/greatgc-flow/Engram/actions/runs/50963385309/job/157331041164) reached pack venv creation and rolled back. The [repeat with a short work directory](https://github.com/greatgc-flow/Engram/actions/runs/50963712604/job/157332126609) used `C:\t` for TEMP and TMP. The missing runtime and AI archive were rejected before target creation. Both Lite launches and Pandoc conversion succeeded after the temporary media copy was moved. Both interface checks passed. The original cause was not isolated. Long-root support remains unverified. The host and the read-only input remained available throughout. This proves guest isolation for the drill. Keep T098 and T099 NOT_RUN until the verified independent distribution replaces the harness inputs.
 
+[Windows run 50964273224](https://github.com/greatgc-flow/Engram/actions/runs/50964273224) recorded 3,220 passes and four skips at `3aec18b`. The disconnected guest and connected host both reported sample HTML SHA-256 `d87e78f25ba9cd092033e324e4ff913857e77ed5f421f874e7a52fabc2db13d0`. This comparison covers the fixture only.
+
+Manual maintenance and startup use the [user guide](../../../README.md). The development branch checks an operator-supplied PeerHub report without spending quota. Live peer qualification, online rollback on Windows and adoption by released clients remain NOT_RUN. No retirement gate changes.
+
 #### Compare the delivered channels
 
 Use three distinct directories after obtaining the reviewed reference, a fresh installation and the result of a real update. The reference must be trusted independently because its catalog verifier runs locally. Never designate an unreviewed delivery as the reference.

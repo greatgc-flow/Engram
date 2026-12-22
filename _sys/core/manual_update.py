@@ -1,6 +1,8 @@
 """Explicit maintenance of portable tools excluded from routine discovery."""
 from copy import deepcopy
 import json
+import os
+from pathlib import Path
 import re
 from urllib.request import urlopen
 
@@ -68,6 +70,19 @@ def pin(row, name, target):
         row.pop("update", None)
 
 
+def verify_probe(name, target):
+    path = os.environ.get("ENGRAM_PEER_PROBE")
+    if not path:
+        raise ValueError("PeerHub NOT_RUN. Set ENGRAM_PEER_PROBE to the trusted probe JSON file.")
+    report = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    peer = {"codex": "cx", "claude": "cc", "agy": "ag"}[name]
+    if not isinstance(report, dict) or report.get("result") != "PASS" or not any(
+        isinstance(row, dict) and row.get("peer") == peer and row.get("installed") == target
+        and "failure" in row and row["failure"] is None for row in report.get("families") or []
+    ):
+        raise ValueError(f"PeerHub NOT_RUN or failed for {peer} {target}")
+
+
 def apply(root, name, before, target, undo, history):
     filename = "runtimes.json" if name == "exiftool" else provisioner.TOOL_CATALOG_FILENAME
     path = root / filename
@@ -87,11 +102,12 @@ def apply(root, name, before, target, undo, history):
     pin(candidate, name, target)
     ensure = provisioner.ensure_tool if name == "exiftool" else provisioner.ensure_peer_cli
     history.parent.mkdir(parents=True, exist_ok=True)
+    previous_record = history.read_bytes() if history.exists() else None
     write(history, {"after": target, "previous": old})
     row.clear()
     row.update(candidate)
-    write(path, data)
     try:
+        write(path, data)
         result = ensure(name, sys_dir=root, isolated=True)
         if result["status"] not in ("success", "already_current") or installed(root, name) != target:
             raise ValueError(f"{name} installation could not be verified")
@@ -99,6 +115,11 @@ def apply(root, name, before, target, undo, history):
         row.clear()
         row.update(old)
         write(path, data)
+        if installed(root, name) == before:
+            if previous_record is None:
+                history.unlink(missing_ok=True)
+            else:
+                history.write_bytes(previous_record)
         print("Previous pin restored. Verify the actual binary before retrying.")
         raise
     print(f"{name} {before} -> {target} verified")
@@ -142,6 +163,7 @@ def run(root, args, only):
             if name:
                 before, target, history = plans[name]
                 if not undo and name != "exiftool":
+                    verify_probe(name, target)
                     token = f"{name}@{target}"
                     if input(f"Only after PeerHub event_shape_probe passes, type {token}: ").strip() != token:
                         raise ValueError("PeerHub compatibility NOT_RUN or unconfirmed")

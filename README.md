@@ -21,12 +21,12 @@ See the [App Manager pilot](docs/design/app-manager/README.md) for the keyboard 
 
 - **Portable runtime virtualization** — Python, Node.js, Git, VS Code, and PowerShell are downloaded, pinned by version+hash in the tracked [`_sys/defaults/runtimes.json`](_sys/defaults/runtimes.json), and run entirely from inside the portable folder. Setup materializes the operational copy at `_sys/runtimes.json`. Nothing touches `C:\Program Files` or the registry.
 - **Generic tool catalog** — dev CLI tools (ripgrep, bat, fd, delta, fzf, jq, gh, sqlite, oh-my-posh, exiftool, yq, sd, hyperfine, dust, ouch) install/update through one pinned, hash-verified pipeline (the `tools` section of tracked [`_sys/defaults/runtimes.json`](_sys/defaults/runtimes.json)); setup materializes the operational copy at `_sys/runtimes.json`.
-  Existing installations adopt newly shipped tool entries with `_sys\core\dispatch.bat migrate-layout`, then install them with `engram update`. ExifTool is manually pinned: version discovery is disabled and its SHA-256 must be recomputed by hand on each bump. Ouch provides archive operations with its own CLI; it does not provide `7z.exe` compatibility. `required_paths` declares companion payload directories checked before activation and by doctor; it detects missing directories, not corruption of individual files.
+  Existing installations adopt newly shipped tool entries with `_sys\core\dispatch.bat migrate-layout`, then install them with `engram update`. ExifTool is manually pinned: bulk version discovery is disabled and its SHA-256 must be recomputed by hand on each bump. Ouch provides archive operations with its own CLI; it does not provide `7z.exe` compatibility. `required_paths` declares companion payload directories checked before activation and by doctor; it detects missing directories, not corruption of individual files.
 
 - **AI-CLI lifecycle management** — a separate tracked catalog ([`_sys/defaults/tool-catalog.v1.json`](_sys/defaults/tool-catalog.v1.json)) tracks Claude Code / Codex / agy the same way: install, version-pin, canary-verify. Setup materializes the operational copy at `_sys/tool-catalog.v1.json`. Engram never talks to these tools' models or protocols — it only manages the binaries.
 - **No junctions or SUBST drive** — Engram uses no directory junctions and mounts no virtual drive: AI-CLI personal config is redirected via plain environment variables instead (see `docs/engram-dotdir.md`), and paths are always resolved physical.
 - **Real uninstall** — `engram uninstall` computes an installation-scoped ID, writes a journal outside the install directory (survives the directory's own deletion), and hands off to an external helper that waits for the running process to exit before purging the folder — so a running instance never tries to delete the directory it's executing from.
-- **On-demand tool updates** — `engram update` discovers newer versions of every catalog entry and applies them through the same pinned, hash-verified install path used for first-time setup.
+- **On-demand tool updates** — `engram update` discovers updates for automatically managed entries and applies them through the same pinned, hash-verified install path used for first-time setup.
 - **Zero-bloat by construction** — the packaging pipeline (`tools/winget/build_package.py`) only bundles an explicit root-file allowlist plus the runtime-owned subset of `_sys/`; source-only tests, maintainer tools, caches, temporary files, and mutable state are excluded.
 
 ## Prerequisites
@@ -53,6 +53,16 @@ source repository alone does not make the command installable.
 The first run will prompt to bootstrap the portable environment (Python, Node, Git, VS Code, tools) and optionally register the Explorer right-click context menu.
 
 **Upgrading an existing install:**
+Use `engram update --manual --check` to compare portable ExifTool, Claude, Codex and agy with upstream releases. Use `engram update --manual` to pick one. For a peer, first test the candidate in a separate installation with PeerHub. Its probe spends provider quota. In CMD, save a trusted report outside the repository and point Engram to it. For example, run the first line from PeerHub with the candidate Codex active, then use your normal Engram installation for the update.
+
+```cmd
+python tools\event_shape_probe.py --yes --peer cx --json > "%TEMP%\peer-probe.json"
+set "ENGRAM_PEER_PROBE=%TEMP%\peer-probe.json"
+engram update --only codex --manual
+```
+
+Use `cc` for Claude and `ag` for agy. Check the executable in the report. Engram checks the family, version and PASS result locally and requests typed confirmation. It does not authenticate the file or call providers. To pin a specific npm release use `engram update --only codex --to 0.179.0`. ExifTool and agy require a matching reviewed archive in the shipped defaults. Close the tool before updating. Use `engram rollback --only codex` to reinstall the previous version online. Keep a separate backup for disconnected recovery.
+
 Run `engram update --check` to preview updates for Engram, runtimes, tools, installed app packs, and registered extra Python series. Run `engram update` to apply after confirmation, or add `--yes` to skip the prompt. Extra series receive compatible patches within their installed minor and keep the prior build. Use `--without-python-versions` to skip extra series or `--without-pack` to skip packs. Anything that cannot be checked automatically appears under "Not checked".
 
 Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).

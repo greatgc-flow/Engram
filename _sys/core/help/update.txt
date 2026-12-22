@@ -12,7 +12,8 @@ Description:
   --manual --check compares portable versions with vendor releases.
   --manual selects one installed tool. For a specific npm version use
   --only codex or --only claude with --to. Confirm the exact version after
-  running the PeerHub event probe separately. Even -y needs confirmation.
+  setting ENGRAM_PEER_PROBE to a trusted PeerHub event_shape_probe JSON
+  report for that exact version. Even -y needs confirmation.
   ExifTool and agy require a reviewed archive pin. Rollback reinstalls the
   previous pin online. Close the selected tool before applying changes.
   Bare update, --check and --dry-run show what is outdated and exact next

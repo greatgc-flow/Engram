@@ -695,6 +695,9 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                     line.strip(), width=80, initial_indent="  ",
                     subsequent_indent="    "))
             print(line)
+        if any(n.get("reason") == "manual" and n.get("component") in manual_update.TOOLS
+               for n in not_checked):
+            print("  Check manual tools: engram update --manual --check")
 
     if has_actionable or python_commands or pack_changes or python_changes:
         print("\nNext steps:")
