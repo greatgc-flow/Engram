@@ -44,12 +44,15 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Apply updates after review | `engram update` (add `--yes` to skip the prompt) |
 | Check updates outside the app pack scope | `engram update --check --without-pack` |
 | Check updates outside the extra Python series scope | `engram update --check --without-python-versions` |
+| Update a portable CLI in the development build | `engram update --manual --check` then `engram update --manual`. The catalog edit below applies to older clients without this flag. |
+| Restore the previous portable CLI online | `engram rollback --only codex` |
 | Select or inspect a local Python runtime | `engram python --help` |
 | View local media reports | `engram media --help` |
 | List, install or remove app packs | `engram pack --help` |
 | Run media processing when ContentFlow is installed | `contentflow media --help` in an Engram terminal |
 | Check a provider when the Local AI app is installed | `engram-ai --help` in an Engram terminal |
-| Update only some tools | `engram update --only claude,codex,agy --yes` |
+| Update only some tools | `engram update --only nodejs,vscode --yes` |
+| Update a peer CLI (claude, codex, agy; never updated by `engram update`) | Edit its pin in `_sys\tool-catalog.v1.json` (`version` and `source.url`; for agy also `digest.value`), then `python _sys\core\provisioner.py ensure-peer-cli NAME` |
 | Update only the embedded Python | `engram update --only python --yes` |
 | Find out what is wrong | `engram doctor` |
 | Fix a broken Python/venv, launchers or manifest | `engram repair`, then `engram repair --apply` |
@@ -202,9 +205,9 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh]
 Description:
   --manual --check compares portable versions with vendor releases.
   --manual selects one installed tool. For a specific npm version use
-  --only codex or --only claude with --to. Confirm the exact version after
-  setting ENGRAM_PEER_PROBE to a trusted PeerHub event_shape_probe JSON
-  report for that exact version. Even -y needs confirmation.
+  --only codex or --only claude with --to. Confirm the change or pass -y.
+  Engram verifies the local version independently. PeerHub is optional.
+  Run compatibility checks separately after updating if you use PeerHub.
   ExifTool and agy require a reviewed archive pin. Rollback reinstalls the
   previous pin online. Close the selected tool before applying changes.
   Bare update, --check and --dry-run show what is outdated and exact next

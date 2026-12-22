@@ -53,19 +53,25 @@ source repository alone does not make the command installable.
 The first run will prompt to bootstrap the portable environment (Python, Node, Git, VS Code, tools) and optionally register the Explorer right-click context menu.
 
 **Upgrading an existing install:**
-Use `engram update --manual --check` to compare portable ExifTool, Claude, Codex and agy with upstream releases. Use `engram update --manual` to pick one. For a peer, first test the candidate in a separate installation with PeerHub. Its probe spends provider quota. In CMD, save a trusted report outside the repository and point Engram to it. For example, run the first line from PeerHub with the candidate Codex active, then use your normal Engram installation for the update.
-
-```cmd
-python tools\event_shape_probe.py --yes --peer cx --json > "%TEMP%\peer-probe.json"
-set "ENGRAM_PEER_PROBE=%TEMP%\peer-probe.json"
-engram update --only codex --manual
-```
-
-Use `cc` for Claude and `ag` for agy. Check the executable in the report. Engram checks the family, version and PASS result locally and requests typed confirmation. It does not authenticate the file or call providers. To pin a specific npm release use `engram update --only codex --to 0.179.0`. ExifTool and agy require a matching reviewed archive in the shipped defaults. Close the tool before updating. Use `engram rollback --only codex` to reinstall the previous version online. Keep a separate backup for disconnected recovery.
-
 Run `engram update --check` to preview updates for Engram, runtimes, tools, installed app packs, and registered extra Python series. Run `engram update` to apply after confirmation, or add `--yes` to skip the prompt. Extra series receive compatible patches within their installed minor and keep the prior build. Use `--without-python-versions` to skip extra series or `--without-pack` to skip packs. Anything that cannot be checked automatically appears under "Not checked".
 
 Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).
+
+### Manual tool updates
+
+In the development build, run these commands from the portable installation you want to change. Close the selected CLI and any sessions using it. If PeerHub runs in this installation, stop its active workers and use a separate CMD window. You can update and roll back without PeerHub installed.
+
+| Task | Command |
+|---|---|
+| Compare portable versions with upstream | `engram update --manual --check` |
+| Choose one installed tool | `engram update --manual` |
+| Update Codex | `engram update --only codex --manual` |
+| Select an exact npm version | `engram update --only codex --to 0.179.0` |
+| Reinstall the previous version online | `engram rollback --only codex` |
+
+Confirm the change or pass `-y`. Claude and Codex use portable npm. ExifTool and agy require a matching reviewed archive pin. Keep an independent backup for disconnected recovery. Bulk updates skip all four tools.
+
+Engram verifies the installed version. If you use PeerHub, restart it and optionally test compatibility there. A failed check leaves the rollback decision to you. Engram never requests a report or spends model quota. Keep [user pip and npm packages](docs/packs_guide.md#manage-pip-tools-yourself) under manual control.
 
 ## Optional app packs
 
@@ -164,17 +170,23 @@ Only if that check passes, run `engram update -o python --latest -y`, then
 Exit codes and the retired verbs (each prints its replacement and exits 2) are listed once in
 [`docs/cli_reference.md`](docs/cli_reference.md#exit-codes).
 
+### Legacy manual catalog workflow
+
+For an older client with a manual catalog and no `--manual` option, use the following procedure. In the development build, prefer [manual tool updates](#manual-tool-updates) for version checks and rollback.
+
 To install or update individual tools or runtimes directly:
 ```bat
 # Single component:
-engram update --only claude
-engram update --only codex
-engram update --only agy
+engram update --only nodejs
 
 # Multiple components using comma-separated names or aliases:
-engram update --only cc,cx,ag
 engram update --only nodejs,vscode
 ```
+
+Peer CLIs (claude, codex, agy) are not updated by `engram update`; `--check` lists them
+under "Not checked (manual)". To update one, edit its pin in `_sys/tool-catalog.v1.json`
+(claude, codex: `version` and `source.url`; agy: `version`, `source.url` and `digest.value`
+together), then run `python _sys/core/provisioner.py ensure-peer-cli NAME`.
 
 ## AI-to-AI collaboration → peerhub
 

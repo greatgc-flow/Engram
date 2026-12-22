@@ -1,8 +1,6 @@
 """Explicit maintenance of portable tools excluded from routine discovery."""
 from copy import deepcopy
 import json
-import os
-from pathlib import Path
 import re
 from urllib.request import urlopen
 
@@ -68,19 +66,6 @@ def pin(row, name, target):
     if name != "exiftool":
         row["source"]["discovery_provider"] = "manual"
         row.pop("update", None)
-
-
-def verify_probe(name, target):
-    path = os.environ.get("ENGRAM_PEER_PROBE")
-    if not path:
-        raise ValueError("PeerHub NOT_RUN. Set ENGRAM_PEER_PROBE to the trusted probe JSON file.")
-    report = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    peer = {"codex": "cx", "claude": "cc", "agy": "ag"}[name]
-    if not isinstance(report, dict) or report.get("result") != "PASS" or not any(
-        isinstance(row, dict) and row.get("peer") == peer and row.get("installed") == target
-        and "failure" in row and row["failure"] is None for row in report.get("families") or []
-    ):
-        raise ValueError(f"PeerHub NOT_RUN or failed for {peer} {target}")
 
 
 def apply(root, name, before, target, undo, history):
@@ -162,12 +147,7 @@ def run(root, args, only):
                 "Choose one tool (" + ", ".join(plans) + ") or Enter to cancel: ").strip()
             if name:
                 before, target, history = plans[name]
-                if not undo and name != "exiftool":
-                    verify_probe(name, target)
-                    token = f"{name}@{target}"
-                    if input(f"Only after PeerHub event_shape_probe passes, type {token}: ").strip() != token:
-                        raise ValueError("PeerHub compatibility NOT_RUN or unconfirmed")
-                elif not args.yes and input(f"Reinstall {name} {target}? [y/N] ").lower() != "y":
+                if not args.yes and input(f"Install {name} {before} -> {target}? [y/N] ").strip().lower() != "y":
                     return {"status": "success", "detail": "Cancelled"}
                 with env_lock.guard(root, env_ops.new_op_id("update")):
                     if env_ops.journal_blocks(root) or provisioner._is_component_in_use(root, name):

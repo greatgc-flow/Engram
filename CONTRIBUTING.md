@@ -101,6 +101,10 @@ All code and documentation must strictly adhere to [`CONVENTION.md`](CONVENTION.
 
 ---
 
+### Portable CLI maintenance
+
+Preserve [manual CLI ownership](docs/design/app-manager/DESIGN.md#1-decisions-and-boundaries). Test discovery, confirmation, explicit pins and rollback without PeerHub installed. A stale consumer report must have no effect. Keep bulk updates independent of manual selection. Run `python -m pytest -q _sys/tests/unit/test_manual_update.py` and keep command help synchronized with the CLI reference.
+
 ## 5. Submitting Changes
 
 1. Ensure the entire unit test suite passes cleanly with zero failures.

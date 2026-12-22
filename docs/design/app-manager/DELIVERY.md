@@ -119,7 +119,7 @@ The [first run](https://github.com/greatgc-flow/Engram/actions/runs/50963385309/
 
 [Windows run 50964273224](https://github.com/greatgc-flow/Engram/actions/runs/50964273224) recorded 3,220 passes and four skips at `3aec18b`. The disconnected guest and connected host both reported sample HTML SHA-256 `d87e78f25ba9cd092033e324e4ff913857e77ed5f421f874e7a52fabc2db13d0`. This comparison covers the fixture only.
 
-Manual maintenance and startup use the [user guide](../../../README.md). The development branch checks an operator-supplied PeerHub report without spending quota. Live peer qualification, online rollback on Windows and adoption by released clients remain NOT_RUN. No retirement gate changes.
+Manual maintenance and startup use the [user guide](../../../README.md). Engram verifies the local CLI version independently. The [manual maintenance tests](../../../_sys/tests/unit/test_manual_update.py) cover missing and stale consumer reports, simulated installs and rollback. PeerHub compatibility testing is an optional downstream step. Live peer qualification, online rollback on Windows and adoption by released clients remain NOT_RUN. No retirement gate changes.
 
 #### Compare the delivered channels
 

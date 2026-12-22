@@ -17,11 +17,7 @@ def sandbox(tmp_path, monkeypatch):
         shutil.copy(Path(__file__).parents[2] / "defaults" / name, defaults)
     monkeypatch.setattr(updater, "_SYS_DIR", root)
     monkeypatch.setattr(manual, "latest", lambda name: "0.180.0")
-    report = tmp_path / "peer.json"
-    report.write_text(json.dumps({"result": "PASS", "families": [
-        {"peer": "cx", "installed": "0.180.0", "failure": None}
-    ]}), encoding="utf-8")
-    monkeypatch.setenv("ENGRAM_PEER_PROBE", str(report))
+    monkeypatch.delenv("ENGRAM_PEER_PROBE", raising=False)
     state = {"codex": "0.179.0"}
     monkeypatch.setattr(manual, "installed", lambda root, name: state.get(name))
     monkeypatch.setattr(manual.provisioner, "_is_component_in_use", lambda *a: False)
@@ -36,13 +32,12 @@ def run(*args):
     return updater.run({"args": list(args)})["status"]
 
 
-def test_read_only_and_probe_refusal(sandbox, monkeypatch, capsys):
+def test_read_only_and_decline(sandbox, monkeypatch, capsys):
     root, state = sandbox
     assert run("--manual", "--check") == "success"
     assert "0.180.0" in capsys.readouterr().out
-    monkeypatch.delenv("ENGRAM_PEER_PROBE")
-    monkeypatch.setattr("builtins.input", lambda _: "codex@0.180.0")
-    assert run("--manual", "--only", "codex", "--yes") == "failed"
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    assert run("--manual", "--only", "codex") == "success"
     assert not (root / "tool-catalog.v1.json").exists()
     assert state["codex"] == "0.179.0"
 
@@ -51,7 +46,7 @@ def test_read_only_and_probe_refusal(sandbox, monkeypatch, capsys):
                                  ("--only", "codex", "--to", "0.180.0")])
 def test_select_pin_and_restore(sandbox, monkeypatch, args):
     root, state = sandbox
-    replies = iter(["codex", "codex@0.180.0", "y"] if len(args) == 1 else ["codex@0.180.0", "y"])
+    replies = iter(["codex", "y", "y"] if len(args) == 1 else ["y", "y"])
     monkeypatch.setattr("builtins.input", lambda _: next(replies))
     assert run(*args) == "success"
     assert state == {"codex": "0.180.0"}
@@ -67,27 +62,37 @@ def test_bad_scope_version_and_busy_peer(sandbox, monkeypatch):
     assert run("--only", "codex", "--to", "latest") == "failed"
     assert run("--rollback") == "failed"
     monkeypatch.setattr(manual.provisioner, "_is_component_in_use", lambda *a: True)
-    monkeypatch.setattr("builtins.input", lambda _: "codex@0.180.0")
+    monkeypatch.setattr("builtins.input", lambda _: "y")
     assert run("--manual", "--only", "codex") == "failed"
     assert not (root / "tool-catalog.v1.json").exists()
 
 
-@pytest.mark.parametrize("change", [{"peer": "cc"}, {"installed": "0.179.0"}, {"failure": "usage_missing"}])
-def test_probe_must_match_candidate(sandbox, monkeypatch, change):
+@pytest.mark.parametrize("name,previous,target", [
+    ("codex", "0.179.0", "0.180.0"),
+    ("claude", "2.1.354", "2.1.355"),
+    ("agy", "1.1.5", "1.6.1"),
+])
+def test_independent_of_peerhub_even_with_stale_report(sandbox, monkeypatch, name, previous, target):
     root, state = sandbox
-    report = root.parent / "peer.json"
-    data = json.loads(report.read_text())
-    data["families"][0].update(change)
-    report.write_text(json.dumps(data))
-    monkeypatch.setattr("builtins.input", lambda _: "codex@0.180.0")
-    assert run("--only", "codex", "--manual") == "failed"
-    assert state["codex"] == "0.179.0"
+    report = root.parent / "stale.json"
+    report.write_text('{"result":"FAIL"}', encoding="utf-8")
+    monkeypatch.setenv("ENGRAM_PEER_PROBE", str(report))
+    monkeypatch.setattr(manual, "latest", lambda _: target)
+    state[name] = previous
+    if name == "agy":
+        catalog = manual.provisioner._load_tool_catalog(root)
+        manual.entry(catalog, name)["version"] = previous
+        (root / "tool-catalog.v1.json").write_text(json.dumps(catalog), encoding="utf-8")
+    assert run("--only", name, "--manual", "-y") == "success"
+    assert state[name] == target
+    assert run("--rollback", "--only", name, "-y") == "success"
+    assert state[name] == previous
 
 
 def test_failed_install_restores_previous_pin(sandbox, monkeypatch):
     root, state = sandbox
     monkeypatch.setattr(manual.provisioner, "ensure_peer_cli", lambda *a, **k: {"status": "error"})
-    monkeypatch.setattr("builtins.input", lambda _: "codex@0.180.0")
+    monkeypatch.setattr("builtins.input", lambda _: "y")
     assert run("--only", "codex", "--manual") == "failed"
     assert manual.entry(manual.provisioner._load_tool_catalog(root), "codex")["version"] == state["codex"]
 

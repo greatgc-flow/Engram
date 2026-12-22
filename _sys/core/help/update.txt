@@ -11,9 +11,9 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh]
 Description:
   --manual --check compares portable versions with vendor releases.
   --manual selects one installed tool. For a specific npm version use
-  --only codex or --only claude with --to. Confirm the exact version after
-  setting ENGRAM_PEER_PROBE to a trusted PeerHub event_shape_probe JSON
-  report for that exact version. Even -y needs confirmation.
+  --only codex or --only claude with --to. Confirm the change or pass -y.
+  Engram verifies the local version independently. PeerHub is optional.
+  Run compatibility checks separately after updating if you use PeerHub.
   ExifTool and agy require a reviewed archive pin. Rollback reinstalls the
   previous pin online. Close the selected tool before applying changes.
   Bare update, --check and --dry-run show what is outdated and exact next
