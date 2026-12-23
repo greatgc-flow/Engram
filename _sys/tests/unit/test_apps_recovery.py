@@ -421,3 +421,24 @@ def test_T104_changed_rescue_never_starts_client(tmp_path):
         drill.rehearse_legacy_rescue(tmp_path, tmp_path / "python", media)
     assert not (tmp_path / "client").exists()
     assert kit.read_bytes() == b"changed"
+
+
+@pytest.mark.parametrize("damage", ["settings", "entry", "missing-ai", "early-install"])
+def test_T104_partial_rescue_requires_retained_contentflow(tmp_path, damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    registry = tmp_path / "registry.json"
+    marker = tmp_path / "setting.txt"
+    original = {"package_id": "contentflow", "active_generation": "first", "state": "INSTALLED"}
+    ai = {"package_id": "ai", "state": "INSTALLED"}
+    marker.write_bytes(b"retained settings")
+    entries = [dict(original)]
+    if damage == "settings":
+        marker.write_bytes(b"reset")
+    if damage == "entry":
+        entries[0]["active_generation"] = "different"
+    if damage != "missing-ai":
+        entries.append(ai)
+    registry.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    with pytest.raises(ValueError, match="partial rescue"):
+        drill.check_partial_rescue(registry, marker, original, installed=damage != "early-install")

@@ -145,6 +145,17 @@ def stage_legacy_rescue(inputs):
     return inputs
 
 
+def check_partial_rescue(registry, marker, original, *, installed):
+    """Check the existing pack and the expected activation boundary in the disposable client."""
+    entries = json.loads(registry.read_bytes())["entries"]
+    rows = {row["package_id"]: row for row in entries}
+    expected = {"contentflow", "ai"} if installed else {"contentflow"}
+    if (rows.keys() != expected or rows["contentflow"] != original
+            or any(row["state"] != "INSTALLED" for row in entries)
+            or marker.read_bytes() != b"retained settings"):
+        raise ValueError("Unexpected pack state after partial rescue")
+
+
 def rehearse_legacy_rescue(folder, cache, inputs):
     """Consume read-only transferred inputs without downloading or rebuilding them."""
     payload = (inputs / RESCUE_NAME).read_bytes()
@@ -180,13 +191,35 @@ def rehearse_legacy_rescue(folder, cache, inputs):
         command(*args, "--verify-only")
         commands.append(args)
     assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
-    for args in commands:
-        command(*args, "--yes")
+    contentflow, ai = commands
+    command(*contentflow, "--yes")
+    marker = root / "ContentFlow/data/fixture.txt"
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_bytes(b"retained settings")
+    original, = json.loads(registry.read_bytes())["entries"]
+    Path(contentflow[-1]).rename(folder / "detached-contentflow.zip")
+
+    # Simulate an incomplete second transfer without changing the verified kit.
+    damaged = folder / Path(ai[-1]).name
+    damaged.write_bytes(Path(ai[-1]).read_bytes()[:-1])
+    try:
+        command(*ai[:-1], str(damaged), "--verify-only")
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+    else:
+        raise ValueError("Released client accepted a truncated AI archive")
+    check_partial_rescue(registry, marker, original, installed=False)
+    command(*ai, "--verify-only")
+    check_partial_rescue(registry, marker, original, installed=False)
+    command(*ai, "--yes")
     media.rename(folder / "detached")
     command(r".\engram.cmd", "pack", "list")
     command(r"bin\contentflow.cmd", "brief", "preview", "--json")
     command(r"bin\engram-ai.cmd", "--version")
     assert all(p.read_bytes() == raw for p, raw in protected.items())
+    check_partial_rescue(registry, marker, original, installed=True)
+    print(json.dumps({"partial_rescue": "PASS", "truncated_ai_rejected": True, "retained_contentflow": True}))
     print(json.dumps({"rescue_digest": "PASS", "released_policy_unchanged": True}))
     print(json.dumps({"legacy_cli": "3.13.2", "rescue_from_engram": "PASS", "media_detached": True}))
 
