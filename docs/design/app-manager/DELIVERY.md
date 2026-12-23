@@ -148,7 +148,7 @@ python -I -B tools\release\pack_catalog.py check-media --clean --root D:\Reviewe
 
 The first command checks both channels before any download. It uses empty temporary caches for the signed Engram Lite ZIPs, managed Python 3.12, the embedded launcher and portable Pandoc. Only verified files move to the destination. Repeat the second command against the transferred copy before using it offline. The download step never installs a tool, invokes a system installer or contacts the original pack repository.
 
-On 2026-12-23 a disposable test signature and simulated transfers exercised this path, including a damaged engine and an existing output directory. Live independent downloads, clean installation of the actual candidate and disconnected recovery of that candidate remain NOT_RUN. Retain the network observations and candidate digest separately.
+The T098 fixture uses the portable ZIP builder with disposable signing material and simulated transfers. It extracts the ZIP into an empty directory. On Windows the core update helper applies the same files to a separate older fixture with synthetic versions. Other platforms only exercise ZIP extraction. The test checks omission of build-machine settings, preservation of a user override, a damaged engine and an existing output directory. Clean media checks use shipped defaults only, even when local configuration is unreadable. Live independent downloads, clean installation of the actual candidate and disconnected recovery of that candidate remain NOT_RUN. Retain the network observations and candidate digest separately.
 
 **Shared release controls and staged fallback**
 

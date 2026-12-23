@@ -260,7 +260,17 @@ def check_media(root, media, *, clean=False):
     current = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
                      "review the changed pack selection")
-    pin = _managed_pin(catalog.read_metadata(root, _PINS, _LIMIT))
+    pins = catalog.read_metadata(root, _PINS, _LIMIT)
+    if clean:
+        from core import apps_artifact
+
+        engine, variant, pin = _check_bootstrap({
+            _PINS: pins,
+            "defaults/runtimes.json": catalog.read_metadata(root, "defaults/runtimes.json", _LIMIT),
+            "defaults/apps.json": catalog.read_metadata(root, "defaults/apps.json", _LIMIT),
+        })
+    else:
+        pin = _managed_pin(pins)
     runtime = media / "python" / python_provider.asset_name(pin)
     packs = {}
     for (package, _), ref in current.candidates.items():
@@ -270,14 +280,9 @@ def check_media(root, media, *, clean=False):
 
     required = [runtime, *packs]
     if clean:
-        from core import apps_artifact, apps_catalog
-
-        engine = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
         version = engine["version"]
-        catalog._require(re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version), "invalid Python pin")
         launcher = media / "python" / f"python-{version}-embed-amd64.zip"
         converter = media / "pandoc.zip"
-        variant = apps_catalog.load(root)["items"]["pandoc"]["variants"][0]
         required.extend([launcher, converter])
     missing = [str(p.relative_to(media)) for p in required if not p.is_file()]
     catalog._require(not missing, "missing media: " + ", ".join(missing))

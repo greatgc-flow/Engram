@@ -357,8 +357,8 @@ def test_T097_bridge_reader_requires_both_new_origins(transition_root, tmp_path)
         check_reader(transition_root, reader, draft, legacy=False)
 
 
-def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_path, monkeypatch):
-    from core import apps_catalog, python_provider
+def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_path):
+    from core import python_provider
     from core.python_artifact import Artifact
 
     media = tmp_path / "kit"
@@ -371,11 +371,14 @@ def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_pat
     (media / "python").mkdir()
     (media / "python" / python_provider.asset_name(pin)).write_bytes(payload)
     defaults = transition_root / "defaults"
-    _write_json(defaults / "runtimes.json", {"runtimes": {"python": {
-        "version": "3.15.3", "sha256": sha256(b"engine").hexdigest()}}})
-    variant = {"pin": "3.15", "integrity": "sha256:" + sha256(b"converter").hexdigest(), "id": "pandoc"}
-    monkeypatch.setattr(apps_catalog, "load", lambda root: {"items": {"pandoc": {"variants": [variant]}}})
-    engine = media / "python/python-3.15.3-embed-amd64.zip"
+    runtimes = json.loads((defaults / "runtimes.json").read_bytes())
+    runtimes["runtimes"]["python"]["sha256"] = sha256(b"engine").hexdigest()
+    _write_json(defaults / "runtimes.json", runtimes)
+    apps = json.loads((defaults / "apps.json").read_bytes())
+    variant = next(r for r in apps["records"] if r["id"] == "pandoc")
+    variant["integrity"] = "sha256:" + sha256(b"converter").hexdigest()
+    _write_json(defaults / "apps.json", apps)
+    engine = media / "python" / runtimes["runtimes"]["python"]["url"].split("/")[-1]
     converter = media / "pandoc.zip"
     with pytest.raises(ValueError, match="embed-amd64.zip.*pandoc.zip"):
         pack_catalog.check_media(transition_root, media, clean=True)
@@ -568,6 +571,35 @@ def test_T097_reject_old_bootstrap_origin_in_all_copies(transition_root, tmp_pat
         pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
 
 
+def _deliver_test_candidate(root, fresh, updated):
+    """Build only inside the disposable fixture. Never change real release manifests."""
+    from zipfile import ZipFile
+    from tools.winget.build_package import create_portable_archive
+
+    work = fresh.parent
+    _write_json(root / "core/version.json", {"version": "0.0.2"})
+    _write_json(updated / "_sys/core/version.json", {"version": "0.0.1"})
+    archive, digest, *_ = create_portable_archive(root.parent, work / "dist", "0.0.2")
+    assert sha256(archive.read_bytes()).hexdigest().upper() == digest
+    assert not fresh.exists()
+    with ZipFile(archive) as bundle:
+        bundle.extractall(fresh)
+        if os.name != "nt":
+            # Portable packaging coverage only. The real updater is Windows-specific.
+            bundle.extractall(updated)
+            return
+
+    helper = Path(__file__).resolve().parents[2] / "core/core_update_helper.ps1"
+    journal = work / "journal.json"
+    plan = work / "plan.json"
+    _write_json(plan, {"target_dir": str(updated), "staged_dir": str(fresh),
+                       "backup_dir": str(work / "backup"), "journal_path": str(journal),
+                       "skip_process_wait": True, "current_version": "0.0.1", "target_version": "0.0.2"})
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", helper, "-PlanPath", plan], check=True, timeout=45)
+    assert json.loads(journal.read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
+
+
 def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     """A disposable signed candidate and simulated transfers exercise the public command."""
     from core import apps_artifact, pack_artifact, python_install
@@ -603,8 +635,14 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     _write_json(root / pack_catalog._PINS, {"release": "20261215", "artifacts": [
         {"version": "3.12.16", "asset_id": 1, "sha256": sha256(b"managed").hexdigest(),
          "size": 7, "support_through": "2099-12-31"}]})
-    for target in (fresh, updated):
-        shutil.copytree(root.parent, target, dirs_exist_ok=True)
+    # The package must exclude live configuration, including on upgrade.
+    (root / "tool-catalog.v1.json").write_bytes(b"build machine only")
+    override = updated / "_sys/tool-catalog.v1.json"
+    override.write_bytes(b"keep user settings")
+    fresh.rename(tmp_path / "old fresh")
+    _deliver_test_candidate(root, fresh, updated)
+    assert not (fresh / "_sys/tool-catalog.v1.json").exists()
+    assert override.read_bytes() == b"keep user settings"
 
     downloads = []
 
