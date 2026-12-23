@@ -243,6 +243,9 @@ def transition_root(tmp_path):
                  "defaults/tool-catalog.v1.json",
                  "defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
                  "core/bootstrap.bat", "core/python_install.py", "core/python_provider.py",
+                 "core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
+                 "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
+                 "defaults/requirements-runtime.txt",
                  "core/pack_artifact.py", "core/pack_update_catalog.py"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, root / name)
@@ -554,6 +557,10 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
 
 
 @pytest.mark.parametrize("channel,name", [
+    ("updated", "core/version.json"), ("updated", "core/core_update_helper.ps1"),
+    ("fresh", "core/apps_artifact.py"), ("updated", "core/python_artifact.py"),
+    ("fresh", "core/pack_installed.py"), ("updated", "core/python_manager.py"),
+    ("fresh", "defaults/requirements-runtime.txt"),
     ("fresh", "core/pack_launch.py"), ("updated", "dispatch.json"),
     ("updated", "core/dispatcher.py"), ("fresh", "defaults/tool-catalog.v1.json"),
     ("fresh", "core/bootstrap.bat"), ("updated", "defaults/python-offline-artifacts.json"),
@@ -567,11 +574,13 @@ def test_T097_channel_bootstrap_drift(transition_root, tmp_path, channel, name):
         pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
 
 
-@pytest.mark.parametrize("name", ["apps", "runtimes"])
+@pytest.mark.parametrize("name", ["apps", "runtimes", "get-pip"])
 def test_T097_reject_old_bootstrap_origin_in_all_copies(transition_root, tmp_path, name):
-    path = transition_root / "defaults" / (name + ".json")
+    path = transition_root / "defaults" / ("runtimes.json" if name == "get-pip" else name + ".json")
     data = json.loads(path.read_bytes())
-    if name == "runtimes":
+    if name == "get-pip":
+        data["runtimes"]["python"]["get_pip_url"] = "https://github.com/greatgc-flow/ContentFlow/get-pip.py"
+    elif name == "runtimes":
         data["runtimes"]["python"]["url"] = "https://github.com/greatgc-flow/portakit/archive.zip"
     else:
         next(r for r in data["records"] if r["id"] == "pandoc")["origin"] = "https://github.com/greatgc-flow/ContentFlow/pandoc.zip"
@@ -580,6 +589,18 @@ def test_T097_reject_old_bootstrap_origin_in_all_copies(transition_root, tmp_pat
         shutil.copytree(transition_root.parent, tmp_path / label)
     with pytest.raises(ValueError, match="bootstrap origin"):
         pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
+
+
+@pytest.mark.parametrize("name", ["runtimes.json", "tool-catalog.v1.json"])
+def test_T097_fresh_bootstrap_cannot_shadow_shipped_defaults(transition_root, tmp_path, name):
+    fresh, updated = tmp_path / "fresh", tmp_path / "updated"
+    for channel in (fresh, updated):
+        shutil.copytree(transition_root.parent, channel)
+    override = fresh / "_sys" / name
+    override.write_bytes(b"unexpected build machine settings")
+    with pytest.raises(ValueError, match="fresh.*" + name):
+        pack_catalog.check_channels(transition_root, fresh, updated)
+    assert override.read_bytes() == b"unexpected build machine settings"
 
 
 def _deliver_test_candidate(root, fresh, updated):
@@ -648,11 +669,16 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
          "size": 7, "support_through": "2099-12-31"}]})
     # The package must exclude live configuration, including on upgrade.
     (root / "tool-catalog.v1.json").write_bytes(b"build machine only")
+    (root / "runtimes.json").write_bytes(b"local runtime defaults")
+    retained = updated / "_sys/runtimes.json"
+    retained.write_bytes(b"keep runtime settings")
     override = updated / "_sys/tool-catalog.v1.json"
     override.write_bytes(b"keep user settings")
     fresh.rename(tmp_path / "old fresh")
     _deliver_test_candidate(root, fresh, updated)
     assert not (fresh / "_sys/tool-catalog.v1.json").exists()
+    assert not (fresh / "_sys/runtimes.json").exists()
+    assert retained.read_bytes() == b"keep runtime settings"
     assert override.read_bytes() == b"keep user settings"
 
     downloads = []

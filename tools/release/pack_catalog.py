@@ -120,7 +120,10 @@ def check_origin(package, version, url):
 
 
 _PINS = "defaults/python-offline-artifacts.json"
-_BOOTSTRAP = ("dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
+_BOOTSTRAP = ("core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
+              "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
+              "defaults/requirements-runtime.txt",
+              "dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
               "core/pack_launch.py", "core/pack_install.py", "core/pack_cli.py",
               "core/python_cli.py", "core/apps_cli.py", "defaults/tool-catalog.v1.json",
               "core/bootstrap.bat", "core/pack_artifact.py", "core/python_install.py",
@@ -147,6 +150,8 @@ def _check_bootstrap(expected):
                          and re.fullmatch("[0-9a-f]{64}", engine["sha256"])
                          and engine["url"] == f"https://www.python.org/ftp/python/{version}/python-{version}-embed-amd64.zip",
                          "unexpected embedded Python bootstrap origin or pin")
+        catalog._require(engine.get("get_pip_url") == "https://bootstrap.pypa.io/get-pip.py",
+                         "unexpected pip bootstrap origin")
         records = json.loads(expected["defaults/apps.json"])["records"]
         converters = [row for row in records if row["id"] == "pandoc"]
         catalog._require(len(converters) == 1, "review the Pandoc bootstrap selection")
@@ -200,6 +205,9 @@ def check_channels(root, fresh, updated, *, stage_media=None):
     roots = [system(folder) for folder in folders]
     catalog._require(len(set(roots)) == 3, "supply distinct reference, fresh and updated roots")
     reference, fresh, updated = roots
+    for name in ("runtimes.json", "tool-catalog.v1.json"):
+        catalog._require(not os.path.lexists(fresh / name),
+                         f"fresh channel contains {name}. Check a new extraction before first launch.")
     current = catalog.verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
     catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
                      "review the changed pack selection")
@@ -413,7 +421,7 @@ def main(argv=None):
     check.add_argument("--clean", action="store_true", help="also require embedded Python and Pandoc")
     check.add_argument("--media", type=Path, required=True)
     channels = commands.add_parser("check-channels", help="compare delivered pack metadata with a trusted build")
-    channels.add_argument("--fresh", type=Path, required=True)
+    channels.add_argument("--fresh", type=Path, required=True, help="portable extraction before first launch")
     channels.add_argument("--updated", type=Path, required=True)
     channels.add_argument("--stage-media", type=Path, help="download and verify five inputs into a new folder")
     for command in (builder, signer, transition, check, channels):
