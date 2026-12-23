@@ -349,3 +349,16 @@ def test_history_comparison_includes_unmerged_pulls(tmp_path):
     git(copy, "update-ref", "refs/pull/7/head", tip)
     git(copy, "tag", "-f", "v1", base)
     assert compare(copy).returncode == 1
+
+
+def test_T104_changed_rescue_never_starts_client(tmp_path):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    media = tmp_path / "readonly"
+    media.mkdir()
+    kit = media / "Engram-3.13.2-Lite-Rescue.zip"
+    kit.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="rescue ZIP digest"):
+        drill.rehearse_legacy_rescue(tmp_path, tmp_path / "python", media)
+    assert not (tmp_path / "client").exists()
+    assert kit.read_bytes() == b"changed"

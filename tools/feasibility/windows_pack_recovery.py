@@ -130,13 +130,28 @@ def extract_released_client(snapshot, target):
         archive.extractall(target)
 
 
-def rehearse_legacy_rescue(folder, cache):
-    """Exercise the 3.13.2 command surface with no user-saved pack archives."""
-    target = folder / "client"
-    snapshot = folder / "client.zip"
+RESCUE_NAME = "Engram-3.13.2-Lite-Rescue.zip"
+RESCUE_SHA256 = "05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e"
+
+
+def stage_legacy_rescue(inputs):
+    """Only the connected preparation host needs GitHub and the recovery export."""
+    inputs.mkdir()
+    snapshot = inputs / "client.zip"
     url = "https://github.com/greatgc-flow/Engram/releases/download/v3.13.2/Engram-v3.13.2-portable-x64.zip"
     subprocess.run(["curl.exe", "-fsSL", "--retry", "2", url, "-o", snapshot], check=True, timeout=90)
-    extract_released_client(snapshot, target)
+    subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
+                    inputs / RESCUE_NAME, "--rescue-3132"], check=True, timeout=90)
+    return inputs
+
+
+def rehearse_legacy_rescue(folder, cache, inputs):
+    """Consume read-only transferred inputs without downloading or rebuilding them."""
+    payload = (inputs / RESCUE_NAME).read_bytes()
+    if sha256(payload).hexdigest() != RESCUE_SHA256:
+        raise ValueError("Unexpected 3.13.2 rescue ZIP digest")
+    target = folder / "client"
+    extract_released_client(inputs / "client.zip", target)
     root = prepare_root(target, cache, released=True)
     print(json.dumps({"portable_asset": "3.13.2", "asset_digest": "PASS"}))
     # Supply the launcher's prerequisite separately from the registered pack runtime.
@@ -153,12 +168,11 @@ def rehearse_legacy_rescue(folder, cache):
     registry = root / "data/state/package-registry.json"
     assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
     media = folder / "Engram Rescue"
-    kit = folder / "Engram-3.13.2-Lite-Rescue.zip"
-    subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
-                    kit, "--rescue-3132"], check=True, timeout=90)
-    with ZipFile(kit) as bundle:
+    with ZipFile(BytesIO(payload)) as bundle:
         bundle.extractall(media)
-    kit.unlink()
+    protected = {p: p.read_bytes() for p in (root / "defaults/packages").glob("update-*")}
+    assert len(protected) >= 3
+    command(r".\engram.cmd", "pack", "list")
     commands = []
     for package, version in (("contentflow", "0.2.1"), ("ai", "0.1.0")):
         source = media / "releases" / f"{package}-v{version}" / f"{package}-{version}.zip"
@@ -172,6 +186,8 @@ def rehearse_legacy_rescue(folder, cache):
     command(r".\engram.cmd", "pack", "list")
     command(r"bin\contentflow.cmd", "brief", "preview", "--json")
     command(r"bin\engram-ai.cmd", "--version")
+    assert all(p.read_bytes() == raw for p, raw in protected.items())
+    print(json.dumps({"rescue_digest": "PASS", "released_policy_unchanged": True}))
     print(json.dumps({"legacy_cli": "3.13.2", "rescue_from_engram": "PASS", "media_detached": True}))
 
 
@@ -290,7 +306,7 @@ def prepare_hosted_docker():
 def run_disconnected(extracted):
     """A failed isolation request must never retry in the connected host."""
     subprocess.run(["docker", "run", "--rm", "--network", "none",
-                    "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
+                    "--env", "ENGRAM_DRILL_RESCUE=1", "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
                     "--mount", rf"type=bind,source={extracted},target=C:\kit,readonly",
                     "mcr.microsoft.com/windows/servercore:ltsc2022",
                     "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -311,6 +327,7 @@ def standalone_drill(folder, media, *, disconnected=False):
     del payload
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     if disconnected:
+        stage_legacy_rescue(extracted / "legacy")
         return run_disconnected(extracted)
     env = os.environ.copy()
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
@@ -483,12 +500,17 @@ if __name__ == "__main__":
         if len(sys.argv) != 3:
             raise SystemExit("Supply one reviewed media folder")
         with TemporaryDirectory(prefix="kit-") as temp:
-            rehearse_media(Path(temp).resolve(), Path(sys.argv[2]).resolve())
+            media = Path(sys.argv[2]).resolve()
+            rehearse_media(Path(temp).resolve(), media)
+        if os.environ.get("ENGRAM_DRILL_RESCUE") == "1":
+            with TemporaryDirectory(prefix="rescue-") as temp:
+                rehearse_legacy_rescue(Path(temp).resolve(), media / "python", ROOT / "legacy")
         sys.exit(0)
     with TemporaryDirectory(prefix="fresh-") as temp:
         rehearse_fresh(Path(temp).resolve(), Path(sys.argv[1]).resolve())
     with TemporaryDirectory(prefix="rescue-") as temp:
-        rehearse_legacy_rescue(Path(temp).resolve(), Path(sys.argv[1]).resolve())
+        folder = Path(temp).resolve()
+        rehearse_legacy_rescue(folder, Path(sys.argv[1]).resolve(), stage_legacy_rescue(folder / "legacy"))
     for version, revision in BASELINES.items():
         with TemporaryDirectory(prefix="pack-proof-") as temp:
             rehearse(Path(temp).resolve(), Path(sys.argv[1]).resolve(), version, revision)

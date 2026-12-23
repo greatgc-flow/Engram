@@ -93,6 +93,12 @@ The [Windows run at 010aa34](https://github.com/greatgc-flow/Engram/actions/runs
 
 The tested Windows ZIP has SHA-256 `05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e`. An initial Linux build placed SHA256SUMS first. Explicit case-insensitive member ordering reproduced the Windows digest on Linux. Compare this digest only for this revision of the guide and pack inputs. The outer ZIP is a pilot artifact. The installed client verifies the inner ZIPs against its signed catalog. T104 still requires actual distribution and support reconciliation.
 
+#### Released client in the disconnected Windows guest
+
+The automated disconnected job adds the published 3.13.2 portable ZIP and the independently built rescue ZIP to the read-only mount on the preparation host. The exported five-input drill ZIP stays unchanged. Run the existing `--disconnected` command to include both exercises. The guest must fail if either extra file is missing or its SHA-256 differs. There is no connected retry.
+
+The second exercise starts with a fresh temporary copy of the released client. The harness supplies the launcher and managed Python 3.12 prerequisite. Check the empty pack list and verify both local archives before installation. After moving the extracted rescue folder, run both generated launchers and compare the original signed policy files byte for byte. Require `rescue_digest`, `legacy_cli`, `rescue_from_engram`, `released_policy_unchanged` and the final isolation result in the same job. This covers a missing pack cache. Public delivery of the rescue kit and per-caller reconciliation remain NOT_RUN for T104.
+
 #### Prepare the unsigned transition offline
 
 On Windows, run this from the reviewed development checkout with a new output path outside the checkout. The existing package builder excludes pack ZIPs from the core distribution. Keep the release media separate.
