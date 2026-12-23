@@ -237,7 +237,11 @@ def transition_root(tmp_path):
     source = Path(__file__).resolve().parents[2]
     defaults = root / "defaults/packages"
     shutil.copytree(source / "defaults/packages", defaults)
-    for name in ("defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
+    shutil.copyfile(source.parent / "engram.cmd", root.parent / "engram.cmd")
+    for name in ("dispatch.json", "core/dispatch.bat", "core/dispatcher.py", "core/pack_launch.py",
+                 "core/pack_install.py", "core/pack_cli.py", "core/python_cli.py", "core/apps_cli.py",
+                 "defaults/tool-catalog.v1.json",
+                 "defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
                  "core/bootstrap.bat", "core/python_install.py", "core/python_provider.py",
                  "core/pack_artifact.py", "core/pack_update_catalog.py"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -418,7 +422,7 @@ def test_T097_signed_channels_reject_old_origins_and_divergent_readers(transitio
     shutil.copyfile(Path(__file__).resolve().parents[2] / reader, root / reader)
     fresh, updated = tmp_path / "fresh", tmp_path / "updated"
     for channel in (fresh, updated):
-        shutil.copytree(root, channel / "_sys")
+        shutil.copytree(root.parent, channel)
     with pytest.raises(ValueError, match="distinct"):
         pack_catalog.check_channels(root, fresh, fresh / "_sys")
     with pytest.raises(ValueError, match="ContentFlow"):
@@ -536,13 +540,15 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
 
 
 @pytest.mark.parametrize("channel,name", [
+    ("fresh", "core/pack_launch.py"), ("updated", "dispatch.json"),
+    ("updated", "core/dispatcher.py"), ("fresh", "defaults/tool-catalog.v1.json"),
     ("fresh", "core/bootstrap.bat"), ("updated", "defaults/python-offline-artifacts.json"),
     ("updated", "core/pack_artifact.py"), ("fresh", "defaults/apps.json"),
 ])
 def test_T097_channel_bootstrap_drift(transition_root, tmp_path, channel, name):
     for label in ("fresh", "updated"):
-        shutil.copytree(transition_root, tmp_path / label)
-    (tmp_path / channel / name).write_bytes(b"drift")
+        shutil.copytree(transition_root.parent, tmp_path / label)
+    (tmp_path / channel / "_sys" / name).write_bytes(b"drift")
     with pytest.raises(ValueError, match=channel + ".*" + name):
         pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
 
@@ -557,7 +563,7 @@ def test_T097_reject_old_bootstrap_origin_in_all_copies(transition_root, tmp_pat
         next(r for r in data["records"] if r["id"] == "pandoc")["origin"] = "https://github.com/greatgc-flow/ContentFlow/pandoc.zip"
     _write_json(path, data)
     for label in ("fresh", "updated"):
-        shutil.copytree(transition_root, tmp_path / label)
+        shutil.copytree(transition_root.parent, tmp_path / label)
     with pytest.raises(ValueError, match="bootstrap origin"):
         pack_catalog.check_channels(transition_root, tmp_path / "fresh", tmp_path / "updated")
 
@@ -573,7 +579,7 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     args = ["check-channels", "--root", str(root), "--fresh", str(fresh),
             "--updated", str(updated), "--stage-media", str(output)]
     for target in (fresh, updated):
-        shutil.copytree(root, target)
+        shutil.copytree(root.parent, target)
     with pytest.raises(SystemExit) as exc:
         pack_catalog.main(args)
     assert exc.value.code == 1 and not output.exists()
@@ -587,8 +593,6 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     pack_catalog.build(root, original / "draft.json", original / "manifests")
     pack_catalog.sign(root, key, openssl)
     defaults = root / "defaults"
-    shutil.copyfile(Path(__file__).resolve().parents[2] / "defaults/tool-catalog.v1.json",
-                    defaults / "tool-catalog.v1.json")
     runtimes = json.loads((defaults / "runtimes.json").read_bytes())
     runtimes["runtimes"]["python"]["sha256"] = sha256(b"engine").hexdigest()
     _write_json(defaults / "runtimes.json", runtimes)
@@ -600,7 +604,7 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
         {"version": "3.12.16", "asset_id": 1, "sha256": sha256(b"managed").hexdigest(),
          "size": 7, "support_through": "2099-12-31"}]})
     for target in (fresh, updated):
-        shutil.copytree(root, target, dirs_exist_ok=True)
+        shutil.copytree(root.parent, target, dirs_exist_ok=True)
 
     downloads = []
 
@@ -627,7 +631,7 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     assert pack_catalog.main(args) == 0
     assert len(set(downloads)) == 2
     assert set(pack_catalog.check_media(root, output, clean=True)) == {p for p in output.rglob("*") if p.is_file()}
-    assert not any((tree / "data").exists() for tree in (root, fresh, updated))
+    assert not any((tree / "data").exists() for tree in (root, fresh / "_sys", updated / "_sys"))
     with pytest.raises(SystemExit):
         pack_catalog.main(args)
     assert len(downloads) == 2
@@ -647,3 +651,21 @@ def test_T099_disposable_launcher_rejects_changed_engine(tmp_path):
         drill.prepare_drill_launcher(root, media)
     assert not (root / "env").exists()
     assert not (root / "data").exists()
+
+@pytest.mark.parametrize("damage", ["launcher", "verifier", "history"])
+def test_T097_reject_incomplete_channel_before_download(transition_root, tmp_path, damage):
+    fresh, updated = tmp_path / "fresh", tmp_path / "updated"
+    for channel in (fresh, updated):
+        shutil.copytree(transition_root.parent, channel)
+    if damage == "launcher":
+        (fresh / "engram.cmd").write_bytes(b"changed")
+    elif damage == "verifier":
+        (fresh / "_sys/core/pack-verifier/openssl.exe").write_bytes(b"changed")
+    else:
+        trust = json.loads((transition_root / pack_catalog._TRUST).read_bytes())
+        digest = trust["installed_manifests"][0]["manifest_sha256"]
+        (updated / "_sys/defaults/packages/manifests" / (digest + ".json")).unlink()
+    label = "updated" if damage == "history" else "fresh"
+    with pytest.raises(ValueError, match=f"{label}.*{damage}"):
+        pack_catalog.check_channels(transition_root, fresh, updated, stage_media=tmp_path / "out")
+    assert not (tmp_path / "out").exists()

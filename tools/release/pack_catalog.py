@@ -3,7 +3,7 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -120,7 +120,10 @@ def check_origin(package, version, url):
 
 
 _PINS = "defaults/python-offline-artifacts.json"
-_BOOTSTRAP = ("core/bootstrap.bat", "core/pack_artifact.py", "core/python_install.py",
+_BOOTSTRAP = ("dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
+              "core/pack_launch.py", "core/pack_install.py", "core/pack_cli.py",
+              "core/python_cli.py", "core/apps_cli.py", "defaults/tool-catalog.v1.json",
+              "core/bootstrap.bat", "core/pack_artifact.py", "core/python_install.py",
               "core/python_provider.py", "defaults/runtimes.json", "defaults/apps.json", _PINS)
 
 
@@ -203,11 +206,34 @@ def check_channels(root, fresh, updated, *, stage_media=None):
     reader = "core/pack_update_catalog.py"
     expected = {name: catalog.read_metadata(reference, name, _LIMIT)
                 for name in (_CATALOG, _SIGNATURE, _TRUST, reader, *_BOOTSTRAP)}
-    for label, target in (("fresh", fresh), ("updated", updated)):
+    launcher = catalog.read_metadata(reference.parent, "engram.cmd", _LIMIT)
+    trust = catalog.decode_metadata(expected[_TRUST])
+    for label, target in (("reference", reference), ("fresh", fresh), ("updated", updated)):
+        try:
+            for ref in current.historical.values():
+                pack_installed._release(target, ref)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{label} channel has incomplete pack history") from exc
+        if target == reference:
+            continue
+        try:
+            delivered = catalog.read_metadata(target.parent, "engram.cmd", _LIMIT)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{label} channel launcher is unavailable") from exc
+        catalog._require(delivered == launcher, f"{label} channel launcher differs from reference")
         for name, raw in expected.items():
             part = "reader" if name == reader else name
             catalog._require(catalog.read_metadata(target, name, _LIMIT) == raw,
                              f"{label} channel differs from reference: {part}")
+        # Verify the delivered executable as data. Only the trusted reference runs.
+        try:
+            verifier = catalog._verifier_folder(target, trust["verifier_dependencies"])
+            catalog._require(catalog._ordinary(verifier), "expected an ordinary verifier")
+            with verifier.open("rb") as stream:
+                digest = file_digest(stream, "sha256").hexdigest()
+            catalog._require(digest == trust["verifier_sha256"], "unexpected executable digest")
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{label} channel verifier differs from reference") from exc
         for ref in current.candidates.values():
             pack_installed._release(target, ref)
 
