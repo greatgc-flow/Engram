@@ -25,7 +25,7 @@ def probe(args, root):
     if len(wheel_files) != 197:
         raise RuntimeError("Expected the pinned set of 197 Windows wheels.")
     if hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest() != (
-            "64d9f4a1136c24f080054ba026b9a6fd337c011f3e1ff94620542ece0312450c"):
+            "1fc8c5af2215bd48b633e2f59f00e56229a5b20e1c98ef7b030d39f10f028bae"):
         raise RuntimeError("Unexpected Hindsight lock bytes.")
 
     baseline = footprint()

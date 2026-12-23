@@ -22,7 +22,7 @@ class PackageBoundaries(unittest.TestCase):
         from ai.engram_ai import hindsight
         self.assertIn(f"hindsight-api-slim=={hindsight._VERSION} --hash=sha256:", lock.read_text())
         self.assertEqual(hashlib.sha256(lock.read_bytes()).hexdigest(),
-                         "64d9f4a1136c24f080054ba026b9a6fd337c011f3e1ff94620542ece0312450c")
+                         "1fc8c5af2215bd48b633e2f59f00e56229a5b20e1c98ef7b030d39f10f028bae")
 
     def test_ai_entrypoint_refuses_unqualified_runtime_before_vendor_import(self):
         for args in (["hindsight", "check-dependencies"], ["hindsight-dependencies"]):
