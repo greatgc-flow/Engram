@@ -397,3 +397,32 @@ def test_archive_verifier_reads_gzip_from_read_write_named_snapshot(tmp_path, mo
     monkeypatch.setattr(python_artifact.tempfile, "TemporaryFile", named_snapshot)
     assert python_artifact.verify_cached(path, artifact, artifact.identity())["regular_files"] == 7
     assert path.read_bytes() == data
+
+
+@pytest.mark.parametrize("codes", [(503, 200), (502, 504), (403,), (404,), (429,), (503,)])
+def test_publisher_http_status_and_single_transient_retry(monkeypatch, codes):
+    from unittest.mock import MagicMock
+    from urllib.error import HTTPError
+    from core import python_provider as provider
+
+    url = API + "/latest"
+    response = MagicMock(status=200)
+    response.__enter__.return_value = response
+    response.geturl.return_value = url
+    response.read.return_value = b'{"id": 42}'
+    opener = MagicMock()
+    headers = {"Retry-After": "60"} if codes == (503,) else {}
+    opener.open.side_effect = [
+        response if code == 200 else HTTPError(url, code, "private detail", headers, None)
+        for code in codes
+    ]
+    monkeypatch.setattr(provider, "install_urllib_platform_trust", lambda: None)
+    monkeypatch.setattr(provider.urllib.request, "build_opener", lambda *args: opener)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    if codes[-1] == 200:
+        assert provider._read_api(url) == {"id": 42}
+    else:
+        with pytest.raises(provider.ProviderError, match=f"HTTP {codes[-1]}") as failed:
+            provider._read_api(url)
+        assert "private detail" not in str(failed.value)
+    assert opener.open.call_count == len(codes)
