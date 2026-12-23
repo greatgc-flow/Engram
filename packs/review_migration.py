@@ -58,17 +58,18 @@ def compare_history(source, restored):
     }
 
 
-def backup_matches(backup, digest):
-    if backup is None or backup.is_symlink() or not backup.is_file() or not backup.stat().st_size:
+def file_matches(path, digest):
+    if path is None or path.is_symlink() or not path.is_file() or not path.stat().st_size:
         return False
-    with backup.open("rb") as stream:
+    with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest() == digest
 
 
-def private_restore(receipt, backup):
+def private_restore(receipt, backup, retrieval):
     """Check the transferred bytes locally. Host labels are operator-assigned aliases."""
     source, target = (receipt.get(key) for key in ("source_host", "target_host"))
     digest = receipt.get("backup_sha256")
+    expected = receipt.get("expected_retrieval_sha256")
     return (
         all(isinstance(label, str) and label.strip() for label in (source, target))
         and source.strip().casefold() != target.strip().casefold()
@@ -76,7 +77,9 @@ def private_restore(receipt, backup):
         and receipt.get("verified_sha256") == digest
         and receipt.get("original_detached") is True
         and receipt.get("inference") == receipt.get("retrieval") == "PASS"
-        and backup_matches(backup, digest)
+        and expected != digest
+        and file_matches(retrieval, expected)
+        and file_matches(backup, digest)
     )
 
 
@@ -108,7 +111,7 @@ def release_matches(receipt, digest):
     return gate != "downstream" or downstream(receipt)
 
 
-def matches(path, expected, identity, backup, release_digest):
+def matches(path, expected, identity, backup, retrieval, release_digest):
     if not expected or path.is_symlink() or not path.is_file():
         return False
     try:
@@ -123,7 +126,7 @@ def matches(path, expected, identity, backup, release_digest):
             and release_matches(receipt, release_digest)
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
-                 or private_restore(receipt, backup))
+                 or private_restore(receipt, backup, retrieval))
             and isinstance(receipt.get("reference"), str)
             and bool(receipt["reference"].strip())
         )
@@ -131,7 +134,7 @@ def matches(path, expected, identity, backup, release_digest):
         return False
 
 
-def review(path, backup=None):
+def review(path, backup=None, retrieval=None):
     doc = json.loads(path.read_bytes())
     identity = {k: doc[k] for k in ("source", "revision")}
     if not isinstance(identity["source"], str) or not identity["source"].strip() or not re.fullmatch("[a-f0-9]{40}", identity["revision"]):
@@ -139,7 +142,7 @@ def review(path, backup=None):
     evidence = doc.get("evidence", {})
     missing = [
         key for key in GATES
-        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup,
+        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup, retrieval,
                        doc.get("release_sha256"))
     ]
     # Never echo local paths, private identities or the contents of observations.
@@ -156,15 +159,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packet", type=Path, nargs="?")
     parser.add_argument("--backup", type=Path, help="Local transferred backup for a private packet")
+    parser.add_argument("--retrieval", type=Path, help="Local result exported from the restored data")
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
     args = parser.parse_args()
-    if bool(args.packet) == bool(args.compare_history) or (args.backup and not args.packet):
+    if bool(args.packet) == bool(args.compare_history) or ((args.backup or args.retrieval) and not args.packet):
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
         if args.compare_history:
             print(json.dumps(compare_history(*args.compare_history)))
         else:
-            print(json.dumps(review(args.packet, args.backup)))
+            print(json.dumps(review(args.packet, args.backup, args.retrieval)))
     except subprocess.CalledProcessError:
         parser.exit(1, "Git history verification failed. HOLD.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

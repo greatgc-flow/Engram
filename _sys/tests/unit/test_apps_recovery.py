@@ -305,23 +305,34 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
     payload = b"local test backup"
     backup.write_bytes(payload)
     digest = hashlib.sha256(payload).hexdigest()
-    proof = dict(source_host="alpha", target_host="beta", backup_sha256=digest,
+    answer = tmp_path / "private-result"
+    expected = b"stable-record-id"
+    answer.write_bytes(expected)
+    expected_digest = hashlib.sha256(expected).hexdigest()
+    proof = dict(expected_retrieval_sha256=expected_digest, source_host="alpha", target_host="beta", backup_sha256=digest,
                  verified_sha256=digest, original_detached=True, inference="PASS", retrieval="PASS")
     for change in ({"target_host": "alpha"}, {"original_detached": False}, {"inference": "NOT_RUN"},
-                   {"retrieval": "FAIL"}, {"verified_sha256": "d" * 64}):
+                   {"retrieval": "FAIL"}, {"verified_sha256": "d" * 64}, {"expected_retrieval_sha256": None}):
         record("restore", **(proof | change))
-        assert review(packet, backup)["retirement"] == "HOLD"
+        assert review(packet, backup, answer)["retirement"] == "HOLD"
     record("restore", **proof)
     assert review(packet)["missing"] == ["restore"]
-    backup.write_bytes(b"different copy")
     assert review(packet, backup)["missing"] == ["restore"]
+    answer.write_bytes(b"wrong-record-id")
+    assert review(packet, backup, answer)["missing"] == ["restore"]
+    answer.write_bytes(expected)
+    record("restore", **(proof | {"expected_retrieval_sha256": digest}))
+    assert review(packet, backup, backup)["missing"] == ["restore"]
+    record("restore", **proof)
+    backup.write_bytes(b"different copy")
+    assert review(packet, backup, answer)["missing"] == ["restore"]
     backup.write_bytes(payload)
     checked = subprocess.run(
         [sys.executable, "-I", str(ROOT / "packs/review_migration.py"), str(packet),
-         "--backup", str(backup)], capture_output=True, text=True, timeout=30, check=True,
+         "--backup", str(backup), "--retrieval", str(answer)], capture_output=True, text=True, timeout=30, check=True,
     )
-    assert backup.name not in checked.stdout + checked.stderr
-    assert digest not in checked.stdout + checked.stderr
+    for private in (backup.name, digest, answer.name, expected.decode(), expected_digest):
+        assert private not in checked.stdout + checked.stderr
     result = json.loads(checked.stdout)
     assert result["retirement"] == "ARCHIVE_CANDIDATE"
     assert all(value not in json.dumps(result) for value in ("alpha", "beta", "private-fixture", "local-only"))
