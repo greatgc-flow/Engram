@@ -146,6 +146,42 @@ def test_T094_reject_unlisted_export(tmp_path, extra):
     assert not out.exists() and archive.exists()
 
 
+def release_fields(gate):
+    fields = {}
+    if gate in ("released_clients", "downstream", "support_window"):
+        fields["release_sha256"] = "b" * 64
+    if gate == "released_clients":
+        fields.update(guide_reference="fixture", original_blocked=True, empty_cache=True)
+    if gate == "downstream":
+        fields.update(supported_callers=[], verified_routes={})
+    return fields
+
+
+def test_T104_reject_mixed_release_evidence(tmp_path):
+    from packs.review_migration import review
+
+    packet = tmp_path / "packet.json"
+    identity = dict(source="contentflow", revision="a" * 40)
+    for gate in ("released_clients", "downstream", "support_window"):
+        proof = dict(identity, gate=gate, result="PASS", reference="fixture", **release_fields(gate))
+
+        def accepted(**change):
+            raw = json.dumps(proof | change).encode()
+            (tmp_path / gate).write_bytes(raw)
+            packet.write_text(json.dumps(dict(identity, release_sha256="b" * 64,
+                                              evidence={gate: hashlib.sha256(raw).hexdigest()})))
+            result = review(packet)
+            assert "b" * 64 not in json.dumps(result)
+            return gate not in result["missing"]
+
+        assert accepted()
+        assert not accepted(release_sha256="c" * 64)
+        if gate == "released_clients":
+            assert not accepted(guide_reference="")
+            assert not accepted(original_blocked=False)
+            assert not accepted(empty_cache=False)
+
+
 def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path):
     from packs.review_migration import review
 
@@ -154,12 +190,12 @@ def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path):
     packet = tmp_path / "packet.json"
 
     def missing(routes):
-        receipt = dict(identity, gate="downstream", result="PASS", reference="local-inventory",
+        receipt = dict(identity, gate="downstream", release_sha256="b" * 64, result="PASS", reference="local-inventory",
                        supported_callers=["interactive", "scheduled"], verified_routes=routes)
         raw = json.dumps(receipt).encode()
         (tmp_path / "downstream").write_bytes(raw)
         evidence = {"downstream": hashlib.sha256(raw).hexdigest()}
-        packet.write_text(json.dumps(dict(identity, evidence=evidence)), encoding="utf-8")
+        packet.write_text(json.dumps(dict(identity, release_sha256="b" * 64, evidence=evidence)), encoding="utf-8")
         result = review(packet)
         assert "scheduled" not in json.dumps(result)
         return "downstream" in result["missing"]
@@ -188,11 +224,11 @@ def test_T087_T095_T096_migration_evidence(tmp_path):
                                 capture_output=True, text=True, check=True)
         return json.loads(result.stdout)
 
-    doc = {"source": source, "revision": "a" * 40, "evidence": {}, "outside_writes": ["profile"]}
+    doc = {"source": source, "revision": "a" * 40, "release_sha256": "b" * 64, "evidence": {}, "outside_writes": ["profile"]}
     assert check()["portable"] == "CONDITIONAL"
     assert check()["retirement"] == "HOLD"
     for key in gates:
-        fields = dict(supported_callers=[], verified_routes={}) if key == "downstream" else {}
+        fields = release_fields(key)
         raw = json.dumps({"source": source, "revision": doc["revision"], "gate": key,
                           "result": "PASS", "reference": "fixture", **fields}).encode()
         (tmp_path / key).write_bytes(raw)
@@ -260,10 +296,10 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
         raw = json.dumps(dict(identity, gate=gate, result="PASS", reference="local-only", **fields)).encode()
         (tmp_path / gate).write_bytes(raw)
         evidence[gate] = hashlib.sha256(raw).hexdigest()
-        packet.write_text(json.dumps(dict(identity, evidence=evidence)), encoding="utf-8")
+        packet.write_text(json.dumps(dict(identity, release_sha256="b" * 64, evidence=evidence)), encoding="utf-8")
 
     for gate in GATES:
-        record(gate, **(dict(supported_callers=[], verified_routes={}) if gate == "downstream" else {}))
+        record(gate, **release_fields(gate))
     assert review(packet)["missing"] == ["restore"]
     backup = tmp_path / "private-copy"
     payload = b"local test backup"

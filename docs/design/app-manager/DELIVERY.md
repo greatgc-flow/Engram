@@ -191,6 +191,8 @@ On the independent private host run `python -I packs/review_migration.py PATH/pa
 
 For private recovery use an opaque source alias distinct from the two public source names. The `restore` receipt also requires different nonempty `source_host` and `target_host` aliases, matching lowercase `backup_sha256` and `verified_sha256` for the transferred backup, boolean `original_detached` set to true and both `inference` and `retrieval` equal to `PASS`. Keep raw probe output, queries, host identities and evidence outside this repository. Do not populate a result from a fixture. Only the public names ContentFlow and portakit (case insensitive) use the general restore receipt.
 
+Record the lowercase SHA-256 of the released replacement artifact as `release_sha256` in the packet and in its `released_clients`, `downstream` and `support_window` receipts. Keep the original source commit in `revision`. For a different release, reassess these three gates together. The `released_clients` receipt must also include a nonempty `guide_reference` for the distributed procedure, `original_blocked: true` and `empty_cache: true`. Record these only after observing a successful recovery without the old source or previously saved downloads. The checker cannot independently confirm publication or the operator's observations.
+
 For each source, list the inventoried caller aliases in the `downstream` receipt. Supply one verified replacement route per alias. For example, the additional fields for one caller are
 
 ```json

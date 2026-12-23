@@ -94,7 +94,21 @@ def downstream(receipt):
     )
 
 
-def matches(path, expected, identity, backup):
+def release_matches(receipt, digest):
+    gate = receipt["gate"]
+    if gate not in ("released_clients", "downstream", "support_window"):
+        return True
+    if not (isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
+            and receipt.get("release_sha256") == digest):
+        return False
+    if gate == "released_clients":
+        guide = receipt.get("guide_reference")
+        return (isinstance(guide, str) and bool(guide.strip())
+                and receipt.get("original_blocked") is True and receipt.get("empty_cache") is True)
+    return gate != "downstream" or downstream(receipt)
+
+
+def matches(path, expected, identity, backup, release_digest):
     if not expected or path.is_symlink() or not path.is_file():
         return False
     try:
@@ -106,7 +120,7 @@ def matches(path, expected, identity, backup):
             isinstance(receipt, dict)
             and all(receipt.get(k) == v for k, v in identity.items())
             and receipt.get("result") == "PASS"
-            and (identity["gate"] != "downstream" or downstream(receipt))
+            and release_matches(receipt, release_digest)
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
                  or private_restore(receipt, backup))
@@ -125,7 +139,8 @@ def review(path, backup=None):
     evidence = doc.get("evidence", {})
     missing = [
         key for key in GATES
-        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup)
+        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup,
+                       doc.get("release_sha256"))
     ]
     # Never echo local paths, private identities or the contents of observations.
     outside = doc.get("outside_writes")
