@@ -10,7 +10,7 @@ from core import env_lock, env_ops, provisioner
 PACKAGES = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex"}
 TOOLS = ("exiftool", *PACKAGES, "agy")
 AGY = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json"
-EXIF = "https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows"
+EXIF = "https://exiftool.org/checksums.txt"
 
 
 def fetch(url):

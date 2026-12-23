@@ -236,14 +236,14 @@
             ]
         },
         "exiftool": {
-            "version": "13.69",
-            "url": "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/exiftool-13.69_64.zip",
-            "sha256": "a56dd5850b8f6f276360a5eb3bb624cf332395e268b6834610bfac95a2e543eb",
+            "version": "13.70",
+            "url": "https://downloads.sourceforge.net/project/exiftool/exiftool-13.70_64.zip",
+            "sha256": "e57d6ad01bbfe958f42fecdf9d5ff9aaa8ab6307910fc7a9fef0a34454fabd77",
             "type": "zip",
             "bin": "ExifTool.exe",
             "install_mechanism": "zip_tool",
             "archive_layout": "preserve_tree",
-            "strip_components": 0,
+            "strip_components": 1,
             "required_paths": [
                 "exiftool_files"
             ],

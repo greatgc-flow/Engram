@@ -964,6 +964,7 @@ class TestNpmPeerCanaryAndRetry:
         assert res["status"] == "success"
 
     def test_canary_direct_binary_claude_bypasses_cmd_exe(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         sys_dir, _ = self._base_setup(tmp_path, canary={"argv": ["claude.cmd", "--version"], "expect_regex": "2\\.1\\.206"})
         npm_global = sys_dir / "env" / "nodejs" / "npm-global"
         real_exe = npm_global / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
@@ -993,6 +994,7 @@ class TestNpmPeerCanaryAndRetry:
         assert recorded_canary["shell"] is False
 
     def test_canary_direct_binary_codex_bypasses_cmd_exe(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         catalog_entry = {
             "tool_id": "codex",
             "enabled": True,
@@ -1046,6 +1048,7 @@ class TestNpmPeerCanaryAndRetry:
         assert recorded_canary["shell"] is False
 
     def test_canary_direct_binary_fallback_when_underlying_missing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         sys_dir, _ = self._base_setup(tmp_path, canary={"argv": ["claude.cmd", "--version"], "expect_regex": "2\\.1\\.206"})
         npm_global = sys_dir / "env" / "nodejs" / "npm-global"
 
@@ -1071,7 +1074,8 @@ class TestNpmPeerCanaryAndRetry:
         assert recorded_canary["argv"] == ["claude.cmd", "--version"]
         assert recorded_canary["shell"] is True
 
-    def test_resolve_canary_direct_binary_unit(self, tmp_path):
+    def test_resolve_canary_direct_binary_unit(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         target = tmp_path / "claude.cmd"
         target.write_text("@echo off\n", encoding="utf-8")
 
@@ -1433,3 +1437,40 @@ class TestShippedCanaryPatterns:
         import re
         tools = json.loads((SYS_DIR / "defaults" / "runtimes.json").read_text(encoding="utf-8"))["tools"]
         assert re.search(tools[name]["canary"]["expect_regex"], self.SAMPLES[name])
+
+
+def test_official_exiftool_archive_keeps_runtime_and_command(tmp_path, monkeypatch):
+    import hashlib
+    import shutil
+
+    cfg = json.loads((SYS_DIR / "defaults/runtimes.json").read_bytes())["tools"]["exiftool"]
+    archive = tmp_path / "vendor.zip"
+    prefix = f"exiftool-{cfg['version']}_64/"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(prefix + "exiftool(-k).exe", b"launcher")
+        z.writestr(prefix + "exiftool_files/perl.exe", b"runtime")
+    cfg["sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    system = _make_sys_dir(tmp_path, {"exiftool": cfg})
+    monkeypatch.setattr(pv, "_secure_download", lambda url, path: shutil.copyfile(archive, path))
+    monkeypatch.setattr(pv, "_run_canary", lambda folder, canary: (
+        (folder / canary["argv"][0]).is_file(), "fixture"))
+    result = pv.ensure_tool("exiftool", sys_dir=system)
+    assert result["status"] == "success", result
+    installed = system / "tools/exiftool"
+    assert (installed / "ExifTool.exe").read_bytes() == b"launcher"
+    assert (installed / "exiftool_files/perl.exe").read_bytes() == b"runtime"
+
+
+def test_exiftool_mirror_preserves_exact_https_asset():
+    from urllib.request import Request
+    from urllib.error import URLError
+
+    asset = "/project/exiftool/exiftool-13.70_64.zip"
+    request = Request("https://downloads.sourceforge.net" + asset)
+    handler = pv._SameHostRedirectHandler()
+    mirror = "https://example.dl.sourceforge.net" + asset
+    assert handler.redirect_request(request, None, 302, "", {}, mirror).full_url == mirror
+    for other in (mirror + ".exe", mirror.replace("https:", "http:"),
+                  mirror.replace(".dl.sourceforge.net", ".dl.sourceforge.net.invalid")):
+        with pytest.raises(URLError):
+            handler.redirect_request(request, None, 302, "", {}, other)

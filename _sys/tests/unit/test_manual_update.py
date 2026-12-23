@@ -124,8 +124,8 @@ def test_vendor_metadata(monkeypatch, name, metadata, expected):
 
 def test_unreviewed_archive_refused(sandbox, monkeypatch):
     root, state = sandbox
-    state["exiftool"] = "13.69"
-    monkeypatch.setattr(manual, "latest", lambda name: "13.70")
+    state["exiftool"] = "13.70"
+    monkeypatch.setattr(manual, "latest", lambda name: "13.71")
     assert run("--manual", "--only", "exiftool", "--yes") == "failed"
     assert not (root / "runtimes.json").exists()
 

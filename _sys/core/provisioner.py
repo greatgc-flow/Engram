@@ -400,9 +400,15 @@ class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
     narrow allowlist for verified CDNs (see _RELEASE_CDN_ALLOWLIST)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        orig_host = urlparse(req.full_url).netloc
-        new_host = urlparse(newurl).netloc
-        if orig_host != new_host and new_host not in _RELEASE_CDN_ALLOWLIST.get(orig_host, frozenset()):
+        source, target = urlparse(req.full_url), urlparse(newurl)
+        orig_host, new_host = source.netloc, target.netloc
+        if orig_host == "downloads.sourceforge.net" or orig_host.endswith(".dl.sourceforge.net"):
+            if not (source.scheme == target.scheme == "https"
+                    and re.fullmatch(r"/project/exiftool/exiftool-[0-9]+[.][0-9]+_64[.]zip", source.path)
+                    and target.path == source.path and not target.params
+                    and re.fullmatch(r"[a-zA-Z0-9-]+[.]dl[.]sourceforge[.]net", new_host)):
+                raise urllib.error.URLError("Unexpected ExifTool mirror or asset.")
+        elif orig_host != new_host and new_host not in _RELEASE_CDN_ALLOWLIST.get(orig_host, frozenset()):
             raise urllib.error.URLError("Cross-host redirect rejected by governance gate.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -432,7 +438,8 @@ def _secure_download(url: str, dest_path: Path) -> dict:
             raise urllib.error.URLError(f"File URL does not match ENGRAM_UPDATE_CANDIDATE_ZIP: {file_path} vs {cand_path}")
 
     opener = urllib.request.build_opener(_SameHostRedirectHandler())
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    headers = {} if parsed.netloc == "downloads.sourceforge.net" else {"User-Agent": "Mozilla/5.0"}
+    req = urllib.request.Request(url, headers=headers)
     with opener.open(req) as response, open(dest_path, "wb") as f:
         shutil.copyfileobj(response, f)
         f.flush()
@@ -761,6 +768,8 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             elif layout == "preserve_tree":
                 strip = int(cfg.get("strip_components", 0))
                 _copy_preserve_tree(extract_tmp, tmp_dir, strip)
+                if name == "exiftool" and (tmp_dir / "exiftool(-k).exe").is_file():
+                    (tmp_dir / "exiftool(-k).exe").rename(tmp_dir / "ExifTool.exe")
             else:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 return {"status": "error", "detail": f"Unknown archive_layout {layout!r}"}
