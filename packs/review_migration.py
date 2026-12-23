@@ -44,18 +44,24 @@ def history(repo):
     return head, refs, count
 
 
-def compare_history(source, restored):
+def compare_history(source, restored, advertised_refs=None):
     if source.samefile(restored) or (source / "objects").samefile(restored / "objects"):
         raise ValueError("Require a separate restore")
     head, refs, count = history(source)
     if (head, refs, count) != history(restored):
         raise ValueError("History mismatch")
-    return {
+    result = {
         "git_history": "PASS", "commits": count, "retirement": "HOLD",
         "branches": sum(r.startswith(b"refs/heads/") for r in refs),
         "tags": sum(r.startswith(b"refs/tags/") for r in refs),
         "pull_heads": sum(r.startswith(b"refs/pull/") for r in refs),
     }
+    if advertised_refs is not None:
+        rows = advertised_refs.read_bytes().splitlines()
+        if sorted(rows) != sorted(oid + b"\t" + ref for ref, oid in refs.items()):
+            raise ValueError("Advertised history mismatch")
+        result["advertised_refs"] = "PASS"
+    return result
 
 
 def file_matches(path, digest):
@@ -161,12 +167,15 @@ if __name__ == "__main__":
     parser.add_argument("--backup", type=Path, help="Local transferred backup for a private packet")
     parser.add_argument("--retrieval", type=Path, help="Local result exported from the restored data")
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
+    parser.add_argument("--advertised-refs", type=Path, help="Filtered git ls-remote --refs output")
     args = parser.parse_args()
+    if args.advertised_refs and not args.compare_history:
+        parser.error("--advertised-refs requires --compare-history")
     if bool(args.packet) == bool(args.compare_history) or ((args.backup or args.retrieval) and not args.packet):
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
         if args.compare_history:
-            print(json.dumps(compare_history(*args.compare_history)))
+            print(json.dumps(compare_history(*args.compare_history, advertised_refs=args.advertised_refs)))
         else:
             print(json.dumps(review(args.packet, args.backup, args.retrieval)))
     except subprocess.CalledProcessError:

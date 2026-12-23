@@ -174,18 +174,18 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 | PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
-### Git history replay on 2026-12-22
+### Git history replay on 2026-12-23
 
-For each public source, start with a fresh bare clone. Fetch PR heads with `git -C SOURCE fetch origin "+refs/pull/*/head:refs/pull/*/head"`. Compare the local object IDs and ref names against the remote's advertised heads, tags (excluding peeled entries) and PR heads. Repeat that inventory immediately before any retirement review.
+For each public source, start with a fresh bare clone. Fetch PR heads with `git -C SOURCE fetch origin "+refs/pull/*/head:refs/pull/*/head"`. From a separate directory in cmd.exe, capture the advertised inventory with `git -C SOURCE ls-remote --refs origin "refs/heads/*" "refs/tags/*" "refs/pull/*/head" > advertised.txt`. Check the command succeeded and keep this file outside Git. Repeat that inventory immediately before any retirement review.
 
-Run `git clone --mirror --no-local SOURCE RESTORED` into a fresh temporary directory. Run `python packs/review_migration.py --compare-history SOURCE RESTORED` locally. Both full object checks, default branches, selected refs and reachable commit counts matched. Synthetic PR merges are excluded.
+Run `git clone --mirror --no-local SOURCE RESTORED` into a fresh temporary directory. Run `python -I packs/review_migration.py --compare-history SOURCE RESTORED --advertised-refs advertised.txt` locally. Both full object checks passed. Default branches, selected refs and reachable commit counts matched. A fresh remote inventory matched all 23 ContentFlow and 151 PortaKit refs. Synthetic PR merges are excluded.
 
 | Public source | Branches | Tags | PR heads | Reachable commits | Additional commits from PR heads |
 |---|---:|---:|---:|---:|---:|
 | ContentFlow | 1 | 4 | 18 | 132 | 0 |
 | PortaKit | 1 | 9 | 141 | 966 | 756 |
 
-The comparison cannot detect refs missing from both inputs. Keep retirement on HOLD. Temporary Git copies leave durable retention, LFS payloads, release assets, conversations and CI records unverified. PortaKit issues 25, 27 and 36 remain open.
+Require both `git_history` and `advertised_refs` to pass. Omitting the inventory only compares local repositories and misses refs absent from both. The inventory covers refs visible to the operator at capture time. Keep retirement on HOLD. Temporary Git copies leave durable retention, LFS payloads, release assets, conversations and CI records unverified. PortaKit issues 25, 27 and 36 remain open.
 
 Before transfer, run a known query and record the lowercase SHA-256 of its deterministic result in the private `restore` receipt as `expected_retrieval_sha256`. Use a stable record ID or body exported in a fixed encoding and line ending. Exclude scores, timestamps and generated prose. Keep the reference on the source side. On the independent host disconnect original storage, restore the backup, observe local inference and export a fresh result for the same query in the same format.
 

@@ -366,10 +366,10 @@ def test_history_comparison_includes_unmerged_pulls(tmp_path):
              "-c", "user.email=fixture@example.invalid", *args], text=True,
         ).strip()
 
-    def compare(other):
+    def compare(other, *options):
         result = subprocess.run(
             [sys.executable, "-I", str(ROOT / "packs/review_migration.py"),
-             "--compare-history", str(source), str(other)],
+             "--compare-history", str(source), str(other), *options],
             capture_output=True, text=True, timeout=30,
         )
         assert source.name not in result.stdout + result.stderr
@@ -389,6 +389,18 @@ def test_history_comparison_includes_unmerged_pulls(tmp_path):
         "git_history": "PASS", "branches": 1, "tags": 1, "pull_heads": 1,
         "commits": 2, "retirement": "HOLD",
     }
+    inventory = tmp_path / "private-refs"
+    rows = git(tmp_path, "ls-remote", "--refs", str(source), "refs/heads/*", "refs/tags/*", "refs/pull/*/head")
+    inventory.write_text(rows, encoding="utf-8")
+    verified = compare(copy, "--advertised-refs", str(inventory))
+    assert verified.returncode == 0
+    assert json.loads(verified.stdout)["advertised_refs"] == "PASS"
+    # Both local copies omit an advertised PR head.
+    inventory.write_text(rows + f"\n{tip}\trefs/pull/8/head\n", encoding="utf-8")
+    incomplete = compare(copy, "--advertised-refs", str(inventory))
+    assert incomplete.returncode == 1 and "HOLD" in incomplete.stderr
+    for private in (inventory.name, tip, "refs/pull/8/head"):
+        assert private not in incomplete.stdout + incomplete.stderr
     assert compare(source).returncode == 1
     assert compare(tmp_path / "missing").returncode == 1
     git(copy, "update-ref", "-d", "refs/pull/7/head")
