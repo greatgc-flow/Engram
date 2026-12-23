@@ -126,7 +126,7 @@ _BOOTSTRAP = ("core/version.json", "core/core_update_helper.ps1", "core/pack_ins
               "dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
               "core/pack_launch.py", "core/pack_install.py", "core/pack_cli.py",
               "core/python_cli.py", "core/apps_cli.py", "defaults/tool-catalog.v1.json",
-              "core/bootstrap.bat", "core/pack_artifact.py", "core/python_install.py",
+              "core/bootstrap.bat", "core/bootstrap_pip.py", "core/pack_artifact.py", "core/python_install.py",
               "core/python_provider.py", "defaults/runtimes.json", "defaults/apps.json", _PINS)
 
 

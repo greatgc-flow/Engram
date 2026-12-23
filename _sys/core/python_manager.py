@@ -11,14 +11,11 @@ from pathlib import Path
 from typing import Callable
 
 from core.baseline_packages import BASELINE_PACKAGES
+from core.bootstrap_pip import GET_PIP_SHA256
 from core import backups, env_manifest, env_ops, provisioner, venv_manager, venv_repair
 
 Runner = Callable[[list[str], float], tuple[int, str]]
 Downloader = Callable[[str, Path], None]
-
-
-# PyPA bootstrap reviewed 2026-12-22. Pin automatic recovery downloads only.
-GET_PIP_SHA256 = "5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f"
 
 
 def _restore_bootstrap(script: Path, offline: bool, downloader: Downloader) -> None:

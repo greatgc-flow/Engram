@@ -188,10 +188,6 @@ if not exist "!PY_EXE!" (
         powershell -NoProfile -Command "(Get-Content '%%f') -replace '#import site', 'import site' | Set-Content '%%f'"
     )
 
-    REM Install pip
-    echo [i] Installing pip from !GET_PIP_URL!...
-    curl -L "!GET_PIP_URL!" -o "!SYS_DIR!\data\setup-files\get-pip.py"
-    "!PY_EXE!" "!SYS_DIR!\data\setup-files\get-pip.py" --no-warn-script-location
 )
 
 :: Verify the bootstrap postcondition before the Python dispatcher is invoked.
@@ -203,6 +199,10 @@ if /i not "!_INSTALLED_PY_VER!"=="!PY_VER!" (
     echo         Declared : !PY_VER!
     exit /b 1
 )
+
+:: Retry pip even when an earlier setup already extracted python.exe.
+"!PY_EXE!" -I "!SYS_DIR!\core\bootstrap_pip.py" "!GET_PIP_URL!"
+if errorlevel 1 exit /b 1
 
 echo [OK] Python is ready. Handing over to dispatcher...
 call "!SYS_DIR!\core\dispatch.bat" install %* || (echo [FATAL] Setup failed. & pause & exit /b 1)

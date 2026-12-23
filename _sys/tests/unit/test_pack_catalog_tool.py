@@ -242,7 +242,7 @@ def transition_root(tmp_path):
                  "core/pack_install.py", "core/pack_cli.py", "core/python_cli.py", "core/apps_cli.py",
                  "defaults/tool-catalog.v1.json",
                  "defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
-                 "core/bootstrap.bat", "core/python_install.py", "core/python_provider.py",
+                 "core/bootstrap.bat", "core/bootstrap_pip.py", "core/python_install.py", "core/python_provider.py",
                  "core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
                  "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
                  "defaults/requirements-runtime.txt",
@@ -563,6 +563,7 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
     ("fresh", "defaults/requirements-runtime.txt"),
     ("fresh", "core/pack_launch.py"), ("updated", "dispatch.json"),
     ("updated", "core/dispatcher.py"), ("fresh", "defaults/tool-catalog.v1.json"),
+    ("fresh", "core/bootstrap_pip.py"),
     ("fresh", "core/bootstrap.bat"), ("updated", "defaults/python-offline-artifacts.json"),
     ("updated", "core/pack_artifact.py"), ("fresh", "defaults/apps.json"),
 ])
