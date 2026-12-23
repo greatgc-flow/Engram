@@ -284,7 +284,15 @@ def check_media(root, media, *, clean=False):
         launcher = media / "python" / f"python-{version}-embed-amd64.zip"
         converter = media / "pandoc.zip"
         required.extend([launcher, converter])
-    missing = [str(p.relative_to(media)) for p in required if not p.is_file()]
+    missing = []
+    for path in required:
+        relative = path.relative_to(media).as_posix()
+        try:
+            _plain(media, relative)
+        except ValueError as exc:
+            raise ValueError(f"linked media input: {relative}") from exc
+        if not path.is_file():
+            missing.append(relative)
     catalog._require(not missing, "missing media: " + ", ".join(missing))
     if clean:
         catalog._require(apps_artifact.hashed(launcher) == engine["sha256"], f"invalid {launcher.name}")

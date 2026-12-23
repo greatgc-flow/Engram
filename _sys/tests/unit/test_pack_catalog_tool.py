@@ -341,6 +341,17 @@ def test_T099_check_media_before_install(transition_root, tmp_path, capsys):
     assert pack_catalog.main(args) == 0
     assert not (transition_root / "data").exists()
 
+    # Valid bytes still depend on the old cache if the directory is linked.
+    cache = tmp_path / "original cache"
+    archive.parent.rename(cache)
+    if os.name == "nt":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", archive.parent, cache], check=True)
+    else:
+        archive.parent.symlink_to(cache, target_is_directory=True)
+    assert archive.read_bytes() == runtime
+    refused("linked media", "python")
+    assert (cache / archive.name).read_bytes() == runtime
+
 
 def test_T097_bridge_reader_requires_both_new_origins(transition_root, tmp_path):
     from tools.feasibility.windows_pack_recovery import check_reader
