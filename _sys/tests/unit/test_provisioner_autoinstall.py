@@ -1474,3 +1474,31 @@ def test_exiftool_mirror_preserves_exact_https_asset():
                   mirror.replace(".dl.sourceforge.net", ".dl.sourceforge.net.invalid")):
         with pytest.raises(URLError):
             handler.redirect_request(request, None, 302, "", {}, other)
+
+
+@pytest.mark.parametrize("status,recovers", [(503, True), (503, False), (403, False)])
+def test_download_retries_one_transient_http_failure_before_writing(tmp_path, monkeypatch, status, recovers):
+    from io import BytesIO
+    from unittest.mock import Mock
+    from urllib.error import HTTPError
+
+    url = "https://downloads.sourceforge.net/project/exiftool/exiftool-13.70_64.zip"
+    target = tmp_path / "tool.zip"
+    target.write_bytes(b"previous")
+    response = BytesIO(b"verified later")
+    response.headers = {"Content-Length": "14"}
+    opener = Mock()
+    errors = [HTTPError(url, status, "unavailable", {}, None) for _ in range(2)]
+    opener.open.side_effect = [errors[0], response if recovers else errors[1]]
+    monkeypatch.setattr(pv.urllib.request, "build_opener", lambda handler: opener)
+    delays = []
+    monkeypatch.setattr(pv.time, "sleep", delays.append)
+    if recovers:
+        assert pv._secure_download(url, target) == {"bytes_written": 14, "expected_length": 14}
+        assert target.read_bytes() == b"verified later"
+    else:
+        with pytest.raises(HTTPError):
+            pv._secure_download(url, target)
+        assert target.read_bytes() == b"previous"
+    assert [call.args[0].full_url for call in opener.open.call_args_list] == [url] * (2 if status == 503 else 1)
+    assert len(delays) == (1 if status == 503 else 0)

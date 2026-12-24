@@ -439,8 +439,17 @@ def _secure_download(url: str, dest_path: Path) -> dict:
 
     opener = urllib.request.build_opener(_SameHostRedirectHandler())
     headers = {} if parsed.netloc == "downloads.sourceforge.net" else {"User-Agent": "Mozilla/5.0"}
-    req = urllib.request.Request(url, headers=headers)
-    with opener.open(req) as response, open(dest_path, "wb") as f:
+    try:
+        stream = opener.open(urllib.request.Request(url, headers=headers))
+    except urllib.error.HTTPError as exc:
+        # Retry only before opening the destination. Restart at the declared origin.
+        if (parsed.scheme != "https" or exc.code not in (502, 503, 504)
+                or (exc.headers and "Retry-After" in exc.headers)):
+            raise
+        exc.close()
+        time.sleep(2)
+        stream = opener.open(urllib.request.Request(url, headers=headers))
+    with stream as response, open(dest_path, "wb") as f:
         shutil.copyfileobj(response, f)
         f.flush()
         os.fsync(f.fileno())
