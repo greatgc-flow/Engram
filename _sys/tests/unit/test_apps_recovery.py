@@ -163,8 +163,10 @@ def release_fields(gate):
         fields["release_sha256"] = RELEASE_SHA256
     if gate == "released_clients":
         fields.update(guide_reference="fixture", original_blocked=True, empty_cache=True)
+    if gate in ("support_window", "downstream"):
+        fields["supported_callers"] = []
     if gate == "downstream":
-        fields.update(supported_callers=[], verified_routes={})
+        fields["verified_routes"] = {}
     return fields
 
 
@@ -463,3 +465,38 @@ def test_T104_partial_rescue_requires_retained_contentflow(tmp_path, damage):
     registry.write_text(json.dumps({"entries": entries}), encoding="utf-8")
     with pytest.raises(ValueError, match="partial rescue"):
         drill.check_partial_rescue(registry, marker, original, installed=damage != "early-install")
+
+
+def test_T104_reconcile_routes_with_independent_support_inventory(tmp_path, replacement):
+    from packs.review_migration import GATES, review
+
+    packet = tmp_path / "review.json"
+    identity = dict(source="portakit", revision="a" * 40)
+    evidence = {}
+
+    def record(gate, **changes):
+        row = dict(identity, gate=gate, result="PASS", reference="fixture", **release_fields(gate))
+        raw = json.dumps(row | changes).encode()
+        (tmp_path / gate).write_bytes(raw)
+        evidence[gate] = hashlib.sha256(raw).hexdigest()
+        packet.write_text(json.dumps(dict(identity, release_sha256=RELEASE_SHA256, evidence=evidence)))
+
+    def check():
+        result = review(packet, release=replacement)
+        assert "private-job" not in json.dumps(result)
+        return result
+
+    for gate in GATES:
+        record(gate)
+    record("support_window", supported_callers=["private-job", "desktop"])
+    route = dict(route="reinstall", result="PASS", reference="local-proof")
+    # Both fields agree internally but omit the same supported job.
+    record("downstream", supported_callers=["desktop"], verified_routes={"desktop": route})
+    assert check()["retirement"] == "HOLD"
+    assert check()["missing"] == ["downstream"]
+    record("downstream", supported_callers=["desktop", "private-job"],
+           verified_routes={"desktop": route, "private-job": route})
+    assert check()["retirement"] == "ARCHIVE_CANDIDATE"
+    for invalid in (None, ["desktop", "desktop", "private-job"], ["desktop", " "]):
+        record("support_window", supported_callers=invalid)
+        assert "support_window" in check()["missing"]

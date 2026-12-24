@@ -89,14 +89,19 @@ def private_restore(receipt, backup, retrieval):
     )
 
 
+def valid_callers(callers):
+    return (isinstance(callers, list)
+            and all(isinstance(c, str) and c.strip() for c in callers)
+            and len(set(callers)) == len(callers))
+
+
 def downstream(receipt):
     """Reconcile the local caller inventory without printing any aliases."""
     callers = receipt.get("supported_callers")
     routes = receipt.get("verified_routes")
     return (
-        isinstance(callers, list) and isinstance(routes, dict)
-        and all(isinstance(c, str) and c.strip() for c in callers)
-        and len(callers) == len(routes) and set(callers) == routes.keys()
+        valid_callers(callers) and isinstance(routes, dict)
+        and set(callers) == routes.keys()
         and all(isinstance(row, dict) and row.get("result") == "PASS"
                 and all(isinstance(row.get(k), str) and row[k].strip() for k in ("route", "reference"))
                 for row in routes.values())
@@ -114,18 +119,20 @@ def release_matches(receipt, digest):
         guide = receipt.get("guide_reference")
         return (isinstance(guide, str) and bool(guide.strip())
                 and receipt.get("original_blocked") is True and receipt.get("empty_cache") is True)
-    return gate != "downstream" or downstream(receipt)
+    if gate == "support_window":
+        return valid_callers(receipt.get("supported_callers"))
+    return downstream(receipt)
 
 
-def matches(path, expected, identity, backup, retrieval, release_digest):
+def verified_receipt(path, expected, identity, backup, retrieval, release_digest):
     if not expected or path.is_symlink() or not path.is_file():
-        return False
+        return None
     try:
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != expected:
-            return False
+            return None
         receipt = json.loads(raw)
-        return (
+        if (
             isinstance(receipt, dict)
             and all(receipt.get(k) == v for k, v in identity.items())
             and receipt.get("result") == "PASS"
@@ -135,9 +142,11 @@ def matches(path, expected, identity, backup, retrieval, release_digest):
                  or private_restore(receipt, backup, retrieval))
             and isinstance(receipt.get("reference"), str)
             and bool(receipt["reference"].strip())
-        )
+        ):
+            return receipt
+        return None
     except (OSError, ValueError):
-        return False
+        return None
 
 
 def review(path, backup=None, retrieval=None, *, release=None):
@@ -153,11 +162,17 @@ def review(path, backup=None, retrieval=None, *, release=None):
             digest = None
     except OSError:
         digest = None
-    missing = [
-        key for key in GATES
-        if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup, retrieval,
-                       digest)
-    ]
+    receipts = {
+        key: verified_receipt(path.parent / key, evidence.get(key), identity | {"gate": key},
+                              backup, retrieval, digest)
+        for key in GATES
+    }
+    # A caller omitted from both downstream fields still appears in the support review.
+    support = receipts["support_window"]
+    routes = receipts["downstream"]
+    if support and routes and set(support["supported_callers"]) != routes["verified_routes"].keys():
+        receipts["downstream"] = None
+    missing = [key for key in GATES if receipts[key] is None]
     # Never echo local paths, private identities or the contents of observations.
     outside = doc.get("outside_writes")
     return {

@@ -217,7 +217,9 @@ Pass a local copy of the exact replacement downloaded through the published rout
 
 Record the lowercase SHA-256 of the released replacement artifact as `release_sha256` in the packet and in its `released_clients`, `downstream` and `support_window` receipts. Keep the original source commit in `revision`. For a different release, reassess these three gates together. The `released_clients` receipt must also include a nonempty `guide_reference` for the distributed procedure, `original_blocked: true` and `empty_cache: true`. Record these only after observing a successful recovery without the old source or previously saved downloads. The checker cannot independently confirm publication or the operator's observations.
 
-For each source, list the inventoried caller aliases in the `downstream` receipt. Supply one verified replacement route per alias. For example, the additional fields for one caller are
+For each source, have the support reviewer record `supported_callers` in the existing `support_window` receipt from independent support records. Use unique, nonempty local aliases for interactive users, shortcuts and scheduled jobs. Keep the mapping private. An older receipt without this field leaves the support review on HOLD. Recheck the inventory before updating its receipt and packet digest.
+
+Separately list the caller aliases tested during migration in the `downstream` receipt. Supply one verified replacement route per alias. For example, the additional fields for one caller are
 
 ```json
 {
@@ -228,7 +230,7 @@ For each source, list the inventoried caller aliases in the `downstream` receipt
 }
 ```
 
-Use an empty list and empty object only when the independently reviewed inventory confirms zero callers. Missing, extra or unverified routes leave the source on HOLD. The operator must still confirm that the inventory covers all users, shortcuts and scheduled jobs.
+Compare the two lists without regard to order. A job omitted from both the downstream list and its routes still blocks that gate if support records include it. Use empty lists in both receipts and an empty route object only after confirming zero callers. Missing, extra or unverified routes leave the source on HOLD. The operator must still confirm that the inventory covers all users, shortcuts and scheduled jobs.
 
 For a local completeness check run `python -I packs/review_migration.py PATH/packet.json --release PATH/REPLACEMENT` separately per source. Keep the directory outside Git. Supply source, revision (full commit), outside_writes (redacted observed scopes) and evidence (gate name to SHA-256). Each sibling file named for a gate in GATES must contain JSON with matching source, revision, gate, result PASS and a nonempty reference to the independently reviewed evidence. Missing or changed receipts yield HOLD. An observed outside write downgrades portability to CONDITIONAL. Empty observations leave portability UNVERIFIED. The tool checks packet consistency, released bytes and private recovery inputs. Review the underlying evidence independently. Even a complete packet can only yield ARCHIVE_CANDIDATE. It never grants approval or performs a repository action.
 
