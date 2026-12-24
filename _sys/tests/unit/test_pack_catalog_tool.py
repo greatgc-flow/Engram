@@ -745,3 +745,24 @@ def test_T097_reject_incomplete_channel_before_download(transition_root, tmp_pat
     with pytest.raises(ValueError, match=f"{label}.*{damage}"):
         pack_catalog.check_channels(transition_root, fresh, updated, stage_media=tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed", "extra"])
+def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    lock = tmp_path / "requirements.txt"
+    lock.write_text("example==1 --hash=sha256:" + sha256(b"good").hexdigest() + "\n")
+    wheels = tmp_path / "wheelhouse"
+    wheels.mkdir()
+    wheel = wheels / "example-1-py3-none-any.whl"
+    wheel.write_bytes(b"good")
+    drill.verify_wheels(wheels, lock)
+    if damage == "changed":
+        wheel.write_bytes(b"bad")
+    elif damage == "missing":
+        wheel.unlink()
+    else:
+        (wheels / "extra-1-py3-none-any.whl").write_bytes(b"extra")
+    with pytest.raises(ValueError, match="wheel"):
+        drill.verify_wheels(wheels, lock)

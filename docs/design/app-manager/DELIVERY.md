@@ -93,6 +93,10 @@ The [Windows run at 010aa34](https://github.com/greatgc-flow/Engram/actions/runs
 
 The tested Windows ZIP has SHA-256 `05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e`. An initial Linux build placed SHA256SUMS first. Explicit case-insensitive member ordering reproduced the Windows digest on Linux. Compare this digest only for this revision of the guide and pack inputs. The outer ZIP is a pilot artifact. The installed client verifies the inner ZIPs against its signed catalog. T104 still requires actual distribution and support reconciliation.
 
+#### Offline runtime wheels in the Windows guest
+
+The connected preparation step separately stages the reviewed PyPA bootstrap and [Windows CPython 3.15 wheel lock](../../../tools/feasibility/windows-bootstrap-cp315.lock.txt) using pip download with required hashes. Keep this test input separate from the five-file app kit. In the disconnected guest, verify the copied wheels again before executing pip. Use a fresh embedded Python tree to install pip and virtualenv, create a virtual environment without downloads and install the four baseline packages from the shipped runtime pins. Move the local wheel folder away before pip check and the import probes. Require `offline_wheel_bootstrap` and `wheelhouse_detached` in the disconnected job. This covers the runtime baseline only. An actual user snapshot and a signed independent distribution require separate qualification.
+
 #### Released client in the disconnected Windows guest
 
 The automated disconnected job adds the published 3.13.2 portable ZIP and the independently built rescue ZIP to the read-only mount on the preparation host. The exported five-input drill ZIP stays unchanged. Run the existing `--disconnected` command to include both exercises. The guest must fail if either extra file is missing or its SHA-256 differs. There is no connected retry.

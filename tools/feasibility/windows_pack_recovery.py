@@ -348,6 +348,69 @@ def run_disconnected(extracted):
     print(json.dumps({"disconnected_drill": "PASS", "network": "none", "kit": "read-only"}))
 
 
+def verify_wheels(wheels, lock):
+    """Recheck the entire transferred wheel directory before running pip."""
+    expected = [line.split("--hash=sha256:")[-1] for line in lock.read_text().splitlines() if line]
+    actual = [sha256(path.read_bytes()).hexdigest() for path in wheels.iterdir()
+              if path.is_file() and path.suffix == ".whl"]
+    if not expected or sorted(actual) != sorted(expected) or len(list(wheels.iterdir())) != len(actual):
+        raise ValueError("Incomplete or changed offline wheel set")
+
+
+def stage_bootstrap(inputs):
+    from core.bootstrap_pip import GET_PIP_SHA256
+
+    inputs.mkdir()
+    seed = inputs / "get-pip.py"
+    subprocess.run(["curl.exe", "-fsSL", "--retry", "2", "https://bootstrap.pypa.io/get-pip.py",
+                    "-o", seed], check=True, timeout=90)
+    if sha256(seed.read_bytes()).hexdigest() != GET_PIP_SHA256:
+        raise ValueError("Review the changed PyPA bootstrap")
+    lock = inputs / "requirements.txt"
+    shutil.copyfile(Path(__file__).with_name("windows-bootstrap-cp315.lock.txt"), lock)
+    wheels = inputs / "wheelhouse"
+    subprocess.run([sys.executable, "-I", "-m", "pip", "download", "--only-binary=:all:",
+                    "--python-version", "3.15", "--platform", "win_amd64", "--implementation", "cp",
+                    "--abi", "cp315", "--no-deps", "--require-hashes", "-r", lock, "-d", wheels],
+                   check=True, timeout=240)
+    verify_wheels(wheels, lock)
+
+
+def rehearse_bootstrap(folder, media, inputs):
+    """Install the full runtime baseline separately from the apps-only engine."""
+    from core import python_manager
+    from core.baseline_packages import runtime_pins
+
+    root = folder / "_sys"
+    shutil.copytree(SYSTEM / "defaults", root / "defaults")
+    prepare_drill_launcher(root, media)
+    engine = root / "env/python"
+    pth, = engine.glob("python3*._pth")
+    pth.write_text(pth.read_text().replace("#import site", "import site"))
+    wheels = root / "data/cache/wheelhouse"
+    shutil.copytree(inputs / "wheelhouse", wheels)
+    verify_wheels(wheels, inputs / "requirements.txt")
+    env = dict(os.environ, PIP_CONFIG_FILE=os.devnull, PIP_NO_CACHE_DIR="1", PIP_NO_INDEX="1")
+    source = python_manager._pip_sources(True, wheels)
+
+    def run(exe, *args):
+        subprocess.run([exe, *args], env=env, cwd=folder, check=True, timeout=120)
+
+    python = engine / "python.exe"
+    with python_manager._verified_bootstrap(inputs / "get-pip.py", True, None) as seed:
+        run(python, seed, "--no-warn-script-location", *source)
+    pins = runtime_pins()
+    run(python, "-m", "pip", "install", *source, pins.pop("virtualenv"))
+    target = root / "env/venv"
+    run(python, "-m", "virtualenv", "--no-download", "--no-periodic-update", target)
+    venv = target / "Scripts/python.exe"
+    run(venv, "-m", "pip", "install", *source, *pins.values())
+    wheels.rename(folder / "detached")
+    run(venv, "-m", "pip", "check")
+    run(venv, "-c", "import filelock, winpty, psutil, pydantic, sys; assert sys.prefix != sys.base_prefix")
+    print(json.dumps({"offline_wheel_bootstrap": "PASS", "wheelhouse_detached": True}))
+
+
 def standalone_drill(folder, media, *, disconnected=False):
     output = folder / "offline drill.zip"
     expected = build_drill(media, output)
@@ -361,6 +424,7 @@ def standalone_drill(folder, media, *, disconnected=False):
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     if disconnected:
         stage_legacy_rescue(extracted / "legacy")
+        stage_bootstrap(extracted / "bootstrap")
         return run_disconnected(extracted)
     env = os.environ.copy()
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
@@ -536,6 +600,8 @@ if __name__ == "__main__":
             media = Path(sys.argv[2]).resolve()
             rehearse_media(Path(temp).resolve(), media)
         if os.environ.get("ENGRAM_DRILL_RESCUE") == "1":
+            with TemporaryDirectory(prefix="wh-") as temp:
+                rehearse_bootstrap(Path(temp).resolve(), media, ROOT / "bootstrap")
             with TemporaryDirectory(prefix="rescue-") as temp:
                 rehearse_legacy_rescue(Path(temp).resolve(), media / "python", ROOT / "legacy")
         sys.exit(0)
