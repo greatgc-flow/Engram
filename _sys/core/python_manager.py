@@ -124,8 +124,17 @@ def dependency_failure_reason(output: str) -> str:
     return failure_reason(f"{reason}: {detail}")
 
 
+def _pip_sources(offline: bool, wheelhouse: Path | None) -> list[str]:
+    if not offline:
+        return []
+    options = ["--no-index"]
+    if wheelhouse is not None and wheelhouse.is_dir():
+        options.extend(["--find-links", str(wheelhouse)])
+    return options
+
+
 def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
-                      offline=False, parent: Path | None = None) -> None:
+                      offline=False, parent: Path | None = None, wheelhouse: Path | None = None) -> None:
     """Resolve on the target interpreter, with isolated editable metadata builds.
 
     A fresh disposable venv prevents the old environment's backends or installed
@@ -151,8 +160,7 @@ def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
         constraints.write_text(plan["constraints_text"], encoding="utf-8")
         command = [str(probe_python), "-m", "pip", "install",
                    "--dry-run", "--ignore-installed", f"--constraint={constraints}"]
-        if offline:
-            command.append("--no-index")
+        command.extend(_pip_sources(offline, wheelhouse))
         command += baseline_install_specs(snapshot) + plan["t2"]
         for source in plan["t3"]:
             command += ["-e", source]
@@ -331,6 +339,7 @@ def plan_python_update(
     had_venv: bool | None = None,
 ) -> list[env_ops.Step]:
     sys_dir = Path(sys_dir)
+    wheelhouse = sys_dir / "data/cache/wheelhouse"
     env_dir = sys_dir / "env"
     py_dir = env_dir / "python"
     new_dir = env_dir / "python.new"
@@ -641,14 +650,12 @@ def plan_python_update(
         if refresh or rebuild or pip_script.exists():
             with _verified_bootstrap(pip_script, offline, downloader) as verified:
                 bootstrap = [str(executable), str(verified), "--no-warn-script-location"]
-                if offline:
-                    bootstrap.append("--no-index")
+                bootstrap.extend(_pip_sources(offline, wheelhouse))
                 rc, output = runner(bootstrap, 60.0)
             if rc != 0:
                 raise RuntimeError(f"get-pip failed: {output}")
             command = [str(executable), "-m", "pip", "install"]
-            if offline:
-                command.append("--no-index")
+            command.extend(_pip_sources(offline, wheelhouse))
             rc, output = runner(command + ["virtualenv"], 60.0)
             if rc != 0:
                 raise RuntimeError(f"virtualenv install failed: {output}")
@@ -663,7 +670,7 @@ def plan_python_update(
                 sys_dir, now=now(), python_version=installed
             )
             preflight_restore(executable, snapshot, runner=runner,
-                              offline=offline, parent=work)
+                              offline=offline, parent=work, wheelhouse=wheelhouse)
             ctx.data["preflight_snapshot"] = snapshot
             return
         write_text(ready, f"{target_version}\n")
@@ -849,8 +856,7 @@ def plan_python_update(
             command = [str(executable), "-m", "pip", "install"]
             constraints = destination(ctx, "freeze_backup") / backups.PAYLOAD / "constraints.txt"
             command.append(f"--constraint={constraints}")
-            if offline:
-                command.append("--no-index")
+            command.extend(_pip_sources(offline, wheelhouse))
             return runner(command + arguments, timeout)
 
         baseline = baseline_install_specs(snapshot)

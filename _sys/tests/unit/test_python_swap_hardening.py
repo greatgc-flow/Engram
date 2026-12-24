@@ -749,3 +749,22 @@ def test_patch_preserves_unrecognized_bootstrap(patch_world, offline):
         assert calls == ["https://bootstrap.pypa.io/get-pip.py"]
         temporary = next(Path(argv[1]) for argv in w.calls if "--no-warn-script-location" in argv)
         assert temporary != script and not temporary.exists()
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_minor_update_uses_local_wheels_only_offline(minor_world, offline):
+    w = minor_world
+    wheels = w.sys / "data/cache/wheelhouse"
+    wheels.mkdir(parents=True)
+    add_editable(w)
+    assert run(w, w.plan(offline=offline))["phase"] == "COMMITTED"
+    installs = [args for args in w.calls if "install" in args or "--no-warn-script-location" in args]
+    assert any("--no-warn-script-location" in args for args in installs)
+    assert any("virtualenv" in args for args in installs)
+    assert any("--dry-run" in args for args in installs)
+    assert any("-e" in args and "--dry-run" not in args for args in installs)
+    for args in installs:
+        assert ("--no-index" in args) == offline
+        assert ("--find-links" in args) == offline
+        if offline:
+            assert args[args.index("--find-links") + 1] == str(wheels)

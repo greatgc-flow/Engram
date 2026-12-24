@@ -106,5 +106,32 @@ virtualenv before a venv refresh or rebuild can replace the live interpreter.
 For 3.13.2, restore the missing file from [PyPA](https://bootstrap.pypa.io/get-pip.py)
 before retrying `engram update --only python --yes`. Keep backups until verification.
 
+### Prepare local wheels for an offline Python update
+
+This procedure applies to the development build after 3.13.2.
+
+On a connected Windows machine with the target Python version and architecture,
+use a clean directory and a trusted package source. For example, to collect the
+bootstrap wheels with the target interpreter in your shell, run
+
+```bat
+python -m pip download --only-binary=:all: --dest "D:\Engram Media\wheels" pip virtualenv
+```
+
+Also collect the required baseline packages, snapshot versions, dependencies
+and build requirements for editable projects. Keep their source folders
+available. Verify the files before copying them into
+`_sys\data\cache\wheelhouse` on the destination. Use a separate set per
+target and avoid mixing unreviewed wheels with your selection.
+
+`engram update --only python --offline --yes` uses the declared pin by default.
+It still requires the verified interpreter archive and reviewed get-pip.py
+in `_sys\data\setup-files`. With the wheel directory present, pip receives
+`--no-index` and the local folder during bootstrap, virtualenv installation,
+restore preflight and package restoration. Online updates ignore this directory.
+Remove remote find-links settings from the shell and pip configuration before
+a disconnected run. Offline mode does not isolate network access by third-party
+build scripts. Existing minor-version readiness checks still apply.
+
 Patch vs minor selection, `--latest`/`--to`, the minor-jump readiness check and the unpinned-hash warning are
 documented once, in the `engram update` section of [`cli_reference.md`](cli_reference.md#engram-update).

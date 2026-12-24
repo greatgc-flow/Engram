@@ -143,6 +143,8 @@ Run the same full setup again, even if python.exe was already extracted. After c
 
 For managed Python updates, test a nonempty mismatched script as well as a missing file. Keep the mismatched file intact, use a verified temporary script online and stop before swapping the interpreter offline. See the [environment recovery guide](../../env_resilience_guide.md).
 
+For offline managed Python updates, pre-stage trusted wheels using the [local wheel procedure](../../env_resilience_guide.md#prepare-local-wheels-for-an-offline-python-update). Check get-pip, virtualenv, target dependency resolution and actual restoration against the same directory. The five-file apps-only kit does not include this optional full-environment cache.
+
 #### Stage independent release media
 
 After independent signed assets are available, use an online Windows preparation host with the original repositories blocked. Keep the three reviewed directories separate. Choose a new output folder outside all three.
