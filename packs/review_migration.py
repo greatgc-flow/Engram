@@ -140,16 +140,23 @@ def matches(path, expected, identity, backup, retrieval, release_digest):
         return False
 
 
-def review(path, backup=None, retrieval=None):
+def review(path, backup=None, retrieval=None, *, release=None):
     doc = json.loads(path.read_bytes())
     identity = {k: doc[k] for k in ("source", "revision")}
     if not isinstance(identity["source"], str) or not identity["source"].strip() or not re.fullmatch("[a-f0-9]{40}", identity["revision"]):
         raise ValueError("Supply one source and its reviewed commit")
     evidence = doc.get("evidence", {})
+    # Compare the actual replacement once, before accepting any release-specific receipt.
+    digest = doc.get("release_sha256")
+    try:
+        if not file_matches(release, digest):
+            digest = None
+    except OSError:
+        digest = None
     missing = [
         key for key in GATES
         if not matches(path.parent / key, evidence.get(key), identity | {"gate": key}, backup, retrieval,
-                       doc.get("release_sha256"))
+                       digest)
     ]
     # Never echo local paths, private identities or the contents of observations.
     outside = doc.get("outside_writes")
@@ -164,6 +171,7 @@ def review(path, backup=None, retrieval=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packet", type=Path, nargs="?")
+    parser.add_argument("--release", type=Path, help="Local copy of the released replacement artifact")
     parser.add_argument("--backup", type=Path, help="Local transferred backup for a private packet")
     parser.add_argument("--retrieval", type=Path, help="Local result exported from the restored data")
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
@@ -171,13 +179,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.advertised_refs and not args.compare_history:
         parser.error("--advertised-refs requires --compare-history")
-    if bool(args.packet) == bool(args.compare_history) or ((args.backup or args.retrieval) and not args.packet):
+    if bool(args.packet) == bool(args.compare_history) or (any((args.release, args.backup, args.retrieval)) and not args.packet):
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
         if args.compare_history:
             print(json.dumps(compare_history(*args.compare_history, advertised_refs=args.advertised_refs)))
         else:
-            print(json.dumps(review(args.packet, args.backup, args.retrieval)))
+            print(json.dumps(review(args.packet, args.backup, args.retrieval, release=args.release)))
     except subprocess.CalledProcessError:
         parser.exit(1, "Git history verification failed. HOLD.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

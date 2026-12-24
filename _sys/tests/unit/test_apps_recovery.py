@@ -146,10 +146,21 @@ def test_T094_reject_unlisted_export(tmp_path, extra):
     assert not out.exists() and archive.exists()
 
 
+RELEASE_BYTES = b"disposable replacement"
+RELEASE_SHA256 = hashlib.sha256(RELEASE_BYTES).hexdigest()
+
+
+@pytest.fixture
+def replacement(tmp_path):
+    path = tmp_path / "private replacement.zip"
+    path.write_bytes(RELEASE_BYTES)
+    return path
+
+
 def release_fields(gate):
     fields = {}
     if gate in ("released_clients", "downstream", "support_window"):
-        fields["release_sha256"] = "b" * 64
+        fields["release_sha256"] = RELEASE_SHA256
     if gate == "released_clients":
         fields.update(guide_reference="fixture", original_blocked=True, empty_cache=True)
     if gate == "downstream":
@@ -157,7 +168,7 @@ def release_fields(gate):
     return fields
 
 
-def test_T104_reject_mixed_release_evidence(tmp_path):
+def test_T104_reject_mixed_release_evidence(tmp_path, replacement):
     from packs.review_migration import review
 
     packet = tmp_path / "packet.json"
@@ -168,10 +179,10 @@ def test_T104_reject_mixed_release_evidence(tmp_path):
         def accepted(**change):
             raw = json.dumps(proof | change).encode()
             (tmp_path / gate).write_bytes(raw)
-            packet.write_text(json.dumps(dict(identity, release_sha256="b" * 64,
+            packet.write_text(json.dumps(dict(identity, release_sha256=RELEASE_SHA256,
                                               evidence={gate: hashlib.sha256(raw).hexdigest()})))
-            result = review(packet)
-            assert "b" * 64 not in json.dumps(result)
+            result = review(packet, release=replacement)
+            assert RELEASE_SHA256 not in json.dumps(result)
             return gate not in result["missing"]
 
         assert accepted()
@@ -182,7 +193,7 @@ def test_T104_reject_mixed_release_evidence(tmp_path):
             assert not accepted(empty_cache=False)
 
 
-def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path):
+def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path, replacement):
     from packs.review_migration import review
 
     identity = dict(source="contentflow", revision="a" * 40)
@@ -190,13 +201,13 @@ def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path):
     packet = tmp_path / "packet.json"
 
     def missing(routes):
-        receipt = dict(identity, gate="downstream", release_sha256="b" * 64, result="PASS", reference="local-inventory",
+        receipt = dict(identity, gate="downstream", release_sha256=RELEASE_SHA256, result="PASS", reference="local-inventory",
                        supported_callers=["interactive", "scheduled"], verified_routes=routes)
         raw = json.dumps(receipt).encode()
         (tmp_path / "downstream").write_bytes(raw)
         evidence = {"downstream": hashlib.sha256(raw).hexdigest()}
-        packet.write_text(json.dumps(dict(identity, release_sha256="b" * 64, evidence=evidence)), encoding="utf-8")
-        result = review(packet)
+        packet.write_text(json.dumps(dict(identity, release_sha256=RELEASE_SHA256, evidence=evidence)), encoding="utf-8")
+        result = review(packet, release=replacement)
         assert "scheduled" not in json.dumps(result)
         return "downstream" in result["missing"]
 
@@ -207,7 +218,7 @@ def test_T104_downstream_requires_a_verified_route_for_every_caller(tmp_path):
     assert not missing({"interactive": route, "scheduled": route})
 
 
-def test_T087_T095_T096_migration_evidence(tmp_path):
+def test_T087_T095_T096_migration_evidence(tmp_path, replacement):
     import hashlib
     import json
     import runpy
@@ -218,21 +229,31 @@ def test_T087_T095_T096_migration_evidence(tmp_path):
     gates = review["GATES"]
     receipt = tmp_path / "review.json"
 
-    def check():
+    def check(*, with_file=True):
         receipt.write_text(json.dumps(doc))
-        result = subprocess.run([sys.executable, "-I", str(script), str(receipt)],
+        result = subprocess.run([sys.executable, "-I", str(script), str(receipt),
+                                 *(["--release", str(replacement)] if with_file else [])],
                                 capture_output=True, text=True, check=True)
+        for private in (replacement.name, RELEASE_SHA256, RELEASE_BYTES.decode()):
+            assert private not in result.stdout + result.stderr
         return json.loads(result.stdout)
 
-    doc = {"source": source, "revision": "a" * 40, "release_sha256": "b" * 64, "evidence": {}, "outside_writes": ["profile"]}
-    assert check()["portable"] == "CONDITIONAL"
-    assert check()["retirement"] == "HOLD"
+    doc = {"source": source, "revision": "a" * 40, "release_sha256": RELEASE_SHA256, "evidence": {}, "outside_writes": ["profile"]}
+    assert check(with_file=False)["portable"] == "CONDITIONAL"
+    assert check(with_file=False)["retirement"] == "HOLD"
     for key in gates:
         fields = release_fields(key)
         raw = json.dumps({"source": source, "revision": doc["revision"], "gate": key,
                           "result": "PASS", "reference": "fixture", **fields}).encode()
         (tmp_path / key).write_bytes(raw)
         doc["evidence"][key] = hashlib.sha256(raw).hexdigest()
+    blocked = ["released_clients", "downstream", "support_window"]
+    assert check(with_file=False)["missing"] == blocked
+    for data in (b"", b"other replacement"):
+        replacement.write_bytes(data)
+        result = check()
+        assert result["retirement"] == "HOLD" and result["missing"] == blocked
+    replacement.write_bytes(RELEASE_BYTES)
     assert check()["retirement"] == "ARCHIVE_CANDIDATE"
     for key in ("issues", "tags", "sidecars", "restore"):
         proof = tmp_path / key
@@ -285,7 +306,7 @@ def test_T104_standalone_rescue_kit(tmp_path):
         assert "3.13.2" in guide and "3.12" in guide
 
 
-def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
+def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path, replacement):
     from packs.review_migration import GATES, review
 
     identity = {"source": "private-fixture", "revision": "a" * 40}
@@ -296,11 +317,11 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
         raw = json.dumps(dict(identity, gate=gate, result="PASS", reference="local-only", **fields)).encode()
         (tmp_path / gate).write_bytes(raw)
         evidence[gate] = hashlib.sha256(raw).hexdigest()
-        packet.write_text(json.dumps(dict(identity, release_sha256="b" * 64, evidence=evidence)), encoding="utf-8")
+        packet.write_text(json.dumps(dict(identity, release_sha256=RELEASE_SHA256, evidence=evidence)), encoding="utf-8")
 
     for gate in GATES:
         record(gate, **release_fields(gate))
-    assert review(packet)["missing"] == ["restore"]
+    assert review(packet, release=replacement)["missing"] == ["restore"]
     backup = tmp_path / "private-copy"
     payload = b"local test backup"
     backup.write_bytes(payload)
@@ -314,22 +335,22 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path):
     for change in ({"target_host": "alpha"}, {"original_detached": False}, {"inference": "NOT_RUN"},
                    {"retrieval": "FAIL"}, {"verified_sha256": "d" * 64}, {"expected_retrieval_sha256": None}):
         record("restore", **(proof | change))
-        assert review(packet, backup, answer)["retirement"] == "HOLD"
+        assert review(packet, backup, answer, release=replacement)["retirement"] == "HOLD"
     record("restore", **proof)
-    assert review(packet)["missing"] == ["restore"]
-    assert review(packet, backup)["missing"] == ["restore"]
+    assert review(packet, release=replacement)["missing"] == ["restore"]
+    assert review(packet, backup, release=replacement)["missing"] == ["restore"]
     answer.write_bytes(b"wrong-record-id")
-    assert review(packet, backup, answer)["missing"] == ["restore"]
+    assert review(packet, backup, answer, release=replacement)["missing"] == ["restore"]
     answer.write_bytes(expected)
     record("restore", **(proof | {"expected_retrieval_sha256": digest}))
-    assert review(packet, backup, backup)["missing"] == ["restore"]
+    assert review(packet, backup, backup, release=replacement)["missing"] == ["restore"]
     record("restore", **proof)
     backup.write_bytes(b"different copy")
-    assert review(packet, backup, answer)["missing"] == ["restore"]
+    assert review(packet, backup, answer, release=replacement)["missing"] == ["restore"]
     backup.write_bytes(payload)
     checked = subprocess.run(
         [sys.executable, "-I", str(ROOT / "packs/review_migration.py"), str(packet),
-         "--backup", str(backup), "--retrieval", str(answer)], capture_output=True, text=True, timeout=30, check=True,
+         "--backup", str(backup), "--retrieval", str(answer), "--release", str(replacement)], capture_output=True, text=True, timeout=30, check=True,
     )
     for private in (backup.name, digest, answer.name, expected.decode(), expected_digest):
         assert private not in checked.stdout + checked.stderr
