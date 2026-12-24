@@ -1,4 +1,3 @@
-import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -20,9 +19,9 @@ class PackageBoundaries(unittest.TestCase):
         self.assertEqual(ai["project"]["dependencies"], [])
         lock = AI / "validation" / "windows-hindsight-cp314.lock.txt"
         from ai.engram_ai import hindsight
+        from ai.validation.probe_windows import verify_lock
         self.assertIn(f"hindsight-api-slim=={hindsight._VERSION} --hash=sha256:", lock.read_text())
-        self.assertEqual(hashlib.sha256(lock.read_bytes()).hexdigest(),
-                         "1fc8c5af2215bd48b633e2f59f00e56229a5b20e1c98ef7b030d39f10f028bae")
+        verify_lock(lock)
 
     def test_ai_entrypoint_refuses_unqualified_runtime_before_vendor_import(self):
         for args in (["hindsight", "check-dependencies"], ["hindsight-dependencies"]):

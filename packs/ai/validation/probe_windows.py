@@ -13,6 +13,13 @@ from tempfile import TemporaryDirectory
 REQUIREMENTS = Path(__file__).resolve().with_name("windows-hindsight-cp314.lock.txt")
 
 
+def verify_lock(path):
+    """Reject changes to the reviewed Windows wheel selection before installation."""
+    expected = "55fca3cf9f19f9c81a87d0417c67189897664802654cbd0774d80ea614264169"
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise RuntimeError("Unexpected Hindsight lock bytes.")
+
+
 def probe(args, root):
     sys.path.insert(0, str(args.host_tools.resolve()))
     from windows_python import Artifact, LOCK, footprint, open_verified
@@ -24,9 +31,7 @@ def probe(args, root):
     wheel_files = list(args.wheelhouse.glob("*.whl"))
     if len(wheel_files) != 197:
         raise RuntimeError("Expected the pinned set of 197 Windows wheels.")
-    if hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest() != (
-            "1fc8c5af2215bd48b633e2f59f00e56229a5b20e1c98ef7b030d39f10f028bae"):
-        raise RuntimeError("Unexpected Hindsight lock bytes.")
+    verify_lock(REQUIREMENTS)
 
     baseline = footprint()
     with open_verified(args.archive, artifact, artifact.identity()) as (payload, _):

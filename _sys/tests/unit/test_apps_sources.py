@@ -110,3 +110,13 @@ def test_T092_independent_origin():
     assert v["origin"].startswith(
         "https://raw.githubusercontent.com/greatgc-flow/Engram/"
     )
+
+
+def test_T084_windows_provider_lock_offline(tmp_path):
+    from packs.ai.validation.probe_windows import REQUIREMENTS, verify_lock
+
+    verify_lock(REQUIREMENTS)
+    changed = tmp_path / REQUIREMENTS.name
+    changed.write_bytes(REQUIREMENTS.read_bytes() + b"\n")
+    with pytest.raises(RuntimeError, match="Unexpected Hindsight lock bytes"):
+        verify_lock(changed)
