@@ -1502,3 +1502,21 @@ def test_download_retries_one_transient_http_failure_before_writing(tmp_path, mo
         assert target.read_bytes() == b"previous"
     assert [call.args[0].full_url for call in opener.open.call_args_list] == [url] * (2 if status == 503 else 1)
     assert len(delays) == (1 if status == 503 else 0)
+
+
+@pytest.mark.parametrize("reason,attempts", [(ConnectionResetError(10054, "reset"), 2),
+                                             ("redirect refused", 1)])
+def test_download_retry_distinguishes_reset_from_policy_failure(tmp_path, monkeypatch, reason, attempts):
+    from unittest.mock import Mock
+    from urllib.error import URLError
+
+    target = tmp_path / "sqlite.zip"
+    target.write_bytes(b"prior")
+    opener = Mock()
+    opener.open.side_effect = URLError(reason)
+    monkeypatch.setattr(pv.urllib.request, "build_opener", lambda handler: opener)
+    monkeypatch.setattr(pv.time, "sleep", lambda seconds: None)
+    with pytest.raises(URLError):
+        pv._secure_download("https://www.sqlite.org/2026/sqlite-tools-win-x64-3550000.zip", target)
+    assert opener.open.call_count == attempts
+    assert target.read_bytes() == b"prior"

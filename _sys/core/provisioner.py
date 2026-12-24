@@ -441,12 +441,16 @@ def _secure_download(url: str, dest_path: Path) -> dict:
     headers = {} if parsed.netloc == "downloads.sourceforge.net" else {"User-Agent": "Mozilla/5.0"}
     try:
         stream = opener.open(urllib.request.Request(url, headers=headers))
-    except urllib.error.HTTPError as exc:
+    except urllib.error.URLError as exc:
         # Retry only before opening the destination. Restart at the declared origin.
-        if (parsed.scheme != "https" or exc.code not in (502, 503, 504)
-                or (exc.headers and "Retry-After" in exc.headers)):
+        if parsed.scheme != "https":
             raise
-        exc.close()
+        if isinstance(exc, urllib.error.HTTPError):
+            if exc.code not in (502, 503, 504) or (exc.headers and "Retry-After" in exc.headers):
+                raise
+            exc.close()
+        elif not isinstance(exc.reason, ConnectionResetError):
+            raise
         time.sleep(2)
         stream = opener.open(urllib.request.Request(url, headers=headers))
     with stream as response, open(dest_path, "wb") as f:

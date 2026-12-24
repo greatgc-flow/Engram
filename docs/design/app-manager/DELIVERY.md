@@ -145,7 +145,7 @@ The tool checks the reference signature, compares the catalog, signature, trust 
 
 #### Temporary download failures during setup
 
-The [online setup run](https://github.com/greatgc-flow/Engram/actions/runs/51534579184/job/159268691016) encountered HTTP 503 fetching ExifTool after the disconnected job passed. Before opening the target file, the provisioner retries HTTPS 502, 503 or 504 once after two seconds at the original URL. If the server specifies Retry-After, stop and respect that delay before rerunning setup. Keep redirect and checksum checks unchanged. A second failure stops the download.
+The [online setup run](https://github.com/greatgc-flow/Engram/actions/runs/51534579184/job/159268691016) encountered HTTP 503 fetching ExifTool after the disconnected job passed. The [SQLite setup run](https://github.com/greatgc-flow/Engram/actions/runs/51628450298/job/159581513184) encountered a connection reset before receiving a response. Before opening the target file, the provisioner retries HTTPS connection resets and HTTP 502, 503 or 504 once after two seconds at the original URL. If the server specifies Retry-After, stop and respect that delay before rerunning setup. Keep redirect and checksum checks unchanged. A second failure stops the download.
 
 #### Retry full setup after a pip failure
 
