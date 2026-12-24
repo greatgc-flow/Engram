@@ -133,6 +133,12 @@ def _pip_sources(offline: bool, wheelhouse: Path | None) -> list[str]:
     return options
 
 
+_OFFLINE_BUILD_HINT = (
+    "offline build dependencies unavailable. Check build-system.requires in pyproject.toml "
+    "and the local wheelhouse"
+)
+
+
 def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
                       offline=False, parent: Path | None = None, wheelhouse: Path | None = None) -> None:
     """Resolve on the target interpreter, with isolated editable metadata builds.
@@ -169,6 +175,8 @@ def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
             lower = output.lower()
             if offline:
                 reason = "required artifacts unavailable offline"
+                if "when installing build dependencies" in lower:
+                    reason = _OFFLINE_BUILD_HINT
             elif any(token in lower for token in (
                     "backendunavailable", "cannot import", "build dependencies",
                     "get_requires_for_build_editable", "get_requires_for_build_wheel")):
@@ -686,8 +694,9 @@ def plan_python_update(
         try:
             action(ctx)
         except Exception as exc:
-            reason = ("required artifacts unavailable offline" if offline
-                      else failure_reason(exc))
+            reason = failure_reason(exc)
+            if offline and reason != _OFFLINE_BUILD_HINT:
+                reason = "required artifacts unavailable offline"
             message = (f"[Warning] Python minor update preflight failed: {reason}. "
                        "Managed Python and venv unchanged.")
             print(message)

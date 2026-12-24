@@ -399,6 +399,8 @@ def add_editable(world):
     ("get_requires_for_build_editable: installing build dependencies failed", False, "editable build backend unavailable"),
     ("ResolutionImpossible: conflicting dependencies runtime-dep", False, "no compatible dependency set"),
     ("No matching distribution found for runtime-dep", True, "required artifacts unavailable offline"),
+    ("ERROR: Failed to build 'file:///private/project' when installing build dependencies",
+     True, "offline build dependencies unavailable. Check build-system.requires in pyproject.toml and the local wheelhouse"),
 ])
 def test_minor_restore_preflight_faults_do_not_mutate_managed_state(minor_world, capsys, output, offline, reason):
     w = minor_world

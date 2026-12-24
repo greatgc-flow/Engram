@@ -405,27 +405,31 @@ def rehearse_snapshot(root, python, wheels, env):
     ctx = env_ops.OpContext(root, env_ops.new_op_id("update"), "update", {}, {})
     steps["snapshot-packages"].do(ctx)
     snapshot = ctx.data["snapshot"]
-    extra, = wheels.glob("distlib-*.whl")
-    withheld = extra.rename(root.parent / extra.name)
 
     def preflight():
         python_manager.preflight_restore(python, snapshot, runner=runner, offline=True, wheelhouse=wheels)
 
-    try:
-        preflight()
-    except RuntimeError as exc:
-        if "required artifacts unavailable offline" not in str(exc):
-            raise
-    else:
-        raise ValueError("Missing wheel did not block snapshot restore")
-    withheld.rename(extra)
+    for package, reason in (("distlib", "required artifacts unavailable offline"),
+                            ("setuptools", "offline build dependencies unavailable")):
+        wheel, = wheels.glob(f"{package}-*.whl")
+        withheld = wheel.rename(root.parent / wheel.name)
+        try:
+            preflight()
+        except RuntimeError as exc:
+            if not str(exc).startswith(reason):
+                raise
+        else:
+            raise ValueError(f"Missing {package} did not block snapshot restore")
+        finally:
+            withheld.rename(wheel)
+        verify_snapshot_replay(snapshot, venv_manager.build_snapshot(root, now=env_ops.utc_now()))
     preflight()
     for name in ("quarantine-venv", "create-venv", "restore-packages"):
         steps[name].do(ctx)
     restored = venv_manager.build_snapshot(root, now=env_ops.utc_now())
     verify_snapshot_replay(snapshot, restored)
     print(json.dumps({"offline_snapshot_replay": "PASS", "missing_wheel_blocked": True,
-                      "matching_versions": len(restored["packages"])}))
+                      "missing_build_wheel_blocked": True, "matching_versions": len(restored["packages"])}))
 
 
 def rehearse_bootstrap(folder, media, inputs):

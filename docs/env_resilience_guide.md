@@ -129,6 +129,12 @@ available. Verify the files before copying them into
 `_sys\data\cache\wheelhouse` on the destination. Use a separate set per
 target and avoid mixing unreviewed wheels with your selection.
 
+If preflight reports `offline build dependencies unavailable`, check
+`[build-system].requires` in each project's `pyproject.toml`. Collect those
+versions and their dependencies on the connected machine. Verify and copy
+the wheels, then retry the same command. A backend installed in the old
+venv cannot supply an isolated build. Keep build isolation enabled.
+
 `engram update --only python --offline --yes` uses the declared pin by default.
 It still requires the verified interpreter archive and reviewed get-pip.py
 in `_sys\data\setup-files`. With the wheel directory present, pip receives
