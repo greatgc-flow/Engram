@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
@@ -18,10 +19,16 @@ Runner = Callable[[list[str], float], tuple[int, str]]
 Downloader = Callable[[str, Path], None]
 
 
-def _restore_bootstrap(script: Path, offline: bool, downloader: Downloader) -> None:
-    if script.is_file() and script.stat().st_size:
+@contextmanager
+def _verified_bootstrap(script: Path, offline: bool, downloader: Downloader):
+    """Keep nonempty operator files intact and run only the reviewed PyPA script."""
+    preserve = script.is_file() and script.stat().st_size > 0
+    if preserve and provisioner._hash_file(script, "sha256") == GET_PIP_SHA256:
+        yield script
         return
     if offline:
+        if preserve:
+            raise RuntimeError("Bootstrap checksum mismatch. Supply the reviewed get-pip.py before retrying offline.")
         raise RuntimeError("Offline bootstrap missing. Restore get-pip.py in data/setup-files.")
     with tempfile.TemporaryDirectory(dir=script.parent) as folder:
         candidate = Path(folder) / script.name
@@ -29,9 +36,11 @@ def _restore_bootstrap(script: Path, offline: bool, downloader: Downloader) -> N
             downloader("https://bootstrap.pypa.io/get-pip.py", candidate)
             if provisioner._hash_file(candidate, "sha256") != GET_PIP_SHA256:
                 raise RuntimeError("Bootstrap checksum mismatch. Review the PyPA get-pip.py release.")
-            candidate.replace(script)
+            if not preserve:
+                candidate.replace(script)
         except OSError as exc:
             raise RuntimeError("Bootstrap download failed. Check access to bootstrap.pypa.io.") from exc
+        yield candidate if preserve else script
 
 
 def failure_reason(value) -> str:
@@ -629,13 +638,12 @@ def plan_python_update(
 
         executable = staged_python / "python.exe"
         pip_script = sys_dir / "data" / "setup-files" / "get-pip.py"
-        if refresh or rebuild:
-            _restore_bootstrap(pip_script, offline, downloader)
-        if pip_script.exists():
-            bootstrap = [str(executable), str(pip_script), "--no-warn-script-location"]
-            if offline:
-                bootstrap.append("--no-index")
-            rc, output = runner(bootstrap, 60.0)
+        if refresh or rebuild or pip_script.exists():
+            with _verified_bootstrap(pip_script, offline, downloader) as verified:
+                bootstrap = [str(executable), str(verified), "--no-warn-script-location"]
+                if offline:
+                    bootstrap.append("--no-index")
+                rc, output = runner(bootstrap, 60.0)
             if rc != 0:
                 raise RuntimeError(f"get-pip failed: {output}")
             command = [str(executable), "-m", "pip", "install"]

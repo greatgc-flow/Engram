@@ -1,5 +1,6 @@
 """Glue-level guarantees of core.repair that the ag-drafted suite did not pin down
 (placeholder URL/version, fictional package names, exit-code mapping, pin handling)."""
+import hashlib
 import json
 import subprocess
 import urllib.error
@@ -741,6 +742,7 @@ def test_applied_minor_update_force_does_not_override_restore_failure(tmp_path, 
     # Supply a local bootstrap so both cases reach the restore gate without network.
     script = archive.parent / "get-pip.py"
     script.write_text("# fixture", encoding="utf-8")
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(script.read_bytes()).hexdigest())
     bootstrap = [
         [str(script), "--no-warn-script-location"],
         ["-m", "pip", "install", "virtualenv"],

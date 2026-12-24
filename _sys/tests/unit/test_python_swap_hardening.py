@@ -42,6 +42,11 @@ def tree_hash(root: Path, skip=(), marker: str | None = None) -> dict:
     return out
 
 
+@pytest.fixture(autouse=True)
+def reviewed_fixture_bootstrap(monkeypatch):
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(b"# fake").hexdigest())
+
+
 class World:
     """A fake install: interpreter 'python.exe' files hold their own version string."""
 
@@ -717,3 +722,30 @@ def test_patch_reports_holder_pid_without_local_path(patch_world):
     result = repair._cli_result(run(w, steps), mode="apply", sys_dir=w.sys)
     assert "preflight" in result["detail"] and "4352" in result["detail"]
     assert "private-location" not in str(result)
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_patch_preserves_unrecognized_bootstrap(patch_world, offline):
+    w = patch_world
+    script = w.sys / "data/setup-files/get-pip.py"
+    script.write_bytes(b"local override")
+    before = w.snapshot()
+    calls = []
+
+    def download(url, candidate):
+        calls.append(url)
+        candidate.write_bytes(b"# fake")
+
+    w.downloader = download
+    result = run(w, w.plan(offline=offline))
+    assert script.read_bytes() == b"local override"
+    if offline:
+        assert not calls and result["failed_step"] == "stage"
+        assert w.snapshot() == before
+        assert not any(r.get("name") == "swap" for r in env_ops.read_journal(w.sys))
+        assert "Bootstrap checksum mismatch" in repair._cli_result(result, mode="apply", sys_dir=w.sys)["detail"]
+    else:
+        assert result["status"] == "success"
+        assert calls == ["https://bootstrap.pypa.io/get-pip.py"]
+        temporary = next(Path(argv[1]) for argv in w.calls if "--no-warn-script-location" in argv)
+        assert temporary != script and not temporary.exists()

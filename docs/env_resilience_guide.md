@@ -95,9 +95,12 @@ retrying. A clean rollback means the requested update failed. Run
 
 The development build restores a missing or empty
 `_sys/data/setup-files/get-pip.py` from PyPA when online and checks the
-download against the reviewed SHA-256 before caching it. Existing nonempty
-copies remain operator-managed. Offline installations need a trusted local
-copy and the required packages. If PyPA changes the download, review the new
+download against the reviewed SHA-256 before caching it. A Python update
+also verifies a nonempty local copy before running it. If the digest differs,
+the updater preserves the local file and uses a verified temporary download
+when online. Offline updates stop before swapping Python. Save any custom
+copy separately and supply the reviewed script and required packages before
+retrying offline. If PyPA changes the download, review the new
 release before refreshing the pin. A staged Python must import pip and
 virtualenv before a venv refresh or rebuild can replace the live interpreter.
 For 3.13.2, restore the missing file from [PyPA](https://bootstrap.pypa.io/get-pip.py)

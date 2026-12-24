@@ -141,6 +141,8 @@ The tool checks the reference signature, compares the catalog, signature, trust 
 
 Run the same full setup again, even if python.exe was already extracted. After confirming the embedded interpreter version, setup checks pip before dispatch. A working pip needs no bootstrap download. Otherwise setup reuses a verified get-pip.py or stages a download under data/setup-files. It checks the same PyPA digest used for automatic Python update downloads and replaces the cache only after pip runs successfully. If the upstream digest changes, stop and review the new script before updating the shared pin. A cached bootstrap script alone does not supply the pip wheel. Keep normal pip and npm upgrades manual.
 
+For managed Python updates, test a nonempty mismatched script as well as a missing file. Keep the mismatched file intact, use a verified temporary script online and stop before swapping the interpreter offline. See the [environment recovery guide](../../env_resilience_guide.md).
+
 #### Stage independent release media
 
 After independent signed assets are available, use an online Windows preparation host with the original repositories blocked. Keep the three reviewed directories separate. Choose a new output folder outside all three.

@@ -156,3 +156,32 @@ def test_pip_bootstrap_reuses_reviewed_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: commands.append(args))
     bootstrap.ensure_pip(cache, "https://bootstrap.pypa.io/get-pip.py")
     assert len(commands) == 1 and Path(commands[0][2]) == cache
+
+
+@pytest.mark.parametrize("mode", ["online", "offline", "bad-download", "verified"])
+def test_update_uses_only_reviewed_bootstrap_without_overwriting_local_copy(tmp_path, monkeypatch, mode):
+    import hashlib
+    from core import python_manager
+
+    script = tmp_path / "get-pip.py"
+    reviewed = b"reviewed fixture"
+    original = reviewed if mode == "verified" else b"incomplete or customized"
+    script.write_bytes(original)
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(reviewed).hexdigest())
+    requests = []
+
+    def download(url, path):
+        requests.append(url)
+        path.write_bytes(b"truncated" if mode == "bad-download" else reviewed)
+
+    if mode in ("offline", "bad-download"):
+        with pytest.raises(RuntimeError, match="Bootstrap checksum mismatch"):
+            with python_manager._verified_bootstrap(script, mode == "offline", download):
+                pytest.fail("Unverified script reached the runner")
+    else:
+        with python_manager._verified_bootstrap(script, mode == "verified", download) as selected:
+            assert selected.read_bytes() == reviewed
+            assert (selected == script) == (mode == "verified")
+    assert requests == (["https://bootstrap.pypa.io/get-pip.py"] if mode in ("online", "bad-download") else [])
+    assert script.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [script]
