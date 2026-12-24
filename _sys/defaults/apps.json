@@ -1459,9 +1459,9 @@
     {
       "id": "libreoffice",
       "source": "ContentFlow",
-      "pin": "26.8.3",
-      "origin": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
-      "integrity": "sha256:0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+      "pin": "26.8.4",
+      "origin": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi",
+      "integrity": "sha256:ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db",
       "format": "installer",
       "bins": [
         "soffice.com",
@@ -1469,8 +1469,8 @@
       ],
       "license": "MPL-2.0",
       "max_bytes": 536870912,
-      "exact_bytes": 376311808,
-      "winget_blob": "2e1ff75bf84cc156ae5353ab60276b613890858e"
+      "exact_bytes": 376360960,
+      "winget_blob": "6240a0cadf1c69c8abcbe161c0468b7d8c766a89"
     },
     {
       "id": "faster-whisper",

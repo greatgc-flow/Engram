@@ -70,19 +70,21 @@ def test_bad_scope_version_and_busy_peer(sandbox, monkeypatch):
 @pytest.mark.parametrize("name,previous,target", [
     ("codex", "0.179.0", "0.180.0"),
     ("claude", "2.1.354", "2.1.355"),
-    ("agy", "1.6.1", "1.6.2"),
+    ("agy", "1.6.2", None),
 ])
 def test_independent_of_peerhub_even_with_stale_report(sandbox, monkeypatch, name, previous, target):
     root, state = sandbox
     report = root.parent / "stale.json"
     report.write_text('{"result":"FAIL"}', encoding="utf-8")
     monkeypatch.setenv("ENGRAM_PEER_PROBE", str(report))
-    monkeypatch.setattr(manual, "latest", lambda _: target)
     state[name] = previous
     if name == "agy":
         catalog = manual.provisioner._load_tool_catalog(root)
+        target = manual.entry(catalog, name)["version"]
+        assert target != previous
         manual.entry(catalog, name)["version"] = previous
         (root / "tool-catalog.v1.json").write_text(json.dumps(catalog), encoding="utf-8")
+    monkeypatch.setattr(manual, "latest", lambda _: target)
     assert run("--only", name, "--manual", "-y") == "success"
     assert state[name] == target
     assert run("--rollback", "--only", name, "-y") == "success"

@@ -298,11 +298,11 @@
     "id": "libreoffice",
     "group": "docs",
     "title": "LibreOffice",
-    "version": "26.8.3",
+    "version": "26.8.4",
     "homepage": "https://www.libreoffice.org/download/download-libreoffice/",
     "license": "MPL-2.0",
     "kind": "link",
-    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/",
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/",
     "sha256": "TBD",
     "max_bytes": 0,
     "bins": [

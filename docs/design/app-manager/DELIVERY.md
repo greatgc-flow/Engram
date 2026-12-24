@@ -400,3 +400,15 @@ The online 3.12 install probe at 0fe0e9d returned an HTTP error without a status
 ### Windows archive correction on 2026-12-23
 
 The 13.69 vendor download intermittently refused clean setup. The [official Windows download](https://exiftool.org/) supplies 13.70 in a different layout. Both the project download and mirror returned 11,304,102 bytes matching the [published SHA-256](https://exiftool.org/checksums.txt). Strip one directory and rename the interactive launcher to ExifTool.exe alongside exiftool_files. Keep the manual update policy and the checksum gate. Refresh the portable cache and regenerate pending plans. Earlier local overrides remain untouched.
+
+### Windows dependency review on 2026-12-25
+
+Repeat the December 23 stable wheel query for the 11 requirement rows, shared setuptools pin, database wheel and 197 Hindsight packages. Use CPython 3.15 and cp315 for the 15 bootstrap rows. All bootstrap pins matched. Advance the test dependency Hypothesis to 6.178.0. Of the 197 provider rows, 173 matched and 16 had newer candidates. Stable replacements for eight OpenTelemetry prereleases remain NOT_RUN.
+
+For a fresh resolution, remove hashes in a temporary input and change only those 16 exact constraints to lower bounds at the recorded versions. Run `uv pip compile --python-version 3.14 --python-platform windows --only-binary :all:` with a new output path. Keep the same 197 names and reject downgrades. Six wheels advanced (boto3, botocore, claude-agent-sdk, httpcore2, httpx2 and regex). Check the selected filenames and SHA-256 against PyPI, then repeat pip download offline with `--no-index --find-links WHEELS --require-hashes --no-deps` for the six changed rows. Both checks passed. Ten newer candidates remained outside this solution.
+
+Checked 50 tool or payload records against upstream metadata or recorded hashes. Compared both in-tree Lite versions with the signed catalog. Claude Code 2.1.358 and Codex 0.180.0 matched npm integrity for the launchers and Windows x64 packages. Verified the native executable paths. The agy 1.6.4 Windows binary matched the updater SHA-512. ExifTool 13.71 matched the vendor checksum and ZIP layout. Keep manual updates and local overrides. The latest whisper.cpp tag v1.9.6 lacked the required Windows ZIP. Retain the existing archive pending compatible replacement evidence.
+
+The LibreOffice 26.8.4 x64 MSI matched the [WinGet 26.8.4.1 manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/t/TheDocumentFoundation/LibreOffice/26.8.4.1) and measured 376,360,960 bytes. Keep system staging separate. Installer execution and publisher qualification remain NOT_RUN. Regenerate saved plans before staging.
+
+[Disconnected Windows](https://github.com/greatgc-flow/Engram/actions/runs/51643521772/job/159631764471) on 46747a0 refused missing distlib and missing setuptools separately, then restored 11 package versions and retained the editable source binding. Signed independent delivery, private cross-host restore and released rescue coverage remain NOT_RUN.

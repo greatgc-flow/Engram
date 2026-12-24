@@ -63,7 +63,7 @@ def test_T054_exact_size_for_each_installer():
     assert {k: v["exact_bytes"] for k, v in handoff.candidates(c).items()} == {
         "espeak-ng": 12765862,
         "tesseract": 20531742,
-        "libreoffice": 376311808,
+        "libreoffice": 376360960,
     }
 
 
@@ -130,7 +130,7 @@ def test_T054_staged_receipt_only(tmp_path, monkeypatch, capsys):
         (
             "libreoffice",
             "soffice.com",
-            "LibreOffice 26.8.3.1",
+            "LibreOffice 26.8.4.1",
             "--help",
             "  --convert-to pdf",
         ),
