@@ -766,3 +766,24 @@ def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
         (wheels / "extra-1-py3-none-any.whl").write_bytes(b"extra")
     with pytest.raises(ValueError, match="wheel"):
         drill.verify_wheels(wheels, lock)
+
+
+@pytest.mark.parametrize("damage", ["missing", "version", "unrequested", "empty"])
+def test_T099_snapshot_replay_requires_the_requested_extra_and_dependencies(damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    rows = [{"name": "distlib", "version": "0.4.5", "requested": True},
+            {"name": "pydantic_core", "version": "2.50.5", "requested": False}]
+    before = {"packages": rows}
+    after = {"packages": [dict(row) for row in reversed(rows)]}
+    drill.verify_snapshot_replay(before, after)
+    if damage == "missing":
+        after["packages"].pop(0)
+    elif damage == "version":
+        after["packages"][0]["version"] = "0"
+    elif damage == "unrequested":
+        after["packages"][1]["requested"] = False
+    else:
+        before = after = {"packages": []}
+    with pytest.raises(ValueError, match="snapshot"):
+        drill.verify_snapshot_replay(before, after)

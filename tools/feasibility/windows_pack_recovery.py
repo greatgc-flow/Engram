@@ -376,6 +376,57 @@ def stage_bootstrap(inputs):
     verify_wheels(wheels, lock)
 
 
+def verify_snapshot_replay(before, after):
+    """Compare package versions without emitting package records."""
+    def inventory(snapshot):
+        rows = snapshot["packages"]
+        if not any(row["name"].lower() == "distlib" and row["requested"] for row in rows):
+            raise ValueError("Missing requested package in snapshot")
+        return sorted((row["name"].lower(), row["version"]) for row in rows)
+
+    if inventory(before) != inventory(after):
+        raise ValueError("Restored versions differ from snapshot")
+
+
+def rehearse_snapshot(root, python, wheels, env):
+    """Exercise the actual rebuild steps in a disposable root without replacing Python."""
+    from core import env_ops, python_manager, venv_manager
+
+    def runner(argv, timeout):
+        result = subprocess.run(argv, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
+        return result.returncode, result.stdout + result.stderr
+
+    pin = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
+    plan = python_manager.plan_python_update(
+        root, pin["version"], installed=pin["version"], url=pin["url"], sha256=pin["sha256"],
+        offline=True, force=True, venv_policy="rebuild", runner=runner)
+    steps = {step.name: step for step in plan}
+    ctx = env_ops.OpContext(root, env_ops.new_op_id("update"), "update", {}, {})
+    steps["snapshot-packages"].do(ctx)
+    snapshot = ctx.data["snapshot"]
+    extra, = wheels.glob("distlib-*.whl")
+    withheld = extra.rename(root.parent / extra.name)
+
+    def preflight():
+        python_manager.preflight_restore(python, snapshot, runner=runner, offline=True, wheelhouse=wheels)
+
+    try:
+        preflight()
+    except RuntimeError as exc:
+        if "required artifacts unavailable offline" not in str(exc):
+            raise
+    else:
+        raise ValueError("Missing wheel did not block snapshot restore")
+    withheld.rename(extra)
+    preflight()
+    for name in ("quarantine-venv", "create-venv", "restore-packages"):
+        steps[name].do(ctx)
+    restored = venv_manager.build_snapshot(root, now=env_ops.utc_now())
+    verify_snapshot_replay(snapshot, restored)
+    print(json.dumps({"offline_snapshot_replay": "PASS", "missing_wheel_blocked": True,
+                      "matching_versions": len(restored["packages"])}))
+
+
 def rehearse_bootstrap(folder, media, inputs):
     """Install the full runtime baseline separately from the apps-only engine."""
     from core import python_manager
@@ -404,10 +455,11 @@ def rehearse_bootstrap(folder, media, inputs):
     target = root / "env/venv"
     run(python, "-m", "virtualenv", "--no-download", "--no-periodic-update", target)
     venv = target / "Scripts/python.exe"
-    run(venv, "-m", "pip", "install", *source, *pins.values())
+    run(venv, "-m", "pip", "install", *source, *pins.values(), "distlib")
+    rehearse_snapshot(root, python, wheels, env)
     wheels.rename(folder / "detached")
     run(venv, "-m", "pip", "check")
-    run(venv, "-c", "import filelock, winpty, psutil, pydantic, sys; assert sys.prefix != sys.base_prefix")
+    run(venv, "-c", "import distlib, filelock, winpty, psutil, pydantic, sys; assert sys.prefix != sys.base_prefix")
     print(json.dumps({"offline_wheel_bootstrap": "PASS", "wheelhouse_detached": True}))
 
 
