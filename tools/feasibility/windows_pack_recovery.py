@@ -382,7 +382,8 @@ def verify_snapshot_replay(before, after):
         rows = snapshot["packages"]
         if not any(row["name"].lower() == "distlib" and row["requested"] for row in rows):
             raise ValueError("Missing requested package in snapshot")
-        return sorted((row["name"].lower(), row["version"]) for row in rows)
+        return sorted((row["name"].lower(), row["version"], bool(row.get("editable")),
+                       row.get("editable_url", "")) for row in rows)
 
     if inventory(before) != inventory(after):
         raise ValueError("Restored versions differ from snapshot")
@@ -456,8 +457,24 @@ def rehearse_bootstrap(folder, media, inputs):
     run(python, "-m", "virtualenv", "--no-download", "--no-periodic-update", target)
     venv = target / "Scripts/python.exe"
     run(venv, "-m", "pip", "install", *source, *pins.values(), "distlib")
+    project = folder / "editable project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["setuptools==84.2.1"]\nbuild-backend = "setuptools.build_meta"\n'
+        '[project]\nname = "local-probe"\nversion = "1.0"\n'
+        '[tool.setuptools]\npy-modules = ["local_probe"]\n', encoding="utf-8")
+    module = project / "local_probe.py"
+    module.write_text("value = 1\n", encoding="utf-8")
+    run(venv, "-m", "pip", "install", *source, "-e", project)
+    probe = ("import local_probe, pathlib, sys; "
+             "assert pathlib.Path(local_probe.__file__).samefile(sys.argv[1]); "
+             "assert local_probe.value == int(sys.argv[2])")
+    run(venv, "-I", "-c", probe, module, "1")
     rehearse_snapshot(root, python, wheels, env)
     wheels.rename(folder / "detached")
+    module.write_text("value = 2026\n", encoding="utf-8")
+    run(venv, "-I", "-c", probe, module, "2026")
+    print(json.dumps({"offline_editable_replay": "PASS", "source_edit_visible": True}))
     run(venv, "-m", "pip", "check")
     run(venv, "-c", "import distlib, filelock, winpty, psutil, pydantic, sys; assert sys.prefix != sys.base_prefix")
     print(json.dumps({"offline_wheel_bootstrap": "PASS", "wheelhouse_detached": True}))

@@ -787,3 +787,17 @@ def test_T099_snapshot_replay_requires_the_requested_extra_and_dependencies(dama
         before = after = {"packages": []}
     with pytest.raises(ValueError, match="snapshot"):
         drill.verify_snapshot_replay(before, after)
+
+
+@pytest.mark.parametrize("damage", ["regular", "redirected"])
+def test_T099_same_version_cannot_mask_lost_editable_binding(damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    source = "file:///C:/private%20fixture"
+    package = dict(name="local-probe", version="1.0", editable=True, editable_url=source, requested=True)
+    extra = dict(name="distlib", version="0.4.5", requested=True)
+    before = {"packages": [extra, package]}
+    changed = dict(package, editable=False) if damage == "regular" else dict(package, editable_url=source + "-other")
+    with pytest.raises(ValueError, match="snapshot") as exc:
+        drill.verify_snapshot_replay(before, {"packages": [extra, changed]})
+    assert source not in str(exc.value)

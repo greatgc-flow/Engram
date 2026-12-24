@@ -36,7 +36,12 @@ For Python swaps, a PATCH keeps `env/venv` and its packages and refreshes
 its interpreter link. A MINOR rebuilds it with `virtualenv` (embedded Python
 has no stdlib `venv`), reinstalls the baseline for the new interpreter,
 restores requested packages at recorded versions, and reinstalls editable
-installs whose paths exist; missing paths are skipped and reported. Failures
+installs whose paths exist. The warning counts skipped editable installs without
+printing project names or paths. After restoring each missing source folder,
+open the target Engram shell and run `python -m pip install -e .` from that
+project. For disconnected use, add `--no-index --find-links "D:\Engram Media\wheels"`
+with the actual folder containing the build and runtime dependencies. Run
+`python -m pip check` and verify the import path in a new process. Failures
 before commit roll back both trees. See the Venv paragraph and package flags
 in [`engram update` help](../_sys/core/help/update.txt).
 

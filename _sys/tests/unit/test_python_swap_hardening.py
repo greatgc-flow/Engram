@@ -768,3 +768,13 @@ def test_minor_update_uses_local_wheels_only_offline(minor_world, offline):
         assert ("--find-links" in args) == offline
         if offline:
             assert args[args.index("--find-links") + 1] == str(wheels)
+
+
+def test_minor_rebuild_reports_missing_editable_without_exposing_source(minor_world, capsys):
+    w = minor_world
+    source = add_editable(w)
+    source.rename(w.root / "unavailable")
+    assert run(w, w.plan(offline=True))["phase"] == "COMMITTED"
+    report = capsys.readouterr().out
+    assert "Skipped 1 editable install" in report and "pip install -e" in report
+    assert str(source) not in report and "editable-project" not in report

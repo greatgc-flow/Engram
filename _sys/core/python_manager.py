@@ -890,6 +890,10 @@ def plan_python_update(
             if rc != 0:
                 raise RuntimeError(f"editable package restore failed: {output}")
         ctx.data["skipped_editable"] = plan["skipped_editable"]
+        if plan["skipped_editable"]:
+            count = len(plan["skipped_editable"])
+            print(f"[Warning] Skipped {count} editable install(s) with unavailable sources. "
+                  "Restore the source folders and run python -m pip install -e . in each project.")
 
     def do_regenerate(ctx):
         result = venv_repair.regenerate_console_scripts(venv_dir, runner=runner)
