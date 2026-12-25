@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ROOT / "_sys"
@@ -314,8 +314,14 @@ def build_drill(source_media, output):
         copy_drill_media(source_media, stage / "media", selected)
         verified = check_media(stage / "_sys", stage / "media", clean=True)
         with ZipFile(bundle, "a") as archive:
+            # Use the committed launcher's timestamp instead of the local copy time.
+            timestamp = archive.getinfo("engram.cmd").date_time
             for path in verified:
-                archive.write(path, path.relative_to(stage).as_posix())
+                entry = ZipInfo(path.relative_to(stage).as_posix(), timestamp)
+                entry.create_system = 0
+                entry.external_attr = 0x20
+                with path.open("rb") as src, archive.open(entry, "w") as dest:
+                    shutil.copyfileobj(src, dest)
         from core.apps_artifact import hashed
         digest = hashed(bundle)
         with bundle.open("rb") as src, output.open("xb") as dest:

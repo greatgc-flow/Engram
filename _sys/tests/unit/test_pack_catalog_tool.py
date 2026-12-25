@@ -815,3 +815,28 @@ def test_T099_same_version_cannot_mask_lost_editable_binding(damage):
     with pytest.raises(ValueError, match="snapshot") as exc:
         drill.verify_snapshot_replay(before, {"packages": [extra, changed]})
     assert source not in str(exc.value)
+
+
+def test_T099_drill_digest_is_independent_of_copy_time(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    media = tmp_path / "inputs"
+    media.mkdir()
+    (media / "pandoc.zip").write_bytes(b"converter")
+    monkeypatch.setattr(pack_catalog, "check_media", lambda root, folder, clean: [folder / "pandoc.zip"])
+    copy = drill.copy_drill_media
+
+    def build(name, timestamp):
+        def copy_at(source, target, files):
+            copy(source, target, files)
+            os.utime(target / "pandoc.zip", (timestamp, timestamp))
+
+        monkeypatch.setattr(drill, "copy_drill_media", copy_at)
+        output = tmp_path / name
+        digest = drill.build_drill(media, output)
+        with ZipFile(output) as archive:
+            assert archive.read("media/pandoc.zip") == b"converter"
+        return digest
+
+    assert build("first.zip", 1700000000) == build("second.zip", 1800000000)

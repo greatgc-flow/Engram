@@ -62,7 +62,7 @@ On the preparation PC, use Python, Git and a clean checkout of the reviewed comm
 python -I -B tools\feasibility\windows_pack_recovery.py --build-drill "D:\Review\pack-media" "D:\Review\Engram-drill.zip"
 ```
 
-Record the printed revision and SHA-256 separately. The ZIP contains committed launcher and test code, shipped defaults, both Python archives, Pandoc and both Lite ZIPs. Keep this internal rehearsal separate from the 3.13.2 rescue kit.
+Record the printed revision and SHA-256 separately. To check repeatability, build again to another filename with the same commit, tools and inputs. The digests must match even if the files were copied at different times. The ZIP contains committed launcher and test code, shipped defaults, both Python archives, Pandoc and both Lite ZIPs. Keep this internal rehearsal separate from the 3.13.2 rescue kit.
 
 On a disposable Windows x64 PC, disconnect networking and check the ZIP against the digest from the preparation PC. Stop on any mismatch. Extract to a short new local folder. In PowerShell, from the extracted folder, run the following command under the host's script policy.
 
