@@ -292,30 +292,38 @@ def check_media(root, media, *, clean=False):
         launcher = media / "python" / f"python-{version}-embed-amd64.zip"
         converter = media / "pandoc.zip"
         required.extend([launcher, converter])
-    missing = []
+    problems = []
     for path in required:
         relative = path.relative_to(media).as_posix()
         try:
             _plain(media, relative)
-        except ValueError as exc:
-            raise ValueError(f"linked media input: {relative}") from exc
-        if not path.is_file():
-            missing.append(relative)
-    catalog._require(not missing, "missing media: " + ", ".join(missing))
-    if clean:
-        catalog._require(apps_artifact.hashed(launcher) == engine["sha256"], f"invalid {launcher.name}")
+        except ValueError:
+            problems.append(f"linked media input: {relative}")
+            continue
+        except OSError:
+            problems.append(f"unreadable media: {relative}")
+            continue
         try:
-            apps_artifact.verify(converter, variant)
+            if not path.is_file():
+                problems.append(f"missing media: {relative}")
+            elif path == runtime:
+                with path.open("rb") as stream:
+                    catalog._require(path.stat().st_size == pin.size and
+                                     file_digest(stream, "sha256").hexdigest() == pin.sha256,
+                                     "runtime size or digest differs")
+            elif path in packs:
+                release = packs[path]
+                catalog._require(path.stat().st_size == release.artifact[1], "invalid archive size")
+                pack_installed._archive_members(path.read_bytes(), release)
+            elif path == launcher:
+                catalog._require(apps_artifact.hashed(path) == engine["sha256"], "launcher digest differs")
+            else:
+                apps_artifact.verify(path, variant)
         except ValueError as exc:
-            raise ValueError(f"{converter.name}: {exc}") from exc
-    catalog._require(runtime.stat().st_size == pin.size and
-                     sha256(runtime.read_bytes()).hexdigest() == pin.sha256, f"invalid {runtime.name}")
-    for path, release in packs.items():
-        catalog._require(path.stat().st_size == release.artifact[1], f"invalid size for {path.name}")
-        try:
-            pack_installed._archive_members(path.read_bytes(), release)
-        except ValueError as exc:
-            raise ValueError(f"{path.name}: {exc}") from exc
+            problems.append(f"{relative}: {exc}")
+        except OSError:
+            problems.append(f"unreadable media: {relative}")
+    catalog._require(not problems, " | ".join(problems))
     if clean:
         print(f"Verified embedded Python {version} and Pandoc {variant['pin']}.")
     print(f"Verified Python {pin.version} and both Lite archives for catalog {current.sequence}. No installation.")

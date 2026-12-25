@@ -549,13 +549,19 @@ def rehearse_media(folder, source_media, *, bridge=False):
     runtime = next((media / "python").glob("cpython-*.tar.gz"))
     runtime.rename(folder / runtime.name)
     missing_pack.rename(detached)
+    converter = media / "pandoc.zip"
+    intact = converter.rename(folder / "intact-pandoc.zip")
+    converter.write_bytes(b"interrupted copy")
     failed = subprocess.run(check, capture_output=True, text=True, timeout=90)
     assert failed.returncode == 1 and missing_pack.name in failed.stderr and runtime.name in failed.stderr, failed
+    assert converter.name in failed.stderr and "contentflow-" not in failed.stderr, failed
     assert not (folder / "new installation").exists()
+    intact.replace(converter)
     (folder / runtime.name).rename(runtime)
     detached.rename(missing_pack)
     subprocess.run(check, check=True, timeout=90)
-    print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS"}))
+    print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS",
+                      "damaged_converter_reported": "PASS"}))
     root = folder / "new installation" / "_sys"
     command = install_converter(root, media)
     assert not (root / "env/python").exists()

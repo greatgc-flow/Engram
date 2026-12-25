@@ -335,6 +335,7 @@ def test_T099_check_media_before_install(transition_root, tmp_path, capsys):
     refused(archive.name, ai.name)
     archive.parent.mkdir()
     archive.write_bytes(runtime[::-1])
+    refused(archive.name, ai.name)
     ai.write_bytes(original)
     refused(archive.name)
     archive.write_bytes(runtime)
@@ -398,8 +399,21 @@ def test_T099_clean_media_checks_launcher_and_converter(transition_root, tmp_pat
         pack_catalog.check_media(transition_root, media, clean=True)
     engine.write_bytes(b"broken")
     converter.write_bytes(b"broken")
-    with pytest.raises(ValueError, match="embed-amd64.zip"):
+    runtime = media / "python" / python_provider.asset_name(pin)
+    ai = media / "releases/ai-v0.1.0/ai-0.1.0.zip"
+    original = ai.read_bytes()
+    ai.write_bytes(original[::-1])
+    runtime.unlink()
+    with pytest.raises(ValueError) as error:
         pack_catalog.check_media(transition_root, media, clean=True)
+    report = str(error.value)
+    for path in (engine, converter, runtime, ai):
+        assert report.count(path.relative_to(media).as_posix()) == 1
+    assert "contentflow" not in report and str(media) not in report
+    assert not runtime.exists() and ai.read_bytes() == original[::-1]
+    assert not (transition_root / "data").exists()
+    runtime.write_bytes(payload)
+    ai.write_bytes(original)
     engine.write_bytes(b"engine")
     with pytest.raises(ValueError, match="pandoc.zip"):
         pack_catalog.check_media(transition_root, media, clean=True)

@@ -70,7 +70,7 @@ On a disposable Windows x64 PC, disconnect networking and check the ZIP against 
 powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected
 ```
 
-No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, temporarily removes the managed runtime and one pack from a copy, checks refusal, restores them, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. Look for `public_pack_commands` and `offline_conversion` with result `PASS`. The drill supplies a separate temporary launcher for the pack commands. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use the normal setup and the following pack procedure.
+No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, removes the managed runtime and one pack from a temporary copy and truncates the copied Pandoc ZIP. It requires all three problems in one failed check before creating the installation. It restores the files, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. Look for `public_pack_commands` and `offline_conversion` with result `PASS`. The drill supplies a separate temporary launcher for the pack commands. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use the normal setup and the following pack procedure.
 
 With an existing checkout and Python, use `python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"` to exercise just the inner rehearsal.
 
@@ -94,7 +94,7 @@ For a fresh installation of **both** Lite packs, check the copied media before i
 python -I -B tools\release\pack_catalog.py check-media --root . --media "D:\Review\pack-media"
 ```
 
-Stop on any error. Replace missing or damaged files from the reviewed source and repeat the check. Once it passes, run the following command from the intended new Engram folder if managed Python 3.12 is absent.
+Stop on any error. The check lists missing or damaged files together using paths relative to the kit. Replace each listed file from the reviewed source and repeat the check. Once it passes, run the following command from the intended new Engram folder if managed Python 3.12 is absent.
 
 ```bat
 engram python install 3.12 --offline --cache-dir "D:\Review\pack-media\python" --yes
