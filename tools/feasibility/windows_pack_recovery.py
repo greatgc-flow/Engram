@@ -511,9 +511,22 @@ def standalone_drill(folder, media, *, disconnected=False):
     env["PATH"] = os.pathsep.join(map(str, (system, system.parent, shell)))
     for key in ("PYTHONPATH", "PYTHONHOME", "ENGRAM_SYS_DIR", "VIRTUAL_ENV", "PSMODULEPATH"):
         env.pop(key, None)
-    subprocess.run([shell / "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-                    "Bypass", "-File", extracted / "tools/feasibility/offline_drill.ps1"],
-                   cwd=extracted, env=env, check=True, timeout=240)
+    command = [shell / "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+               "Bypass", "-File", extracted / "tools/feasibility/offline_drill.ps1"]
+    # Withhold one input only in the disposable extraction, never in the source kit.
+    converter = extracted / "media/pandoc.zip"
+    withheld = converter.rename(folder / "withheld-pandoc.zip")
+    try:
+        failed = subprocess.run(command + ["-VerifyOnly"], cwd=extracted, env=env,
+                                capture_output=True, timeout=90)
+        assert failed.returncode and b"missing media: pandoc.zip" in failed.stderr, failed
+    finally:
+        withheld.rename(converter)
+    checked = subprocess.run(command + ["-VerifyOnly"], cwd=extracted, env=env,
+                             capture_output=True, check=True, timeout=90)
+    assert b"No installation." in checked.stdout and b"preinstall_media_check" not in checked.stdout, checked
+    print(json.dumps({"verify_only": "PASS", "missing_converter_blocked": True}))
+    subprocess.run(command, cwd=extracted, env=env, check=True, timeout=240)
     print(json.dumps({"standalone_drill": "PASS", "engine": "embedded"}))
 
 

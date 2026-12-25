@@ -1,5 +1,5 @@
 # Run only from the verified, extracted drill ZIP. No host Python, Git or downloads.
-param([switch]$RequireDisconnected)
+param([switch]$RequireDisconnected, [switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 
 function Confirm-DrillIsolation {
@@ -34,8 +34,15 @@ try {
     $engine = Join-Path $temp 'engine'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $engine)
-    & (Join-Path $engine 'python.exe') -I -B -X utf8 (Join-Path $PSScriptRoot 'windows_pack_recovery.py') --offline-media $media
-    if ($LASTEXITCODE -ne 0) { throw 'Offline rehearsal failed' }
+    $python = Join-Path $engine 'python.exe'
+    if ($VerifyOnly) {
+        $checker = Join-Path $root 'tools\release\pack_catalog.py'
+        & $python -I -B -X utf8 $checker check-media --clean --root $root --media $media
+        if ($LASTEXITCODE -ne 0) { throw 'Offline media verification failed' }
+    } else {
+        & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'windows_pack_recovery.py') --offline-media $media
+        if ($LASTEXITCODE -ne 0) { throw 'Offline rehearsal failed' }
+    }
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }

@@ -125,6 +125,8 @@ T097 requires verified independent signed URLs and a compatibility check for bot
 
 #### Disconnected Windows drill
 
+The standard Windows job runs `-VerifyOnly` with a system-only PATH before the full rehearsal. It withholds Pandoc in the temporary extraction, requires the missing filename, restores the file and checks for `No installation.` Require `verify_only` and `missing_converter_blocked`. The disconnected guest runs the full rehearsal. A verification-only result cannot qualify either installation gate.
+
 The five input entries use the timestamp of engram.cmd from the Git archive. Check the printed revision and drill_sha256 in both Windows jobs for the same commit and inputs. Copy time and output name must not affect the digest. Different Git versions or checkout settings may change the committed archive. Verify the transferred ZIP against the recorded digest before extraction. Reproducibility alone cannot establish publisher identity.
 
 Run the [automated command](README.md#rehearse-a-clean-offline-selection) on a compatible Windows Server 2022 Docker host. The connected preparation process downloads the runtimes and converter, verifies both Lite ZIPs from Engram, builds a five-input kit from committed code and compares the transferred ZIP with the build digest before extraction. It passes only the extracted directory into a disposable Server Core container at `C:\kit` with a read-only mount and `--network none`. PowerShell checks for active non-loopback interfaces at entry and exit. Record the commit, kit digest, interface observations, missing-input result, both pack launches and HTML digest. The sample digest covers decoded UTF-8 text with normalized newlines.

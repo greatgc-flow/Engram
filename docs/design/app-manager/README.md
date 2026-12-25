@@ -64,7 +64,17 @@ python -I -B tools\feasibility\windows_pack_recovery.py --build-drill "D:\Review
 
 Record the printed revision and SHA-256 separately. To check repeatability, build again to another filename with the same commit, tools and inputs. The digests must match even if the files were copied at different times. The ZIP contains committed launcher and test code, shipped defaults, both Python archives, Pandoc and both Lite ZIPs. Keep this internal rehearsal separate from the 3.13.2 rescue kit.
 
-On a disposable Windows x64 PC, disconnect networking and check the ZIP against the digest from the preparation PC. Stop on any mismatch. Extract to a short new local folder. In PowerShell, from the extracted folder, run the following command under the host's script policy.
+On a disposable Windows x64 PC, disconnect networking and check the ZIP against the digest from the preparation PC. Stop on any mismatch. Extract to a short new local folder. From the extracted folder, use PowerShell under the host's script policy.
+
+To check the five inputs only, run
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected -VerifyOnly
+```
+
+Require exit code zero and the message `No installation.` The script checks and temporarily extracts the embedded Python engine, verifies the signed catalog and media, then removes its temporary engine. It does not install packs or run the sample. If any check fails, replace the reported files from the reviewed source and retry. This mode does not replace the outer ZIP hash check.
+
+For the full rehearsal, omit `-VerifyOnly`.
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected

@@ -484,6 +484,7 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     def fixture(media, output):
         with ZipFile(output, "w") as bundle:
             bundle.writestr("tools/feasibility/offline_drill.ps1", "# fixture")
+            bundle.writestr("media/pandoc.zip", b"fixture")
         return sha256(output.read_bytes()).hexdigest()
 
     system = tmp_path / "Windows"
@@ -493,9 +494,20 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONHOME", "host-python")
     monkeypatch.setattr(drill, "build_drill", fixture)
     calls = []
-    monkeypatch.setattr(drill.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        converter = kwargs["cwd"] / "media/pandoc.zip"
+        if not converter.exists():
+            return subprocess.CompletedProcess(args, 1, b"", b"missing media: pandoc.zip")
+        assert converter.read_bytes() == b"fixture"
+        return subprocess.CompletedProcess(args, 0, b"No installation.", b"")
+
+    monkeypatch.setattr(drill.subprocess, "run", run)
     drill.standalone_drill(tmp_path, tmp_path / "media")
-    (args, options), = calls
+    assert [args[-1] for args, _ in calls[:2]] == ["-VerifyOnly", "-VerifyOnly"]
+    assert len(calls) == 3
+    args, options = calls[-1]
     assert args[0] == system / "System32/WindowsPowerShell/v1.0/powershell.exe"
     assert "host-toolchain" not in options["env"]["PATH"]
     assert "PYTHONHOME" not in options["env"]
