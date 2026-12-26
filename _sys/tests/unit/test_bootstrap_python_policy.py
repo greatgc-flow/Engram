@@ -90,3 +90,98 @@ def test_hash_commands_escape_single_quotes_in_the_path(text):
     assert "_ZIP_PS" in text
     assert "!ZIP_PATH:'=''!" in text
     assert "-LiteralPath '!ZIP_PATH!'" not in text
+
+
+def test_full_setup_checks_pip_on_retry_before_dispatch(text):
+    assert 'curl -L "!GET_PIP_URL!"' not in text
+    check = text.index("bootstrap_pip.py")
+    assert text.index("Python bootstrap postcondition failed") < check < text.index("Handing over")
+    assert "if errorlevel 1 exit /b 1" in text[check:text.index("Handing over")]
+
+
+@pytest.mark.parametrize("failure", ["download", "checksum", "install", "postcondition"])
+def test_pip_bootstrap_preserves_cache_and_retries(tmp_path, monkeypatch, failure):
+    import hashlib
+    import subprocess
+    from core import bootstrap_pip as bootstrap
+
+    cache = tmp_path / "setup files" / "get-pip.py"
+    cache.parent.mkdir()
+    cache.write_bytes(b"previous copy")
+    valid = b"reviewed bootstrap"
+    monkeypatch.setattr(bootstrap, "GET_PIP_SHA256", hashlib.sha256(valid).hexdigest())
+    installed = False
+    runs = []
+
+    def run(args, **kwargs):
+        nonlocal installed
+        if args[0] == "curl.exe":
+            Path(args[-1]).write_bytes(b"incomplete" if failure in ("download", "checksum") else valid)
+            if failure == "download":
+                raise subprocess.CalledProcessError(22, args)
+        elif "-m" in args:
+            return subprocess.CompletedProcess(args, 0 if installed else 1)
+        else:
+            runs.append(Path(args[2]).read_bytes())
+            if failure == "install":
+                raise subprocess.CalledProcessError(1, args)
+            installed = failure != "postcondition"
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises((RuntimeError, subprocess.CalledProcessError)):
+        bootstrap.ensure_pip(cache, "https://bootstrap.pypa.io/get-pip.py")
+    assert cache.read_bytes() == b"previous copy"
+    assert runs == ([] if failure in ("download", "checksum") else [valid])
+    assert list(cache.parent.iterdir()) == [cache]
+    failure = None
+    bootstrap.ensure_pip(cache, "https://bootstrap.pypa.io/get-pip.py")
+    assert installed and cache.read_bytes() == valid
+    count = len(runs)
+    bootstrap.ensure_pip(cache, "https://bootstrap.pypa.io/get-pip.py")
+    assert len(runs) == count
+
+
+def test_pip_bootstrap_reuses_reviewed_cache(tmp_path, monkeypatch):
+    import hashlib
+    import subprocess
+    from core import bootstrap_pip as bootstrap
+
+    cache = tmp_path / "get-pip.py"
+    cache.write_bytes(b"verified")
+    monkeypatch.setattr(bootstrap, "GET_PIP_SHA256", hashlib.sha256(cache.read_bytes()).hexdigest())
+    results = iter([False, True])
+    monkeypatch.setattr(bootstrap, "_ready", lambda: next(results))
+    commands = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: commands.append(args))
+    bootstrap.ensure_pip(cache, "https://bootstrap.pypa.io/get-pip.py")
+    assert len(commands) == 1 and Path(commands[0][2]) == cache
+
+
+@pytest.mark.parametrize("mode", ["online", "offline", "bad-download", "verified"])
+def test_update_uses_only_reviewed_bootstrap_without_overwriting_local_copy(tmp_path, monkeypatch, mode):
+    import hashlib
+    from core import python_manager
+
+    script = tmp_path / "get-pip.py"
+    reviewed = b"reviewed fixture"
+    original = reviewed if mode == "verified" else b"incomplete or customized"
+    script.write_bytes(original)
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(reviewed).hexdigest())
+    requests = []
+
+    def download(url, path):
+        requests.append(url)
+        path.write_bytes(b"truncated" if mode == "bad-download" else reviewed)
+
+    if mode in ("offline", "bad-download"):
+        with pytest.raises(RuntimeError, match="Bootstrap checksum mismatch"):
+            with python_manager._verified_bootstrap(script, mode == "offline", download):
+                pytest.fail("Unverified script reached the runner")
+    else:
+        with python_manager._verified_bootstrap(script, mode == "verified", download) as selected:
+            assert selected.read_bytes() == reviewed
+            assert (selected == script) == (mode == "verified")
+    assert requests == (["https://bootstrap.pypa.io/get-pip.py"] if mode in ("online", "bad-download") else [])
+    assert script.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [script]

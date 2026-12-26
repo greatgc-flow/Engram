@@ -179,7 +179,7 @@ def _parser_flags(parser):
 
 @pytest.mark.parametrize("verb", cli_help.verbs())
 def test_public_parser_options_equal_help_options(verb, tmp_path, monkeypatch):
-    from core import backups, doctor, isolation_check, pack_cli, python_cli, tidy_temp, uninstaller, updater
+    from core import apps_cli, backups, doctor, isolation_check, pack_cli, python_cli, tidy_temp, uninstaller, updater
     from core.media import portal
     from checks import backup_personal_data
 
@@ -187,6 +187,7 @@ def test_public_parser_options_equal_help_options(verb, tmp_path, monkeypatch):
     entries = {
         "python": lambda: python_cli.run(ctx),
         "pack": lambda: pack_cli.run(ctx),
+        "apps": lambda: apps_cli.run(ctx),
         "repair": lambda: repair.repair_main(ctx),
         "relocate": lambda: repair.relocate_main(ctx),
         "update": lambda: updater._parse_args([]),

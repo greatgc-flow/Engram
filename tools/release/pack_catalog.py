@@ -3,7 +3,7 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -70,6 +70,264 @@ def _manifest_inputs(root, manifests, candidates, historical):
     for digest in retained.keys() - inputs.keys():
         pack_installed._release(root, retained[digest])
     return inputs
+
+
+def prepare_transition(root, out):
+    """Stage reviewed release media and an unsigned draft without altering the source."""
+    out = out.resolve()
+    catalog._require(not out.exists() and not out.is_relative_to(root.resolve()),
+                     "choose a new output directory outside the system root")
+    current = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
+                     "review the changed pack selection")
+    doc = catalog.decode_metadata(catalog.read_metadata(root, _CATALOG, _LIMIT))
+    catalog._require(doc["sequence"] == current.sequence and
+                     doc["releases"] == list(current.candidates.values()), "catalog changed")
+    draft = {"sequence": current.sequence + 1, "expires_at": doc["expires_at"], "releases": []}
+    restore = Path(__file__).resolve().parents[2] / "packs/restore_sources.py"
+    with TemporaryDirectory(dir=out.parent) as temp:
+        stage = Path(temp) / "media"
+        subprocess.run([sys.executable, "-I", "-B", str(restore), str(stage), "--releases-only"],
+                       check=True, timeout=90)
+        manifests = stage / "manifests"
+        manifests.mkdir()
+        for (package, _), ref in current.candidates.items():
+            release = pack_installed._release(root, ref)
+            tag = f"{package}-v{release.version}"
+            stem = f"{package}-{release.version}"
+            folder = stage / "releases" / tag
+            suffix = f"{tag}/{stem}.zip"
+            catalog._require(ref.get("source_url") ==
+                             "https://github.com/greatgc-flow/ContentFlow/releases/download/" + suffix,
+                             "unexpected original pack source")
+            raw = (folder / f"{stem}.manifest.json").read_bytes()
+            pack_installed.parse_release_manifest(raw, ref)
+            pack_installed._archive_members((folder / f"{stem}.zip").read_bytes(), release)
+            (manifests / f"{stem}.json").write_bytes(raw)
+            url = "https://github.com/greatgc-flow/Engram/releases/download/" + suffix
+            catalog.validate_source_url(url)
+            draft["releases"].append(ref | {"source_url": url})
+        (stage / "draft.json").write_bytes(catalog.canonical_catalog_bytes(draft))
+        stage.rename(out)
+    print(f"Unsigned draft sequence {draft['sequence']}. No signing or publishing. HOLD retirement.")
+
+
+def check_origin(package, version, url):
+    catalog.validate_source_url(url)
+    expected = (f"https://github.com/greatgc-flow/Engram/releases/download/"
+                f"{package}-v{version}/{package}-{version}.zip")
+    catalog._require(url == expected, f"{package} requires its exact Engram release URL")
+
+
+_PINS = "defaults/python-offline-artifacts.json"
+_BOOTSTRAP = ("core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
+              "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
+              "defaults/requirements-runtime.txt",
+              "dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
+              "core/pack_launch.py", "core/pack_install.py", "core/pack_cli.py",
+              "core/python_cli.py", "core/apps_cli.py", "defaults/tool-catalog.v1.json",
+              "core/bootstrap.bat", "core/bootstrap_pip.py", "core/pack_artifact.py", "core/python_install.py",
+              "core/python_provider.py", "defaults/runtimes.json", "defaults/apps.json", _PINS)
+
+
+def _managed_pin(raw):
+    from core import python_install
+    try:
+        pins = [pin for pin in python_install.parse_offline_artifacts(raw)
+                if pin.version.startswith("3.12.")]
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError("invalid delivered Python offline pins") from exc
+    catalog._require(len(pins) == 1, "expected one supported offline Python 3.12 pin")
+    return pins[0]
+
+
+def _check_bootstrap(expected):
+    """Check origins before relying on a candidate that matches both channels."""
+    try:
+        engine = json.loads(expected["defaults/runtimes.json"])["runtimes"]["python"]
+        version = engine["version"]
+        catalog._require(re.fullmatch(r"3[.][0-9]+[.][0-9]+", version)
+                         and re.fullmatch("[0-9a-f]{64}", engine["sha256"])
+                         and engine["url"] == f"https://www.python.org/ftp/python/{version}/python-{version}-embed-amd64.zip",
+                         "unexpected embedded Python bootstrap origin or pin")
+        catalog._require(engine.get("get_pip_url") == "https://bootstrap.pypa.io/get-pip.py",
+                         "unexpected pip bootstrap origin")
+        records = json.loads(expected["defaults/apps.json"])["records"]
+        converters = [row for row in records if row["id"] == "pandoc"]
+        catalog._require(len(converters) == 1, "review the Pandoc bootstrap selection")
+        app = converters[0]
+        pin = app["pin"]
+        catalog._require(re.fullmatch(r"[0-9]+(?:[.][0-9]+)+", pin)
+                         and re.fullmatch("sha256:[0-9a-f]{64}", app["integrity"])
+                         and app["origin"] == f"https://github.com/jgm/pandoc/releases/download/{pin}/pandoc-{pin}-windows-x86_64.zip",
+                         "unexpected Pandoc bootstrap origin or pin")
+    except (KeyError, TypeError) as exc:
+        raise ValueError("invalid bootstrap metadata") from exc
+    return engine, app, _managed_pin(expected[_PINS])
+
+
+def _fetch_engine(url, path):
+    # The pinned python.org URL is direct. Do not follow redirects.
+    subprocess.run(["curl.exe", "-q", "-fsS", "--max-filesize", "67108864",
+                    "--output", path, url], check=True, timeout=120)
+
+
+def _stage_media(root, current, bootstrap, output):
+    """Use empty caches and publish only the five verified payloads."""
+    from core import apps_artifact, pack_artifact, python_install, python_provider
+
+    engine, converter, pin = bootstrap
+    with TemporaryDirectory(dir=output.parent) as temp:
+        cache = Path(temp) / "cache"
+        cache.mkdir()
+        stage = Path(temp) / "media"
+        runtimes = stage / "python"
+        runtimes.mkdir(parents=True)
+        for (package, _), ref in current.candidates.items():
+            release = pack_installed._release(root, ref)
+            archive = pack_artifact.ensure_artifact(cache, release)
+            folder = stage / "releases" / f"{package}-v{release.version}"
+            folder.mkdir(parents=True)
+            archive.rename(folder / f"{package}-{release.version}.zip")
+        python_install._download(runtimes / python_provider.asset_name(pin), pin)
+        _fetch_engine(engine["url"], runtimes / engine["url"].rsplit("/", 1)[1])
+        apps_artifact.acquire(cache, converter).rename(stage / "pandoc.zip")
+        check_media(root, stage, clean=True)
+        stage.rename(output)
+
+
+def check_channels(root, fresh, updated, *, stage_media=None):
+    """Compare two delivered trees without executing either channel's code."""
+    def system(folder):
+        return (folder / "_sys" if (folder / "_sys").is_dir() else folder).resolve(strict=True)
+
+    folders = [folder.resolve(strict=True) for folder in (root, fresh, updated)]
+    roots = [system(folder) for folder in folders]
+    catalog._require(len(set(roots)) == 3, "supply distinct reference, fresh and updated roots")
+    reference, fresh, updated = roots
+    for name in ("runtimes.json", "tool-catalog.v1.json"):
+        catalog._require(not os.path.lexists(fresh / name),
+                         f"fresh channel contains {name}. Check a new extraction before first launch.")
+    current = catalog.verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
+    catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
+                     "review the changed pack selection")
+    reader = "core/pack_update_catalog.py"
+    expected = {name: catalog.read_metadata(reference, name, _LIMIT)
+                for name in (_CATALOG, _SIGNATURE, _TRUST, reader, *_BOOTSTRAP)}
+    launcher = catalog.read_metadata(reference.parent, "engram.cmd", _LIMIT)
+    trust = catalog.decode_metadata(expected[_TRUST])
+    for label, target in (("reference", reference), ("fresh", fresh), ("updated", updated)):
+        try:
+            for ref in current.historical.values():
+                pack_installed._release(target, ref)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{label} channel has incomplete pack history") from exc
+        if target == reference:
+            continue
+        try:
+            delivered = catalog.read_metadata(target.parent, "engram.cmd", _LIMIT)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{label} channel launcher is unavailable") from exc
+        catalog._require(delivered == launcher, f"{label} channel launcher differs from reference")
+        for name, raw in expected.items():
+            part = "reader" if name == reader else name
+            catalog._require(catalog.read_metadata(target, name, _LIMIT) == raw,
+                             f"{label} channel differs from reference: {part}")
+        # Verify the delivered executable as data. Only the trusted reference runs.
+        try:
+            verifier = catalog._verifier_folder(target, trust["verifier_dependencies"])
+            catalog._require(catalog._ordinary(verifier), "expected an ordinary verifier")
+            with verifier.open("rb") as stream:
+                digest = file_digest(stream, "sha256").hexdigest()
+            catalog._require(digest == trust["verifier_sha256"], "unexpected executable digest")
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{label} channel verifier differs from reference") from exc
+        for ref in current.candidates.values():
+            pack_installed._release(target, ref)
+
+    bootstrap = _check_bootstrap(expected)
+    for (package, _), ref in current.candidates.items():
+        release = pack_installed._release(reference, ref)
+        catalog._require("/greatgc-flow/ContentFlow/" not in ref["source_url"],
+                         "signed pack downloads still depend on ContentFlow")
+        check_origin(package, release.version, ref["source_url"])
+    if stage_media is not None:
+        output = stage_media.resolve()
+        catalog._require(not output.exists() and not any(output.is_relative_to(r) for r in folders + roots),
+                         "choose a new media directory outside the reviewed system trees")
+        _stage_media(reference, current, bootstrap, output)
+        print(f"Verified five downloads for signed sequence {current.sequence}. No installation.")
+    else:
+        print(f"Both channels match signed sequence {current.sequence} and Engram origins. Downloads untested.")
+
+
+def check_media(root, media, *, clean=False):
+    """Check the two Lite packs and managed runtime before modifying a fresh root."""
+    from core import python_provider
+
+    current = catalog.verify_shipped_catalog(root, now=datetime.now(timezone.utc))
+    catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
+                     "review the changed pack selection")
+    pins = catalog.read_metadata(root, _PINS, _LIMIT)
+    if clean:
+        from core import apps_artifact
+
+        engine, variant, pin = _check_bootstrap({
+            _PINS: pins,
+            "defaults/runtimes.json": catalog.read_metadata(root, "defaults/runtimes.json", _LIMIT),
+            "defaults/apps.json": catalog.read_metadata(root, "defaults/apps.json", _LIMIT),
+        })
+    else:
+        pin = _managed_pin(pins)
+    runtime = media / "python" / python_provider.asset_name(pin)
+    packs = {}
+    for (package, _), ref in current.candidates.items():
+        release = pack_installed._release(root, ref)
+        folder = media / "releases" / f"{package}-v{release.version}"
+        packs[folder / f"{package}-{release.version}.zip"] = release
+
+    required = [runtime, *packs]
+    if clean:
+        version = engine["version"]
+        launcher = media / "python" / f"python-{version}-embed-amd64.zip"
+        converter = media / "pandoc.zip"
+        required.extend([launcher, converter])
+    problems = []
+    for path in required:
+        relative = path.relative_to(media).as_posix()
+        try:
+            _plain(media, relative)
+        except ValueError:
+            problems.append(f"linked media input: {relative}")
+            continue
+        except OSError:
+            problems.append(f"unreadable media: {relative}")
+            continue
+        try:
+            if not path.is_file():
+                problems.append(f"missing media: {relative}")
+            elif path == runtime:
+                with path.open("rb") as stream:
+                    catalog._require(path.stat().st_size == pin.size and
+                                     file_digest(stream, "sha256").hexdigest() == pin.sha256,
+                                     "runtime size or digest differs")
+            elif path in packs:
+                release = packs[path]
+                catalog._require(path.stat().st_size == release.artifact[1], "invalid archive size")
+                pack_installed._archive_members(path.read_bytes(), release)
+            elif path == launcher:
+                catalog._require(apps_artifact.hashed(path) == engine["sha256"], "launcher digest differs")
+            else:
+                apps_artifact.verify(path, variant)
+        except ValueError as exc:
+            problems.append(f"{relative}: {exc}")
+        except OSError:
+            problems.append(f"unreadable media: {relative}")
+    catalog._require(not problems, " | ".join(problems))
+    if clean:
+        print(f"Verified embedded Python {version} and Pandoc {variant['pin']}.")
+    print(f"Verified Python {pin.version} and both Lite archives for catalog {current.sequence}. No installation.")
+    return tuple(required)
 
 
 def build(root, draft, manifests):
@@ -165,7 +423,16 @@ def main(argv=None):
     signer.add_argument("--key", type=Path, required=True)
     signer.add_argument("--openssl", default="openssl", help="signing OpenSSL executable (default: openssl on PATH)")
     signer.add_argument("--passin-env", metavar="NAME", help="read the signing passphrase from environment variable NAME")
-    for command in (builder, signer):
+    transition = commands.add_parser("prepare-transition", help="stage local pack media and an unsigned Engram draft")
+    transition.add_argument("--out", type=Path, required=True)
+    check = commands.add_parser("check-media", help="verify both Lite archives and offline Python 3.12")
+    check.add_argument("--clean", action="store_true", help="also require embedded Python and Pandoc")
+    check.add_argument("--media", type=Path, required=True)
+    channels = commands.add_parser("check-channels", help="compare delivered pack metadata with a trusted build")
+    channels.add_argument("--fresh", type=Path, required=True, help="portable extraction before first launch")
+    channels.add_argument("--updated", type=Path, required=True)
+    channels.add_argument("--stage-media", type=Path, help="download and verify five inputs into a new folder")
+    for command in (builder, signer, transition, check, channels):
         command.add_argument("--root", type=Path, required=True, help="Engram checkout or system directory")
     args = parser.parse_args(argv)
     try:
@@ -175,7 +442,13 @@ def main(argv=None):
             root = args.root.absolute()
             if (root / "_sys").is_dir():
                 root /= "_sys"
-            if args.command == "build":
+            if args.command == "prepare-transition":
+                prepare_transition(root, args.out)
+            elif args.command == "check-media":
+                check_media(root, args.media, clean=args.clean)
+            elif args.command == "check-channels":
+                check_channels(root, args.fresh, args.updated, stage_media=args.stage_media)
+            elif args.command == "build":
                 build(root, args.draft, args.manifests)
             else:
                 sign(root, args.key, args.openssl, passin_env=args.passin_env)

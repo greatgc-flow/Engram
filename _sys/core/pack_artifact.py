@@ -29,13 +29,13 @@ def validate_artifact_source(root, source):
     return resolved
 
 
-def ensure_artifact(root, release, *, source=None):
+def ensure_artifact(root, release, *, source=None, offline=False):
     """Reuse a local archive, copy an explicit ZIP, or download the signed catalog URL."""
     source = validate_artifact_source(root, source)
     try:
         path, _ = cached_artifact(root, release)
     except (OSError, ValueError) as exc:
-        if source is None and release.source_url is None:
+        if source is None and (offline or release.source_url is None):
             raise ValueError(f"{exc} (use --from PATH to supply the approved ZIP).") from exc
     else:
         return path

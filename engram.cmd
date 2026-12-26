@@ -68,7 +68,8 @@ set "SUBCMD=%~1"
 
 :: Help for any verb is a static file: print it before any setup/Python check (works on a fresh folder)
 set "_HELPVERB="
-for %%V in (open update python pack doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
+for %%V in (open update python pack apps doctor isolation media menu tidy snapshots repair relocate uninstall backup restore reset version) do if /i "%SUBCMD%"=="%%V" set "_HELPVERB=%%V"
+if /i "%SUBCMD%"=="rollback" set "_HELPVERB=update"
 if not defined _HELPVERB goto :verb_help_done
 if /i "%~2"=="-h" goto :verb_help_out
 if /i "%~2"=="--help" goto :verb_help_out
@@ -79,7 +80,7 @@ if /i "%_HELPVERB%"=="python" (
     for %%A in (list where doctor run use install update pin unpin rebind rollback-app) do if /i "%~2"=="%%A" goto :action_help_check
 )
 if /i "%_HELPVERB%"=="pack" (
-    for %%A in (list install remove) do if /i "%~2"=="%%A" goto :action_help_check
+    for %%A in (list install patch remove) do if /i "%~2"=="%%A" goto :action_help_check
 )
 goto :verb_help_done
 :action_help_check
@@ -105,6 +106,7 @@ exit /b 0
 call :journal_active
 if not "%_JOURNAL_ACTIVE%"=="1" goto :journal_gate_pass
 for %%V in (help --help -h /? version --version -v python doctor isolation repair relocate snapshots) do if /i "%SUBCMD%"=="%%V" goto :journal_gate_pass
+if /i "%SUBCMD%"=="apps" if /i "%~2"=="recover" goto :journal_gate_pass
 if /i "%SUBCMD%"=="update" (
     findstr /l /c:"\"kind\":\"pack-release-apply\"" /c:"\"kind\":\"pack-release-install\"" /c:"\"kind\":\"pack-release-remove\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
     if not errorlevel 1 goto :journal_gate_pass
@@ -126,8 +128,10 @@ if /i "%SUBCMD%"=="-v" goto :show_version
 
 :: Public verbs; paths require explicit open PATH. No automatic migration.
 if /i "%SUBCMD%"=="open" goto :cmd_open
+if /i "%SUBCMD%"=="rollback" goto :cmd_update
 if /i "%SUBCMD%"=="update" goto :cmd_update
 if /i "%SUBCMD%"=="python" goto :cmd_python
+if /i "%SUBCMD%"=="apps" goto :cmd_apps
 if /i "%SUBCMD%"=="pack" goto :cmd_pack
 if /i "%SUBCMD%"=="doctor" goto :cmd_doctor
 if /i "%SUBCMD%"=="isolation" goto :cmd_isolation
@@ -163,6 +167,7 @@ exit /b 2
 :help_topic
 if not "%~3"=="" goto :usage_surplus
 set "_HV_FILE="
+if /i "%~2"=="rollback" set "_HV_FILE=%SYS_PATH%\core\help\update.txt"
 for %%V in (help --help -h /?) do if /i "%~2"=="%%V" goto :show_help
 for %%F in ("%SYS_PATH%\core\help\*.txt") do if /i "%%~nF"=="%~2" if /i not "%%~nF"=="index" set "_HV_FILE=%%~fF"
 if defined _HV_FILE (
@@ -231,6 +236,8 @@ if not exist "%SYS_PATH%\env\python\python.exe" (
         if errorlevel 2 exit /b 1
     )
     echo Engram is not set up.
+    if /i "%SUBCMD%"=="apps" echo Use engram apps init for pinned Python only. No pip, tools or services.
+    if /i "%SUBCMD%"=="apps" echo Review engram apps --help or use engram for full setup with runtimes and tools.
     echo Run 'engram' to initialize the environment.
     exit /b 1
 )
@@ -242,6 +249,26 @@ for %%V in (repair relocate snapshots doctor isolation media) do if /i "%SUBCMD%
     echo Managed Python is missing. Run _sys\core\bootstrap.bat to restore it ^(the venv and packages are kept^), then run 'engram repair'.
     exit /b 2
 )
+exit /b 0
+
+:cmd_apps
+if /i "%~2"=="init" goto :apps_init
+if exist "%SYS_PATH%\env\apps-python\python.exe" goto :forward_command
+call :check_setup
+if errorlevel 1 exit /b 1
+goto :forward_command
+
+:apps_init
+if not "%~4"=="" goto :usage_surplus
+if not "%~3"=="" if /i not "%~3"=="--offline" goto :usage_surplus
+if exist "%SYS_PATH%\env\python\python.exe" goto :apps_ready
+if exist "%SYS_PATH%\env\apps-python\python.exe" goto :apps_ready
+if /i "%~3"=="--offline" goto :apps_offline
+"%SYS_PATH%\core\bootstrap.bat" --apps-only
+:apps_offline
+"%SYS_PATH%\core\bootstrap.bat" --apps-only --offline
+:apps_ready
+echo App manager is ready. Run engram apps.
 exit /b 0
 
 :cmd_media
@@ -331,7 +358,8 @@ exit /b 0
 
 :journal_blocked
 echo [Error] An environment operation was interrupted; its journal is still open.
-echo         Finish or undo it before using Engram:
+echo         For app files use engram apps recover resume or engram apps recover rollback.
+echo         For other operations use:
 echo           engram repair --resume      continue where it stopped
 echo           engram repair --rollback    undo it
 exit /b 14

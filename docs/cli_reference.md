@@ -15,7 +15,8 @@ Every command belongs to exactly one group.
 | Daily use | [`engram open`](#engram-open) | Open a workspace in Engram |
 | Daily use | [`engram update`](#engram-update) | Check for and apply updates |
 | Daily use | [`engram python`](#engram-python) | Manage and select local Python runtimes |
-| Daily use | [`engram pack`](#engram-pack) | List, install or remove managed app packs |
+| Daily use | [`engram apps`](#engram-apps) | Select and plan portable apps |
+| Daily use | [`engram pack`](#engram-pack) | List, install, patch or remove managed app packs |
 | Daily use | [`engram doctor`](#engram-doctor) | Report environment health (read-only) |
 | Daily use | [`engram media`](#engram-media) | Review local media evidence and file exceptions |
 | Daily use | [`engram menu`](#engram-menu) | Manage the Explorer right-click "Open in Engram" entry |
@@ -43,6 +44,8 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Apply updates after review | `engram update` (add `--yes` to skip the prompt) |
 | Check updates outside the app pack scope | `engram update --check --without-pack` |
 | Check updates outside the extra Python series scope | `engram update --check --without-python-versions` |
+| Update a portable CLI in the development build | `engram update --manual --check` then `engram update --manual`. The catalog edit below applies to older clients without this flag. |
+| Restore the previous portable CLI online | `engram rollback --only codex` |
 | Select or inspect a local Python runtime | `engram python --help` |
 | View local media reports | `engram media --help` |
 | List, install or remove app packs | `engram pack --help` |
@@ -147,6 +150,9 @@ Description:
   Opens PATH as a workspace: a folder starts VS Code there; a file is run
   (.py with the managed Python, .bat/.cmd directly, anything else with its
   default app). Without PATH the default workspace is opened.
+  Set ENGRAM_STARTUP to cmd for a shell only or to an absolute .exe path
+  for a single application. Clear it to restore the VS Code default.
+  Explicit paths take precedence over ENGRAM_STARTUP.
   Relative PATH uses the caller directory. ARGS are passed to script files.
   Use explicit open PATH; bare paths are not commands.
   Double-clicking Engram.exe opens VS Code without a persistent console.
@@ -197,6 +203,13 @@ Usage: engram update [--yes] [--check | --dry-run] [--refresh]
        engram update -o python|nodejs --latest [-y] [options]
 
 Description:
+  --manual --check compares portable versions with vendor releases.
+  --manual selects one installed tool. For a specific npm version use
+  --only codex or --only claude with --to. Confirm the change or pass -y.
+  Engram verifies the local version independently. PeerHub is optional.
+  Run compatibility checks separately after updating if you use PeerHub.
+  ExifTool and agy require a reviewed archive pin. Rollback reinstalls the
+  previous pin online. Close the selected tool before applying changes.
   Bare update, --check and --dry-run show what is outdated and exact next
   commands. Core and tools apply here after confirmation (or with -y).
   Unscoped update includes managed app packs. It verifies the shipped
@@ -302,6 +315,11 @@ Python dependency blocks:
   The kind is advisory; ambiguous or overlapping diagnostics are unknown.
 
 Options:
+  --manual         Select a portable manual tool (default: off)
+  --sync           Record the local version for one --manual --only tool
+                   without changing pins or downloads (default: off).
+                   Use --check to compare first. No network is required.
+  --rollback       Reinstall one previous manual pin (default: off)
   --yes, -y        Apply without asking (default: plan for Python or --latest;
                    otherwise ask first)
   --check          Print the plan only; exit 1 for failed or unchecked
@@ -322,7 +340,8 @@ Options:
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
   --to X.Y.Z       With --only python: explicit target (default: latest
-                   patch in the installed minor)
+                   patch in the installed minor). With codex or claude:
+                   select a manual npm pin (default: no manual update).
   --latest         With --only python or nodejs: discover the latest version;
                    Python uses the highest stable release, Node its existing
                    channel and major guard. No pin fallback (default: off)
@@ -340,6 +359,12 @@ Options:
 
 Examples:
   engram update
+  engram update --manual --check
+  engram update --manual --sync --only agy --check
+  engram update --manual
+  engram update --only codex --manual
+  engram update --only codex --to 0.179.0
+  engram rollback --only codex
   engram update --yes
   engram update --check
   engram update --check --without-pack
@@ -477,14 +502,122 @@ See also:
   engram doctor     check environment health
 ```
 
+#### engram apps
+
+```text
+engram apps - select applications and review a portable change plan
+
+Usage: engram apps [--update]
+       engram apps init [--offline]
+       engram apps recover resume | rollback
+       engram apps list [--category NAME] [--json]
+       engram apps why ID
+       engram apps review-portakit FILE [--json]
+       engram apps verify-model ROLE --overlay STACK --from MODELS [--json]
+       engram apps plan --add ID [--offline] [--write-plan FILE]
+       engram apps plan --profile FILE [--offline] [--choose GROUP[=ID]]
+       engram apps plan --update --add jq --from DIR
+       engram apps plan --feature NAME [--choose GROUP=ID]
+       engram apps plan --add ID [--update | --rollback | --remove]
+       engram apps apply --plan FILE --approve DIGEST
+       engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
+       engram apps import --from DIR|KIT.json [--dry-run | --save-profile FILE]
+                          [--include-plugins] [--json]
+       engram apps compare --from DIR|KIT.json [--json]
+       engram apps import-settings ID --from DIR [--setting NAME]
+                                   [--approve DIGEST]
+       engram apps cache ID --from FILE
+       engram apps path ID [--from DIR]
+       engram apps run ID [-- ARG ...]
+       engram apps check-system ID --from FILE [--json]
+       engram apps system-result ID [--exit-code N | --from FILE]
+       engram apps detach-system ID
+       engram apps stage-system ID [--from FILE] [--offline]
+       engram apps review-system ID
+
+Description:
+  On Windows, init prepares pinned Python for apps only after confirmation.
+  Use recover for interrupted app file operations. The menu marks required
+  rows with +. Type back to clear a filter or exit. Use the numbered menu or
+  preview a selection. Use ? for tasks, :NAME to toggle and ?N to compare.
+  FILES previews independent file selections. APPLY confirms the reviewed
+  plan in the menu. A plan command never installs anything. Only supported
+  files and pinned Notepad++ plugins can be applied. Close the editor first.
+  Import reads tool receipts or a PortaKit v1/v2 kit. Export IDs only.
+  Review changed pins in a new plan. Pending tools stay excluded.
+  Compare checks source files or saved kit choices against managed apps.
+  CURRENT means the managed target matches the active catalog. Exit 3
+  means review is needed. Close both copies before comparing.
+  Plan with --from compares the reviewed PortaKit jq transition only.
+  Check with --from verifies a core or peer download without installing it.
+  For a saved profile, --choose GROUP prompts for a replacement in a TTY.
+  Cache verifies original files for offline plans. Run starts a managed EXE
+  in the caller directory. External receipts never authorize execution.
+  Install 7zip for both programs. Use run 7zip for the file manager and
+  run 7z -- t archive.zip for the full CLI. Path accepts both names.
+  Review-portakit compares .portakit-state.json pins without adopting files.
+  Verify-model checks primary or light in a local model folder against
+  a stack TOML. Check hardware separately before starting a server.
+  Stage-system only saves hash-checked bytes. Verify publisher manually.
+  Remove detaches the active pointer and keeps files. Use path for the
+  verified entry point. Read docs/design/app-manager before piloting.
+
+Options:
+  --add ID           App, pk.profile/category or @group (repeat, default none).
+  --feature NAME     Feature requirements (repeat, default none).
+  --choose GROUP[=ID]  Bind a provider (default prompt or pending).
+  --category NAME    Filter list (default all).
+  --offline          Refuse online payloads (default online allowed).
+  --portable-only    Block system/conditional routes (default off).
+  --overlay FILE     Local guide projection for preview (default none).
+  --update           Preview a pin change (default install).
+  --rollback         Preview prior generation (default off).
+  --remove           Preview detach (default off).
+  --profile FILE     Replan saved IDs and options (default none).
+  --save-profile FILE  Save selection only to a new file (default none).
+  --write-plan FILE  Export to a new file (default stdout only).
+  --plan FILE        Input for apply (default none).
+  --approve DIGEST   Exact plan approval for apply (default none).
+  -h, --help, /?     Show this help (default: off).
+  --from PATH        Input file, legacy root or model folder (default none).
+  --lock FILE        Reviewed npm lock for local peer check (default none).
+  --exit-code N      Record manual installer exit (default none).
+  --dry-run          Review import without export (default review only).
+  --include-plugins  Include eligible PortaKit plugin IDs (default off).
+  --setting NAME     Import one setting (repeat, default all supported files).
+  --json             Machine-readable output (default text).
+
+Examples:
+  engram apps list --category documents
+  engram apps plan --feature ocr-ko --portable-only
+  engram apps plan --add pandoc --write-plan preview.json
+  engram apps check-system tesseract --from "C:\OCR\tesseract.exe"
+  engram apps stage-system espeak-ng --offline --from espeak-ng.msi
+
+Exit codes:
+  Run returns the program exit code after launch.
+  0  Complete or preview ready.
+  1  Initialization declined or failed.
+  2  Invalid usage or cancelled input.
+  3  Choice, manual action or incomplete check.
+  4  Blocked, invalid data or failed action.
+  5  Stale approval.
+  6  Offline cache miss in preview.
+  9  Manual result pending, cancelled or unconfirmed.
+
+See also:
+  engram pack, engram python, engram repair
+```
+
 #### engram pack
 
 ```text
-engram pack - list, install or remove managed app packs
+engram pack - list, install, patch or remove managed app packs
 
 Usage: engram pack list [--json]
-       engram pack install NAME [--from PATH] [--yes] [--dry-run]
+       engram pack install NAME [--from PATH] [--offline] [--yes] [--dry-run]
        engram pack install NAME --verify-only --from PATH
+       engram pack patch NAME [--from PATH] [--yes] [--dry-run]
        engram pack remove NAME [--yes] [--dry-run]
 
 Description:
@@ -494,7 +627,10 @@ Description:
   archive after confirmation. Install needs a compatible managed Python.
   Python auto-provisioning commits separately, so the runtime remains
   available for reuse if the pack install rolls back.
-  Use engram update for compatible patches. For MIGRATION_REQUIRED,
+  Use patch for one installed Lite pack with a local ZIP or verified
+  cache. Close the app first. This command never downloads or updates
+  core or other packs. Use engram update for online patches.
+  For MIGRATION_REQUIRED,
   download the ZIP using the displayed URL, size and SHA-256. Verify it
   with --verify-only --from PATH while the current pack is installed.
   After verification succeeds, close the app, run engram pack remove NAME,
@@ -507,7 +643,8 @@ Description:
 
 Options:
   NAME            Pack name (contentflow or ai)
-  --from PATH     Approved local ZIP for offline install (default: none)
+  --from PATH     Approved local ZIP for install or patch (default: none)
+  --offline       Use only verified cache or --from PATH (default: off)
   --verify-only   Verify the supplied ZIP against the signed catalog and
                   check the Lite archive structure without installing.
                   Requires --from PATH (default: off).
@@ -523,11 +660,12 @@ Examples:
   engram pack list --json
   engram pack install contentflow
   engram pack install ai --from ai-1.0.0.zip --yes
+  engram pack patch contentflow --from contentflow-0.2.1.zip --dry-run
   engram pack install contentflow --verify-only --from contentflow-0.2.1.zip
   engram pack remove contentflow --dry-run
 
 Exit codes:
-  0   list, preview, verification, install or removal succeeded, or no
+  0   list, preview, verification, install, patch or removal succeeded, or no
       change needed
   1   catalog, archive or operation precondition failed
   2   unknown action, option or argument

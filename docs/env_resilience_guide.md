@@ -36,7 +36,12 @@ For Python swaps, a PATCH keeps `env/venv` and its packages and refreshes
 its interpreter link. A MINOR rebuilds it with `virtualenv` (embedded Python
 has no stdlib `venv`), reinstalls the baseline for the new interpreter,
 restores requested packages at recorded versions, and reinstalls editable
-installs whose paths exist; missing paths are skipped and reported. Failures
+installs whose paths exist. The warning counts skipped editable installs without
+printing project names or paths. After restoring each missing source folder,
+open the target Engram shell and run `python -m pip install -e .` from that
+project. For disconnected use, add `--no-index --find-links "D:\Engram Media\wheels"`
+with the actual folder containing the build and runtime dependencies. Run
+`python -m pip check` and verify the import path in a new process. Failures
 before commit roll back both trees. See the Venv paragraph and package flags
 in [`engram update` help](../_sys/core/help/update.txt).
 
@@ -87,6 +92,57 @@ The full command reference is [`cli_reference.md`](cli_reference.md); every comm
 - A root-move hint is only cleared once `engram relocate` / `engram repair` completes.
 
 ## Python version updates
+
+Close processes using the target Python or venv before applying an update. If
+preflight reports a PID, identify and close the application normally before
+retrying. A clean rollback means the requested update failed. Run
+`engram doctor` to confirm the retained version before another attempt.
+
+The development build restores a missing or empty
+`_sys/data/setup-files/get-pip.py` from PyPA when online and checks the
+download against the reviewed SHA-256 before caching it. A Python update
+also verifies a nonempty local copy before running it. If the digest differs,
+the updater preserves the local file and uses a verified temporary download
+when online. Offline updates stop before swapping Python. Save any custom
+copy separately and supply the reviewed script and required packages before
+retrying offline. If PyPA changes the download, review the new
+release before refreshing the pin. A staged Python must import pip and
+virtualenv before a venv refresh or rebuild can replace the live interpreter.
+For 3.13.2, restore the missing file from [PyPA](https://bootstrap.pypa.io/get-pip.py)
+before retrying `engram update --only python --yes`. Keep backups until verification.
+
+### Prepare local wheels for an offline Python update
+
+This procedure applies to the development build after 3.13.2.
+
+On a connected Windows machine with the target Python version and architecture,
+use a clean directory and a trusted package source. For example, to collect the
+bootstrap wheels with the target interpreter in your shell, run
+
+```bat
+python -m pip download --only-binary=:all: --dest "D:\Engram Media\wheels" pip virtualenv
+```
+
+Also collect the required baseline packages, snapshot versions, dependencies
+and build requirements for editable projects. Keep their source folders
+available. Verify the files before copying them into
+`_sys\data\cache\wheelhouse` on the destination. Use a separate set per
+target and avoid mixing unreviewed wheels with your selection.
+
+If preflight reports `offline build dependencies unavailable`, check
+`[build-system].requires` in each project's `pyproject.toml`. Collect those
+versions and their dependencies on the connected machine. Verify and copy
+the wheels, then retry the same command. A backend installed in the old
+venv cannot supply an isolated build. Keep build isolation enabled.
+
+`engram update --only python --offline --yes` uses the declared pin by default.
+It still requires the verified interpreter archive and reviewed get-pip.py
+in `_sys\data\setup-files`. With the wheel directory present, pip receives
+`--no-index` and the local folder during bootstrap, virtualenv installation,
+restore preflight and package restoration. Online updates ignore this directory.
+Remove remote find-links settings from the shell and pip configuration before
+a disconnected run. Offline mode does not isolate network access by third-party
+build scripts. Existing minor-version readiness checks still apply.
 
 Patch vs minor selection, `--latest`/`--to`, the minor-jump readiness check and the unpinned-hash warning are
 documented once, in the `engram update` section of [`cli_reference.md`](cli_reference.md#engram-update).

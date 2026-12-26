@@ -48,6 +48,7 @@ ALLOWLIST = {
     "hub_ask_temp",
     "LICENSE",
     "manifests",
+    "packs",  # Independent, source-only build roots. Not part of the host payload.
     "output",
     "PROTOCOL.md",
     "README.md",

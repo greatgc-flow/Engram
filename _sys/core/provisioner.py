@@ -430,9 +430,15 @@ class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
     narrow allowlist for verified CDNs (see _RELEASE_CDN_ALLOWLIST)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        orig_host = urlparse(req.full_url).netloc
-        new_host = urlparse(newurl).netloc
-        if orig_host != new_host and new_host not in _RELEASE_CDN_ALLOWLIST.get(orig_host, frozenset()):
+        source, target = urlparse(req.full_url), urlparse(newurl)
+        orig_host, new_host = source.netloc, target.netloc
+        if orig_host == "downloads.sourceforge.net" or orig_host.endswith(".dl.sourceforge.net"):
+            if not (source.scheme == target.scheme == "https"
+                    and re.fullmatch(r"/project/exiftool/exiftool-[0-9]+[.][0-9]+_64[.]zip", source.path)
+                    and target.path == source.path and not target.params
+                    and re.fullmatch(r"[a-zA-Z0-9-]+[.]dl[.]sourceforge[.]net", new_host)):
+                raise urllib.error.URLError("Unexpected ExifTool mirror or asset.")
+        elif orig_host != new_host and new_host not in _RELEASE_CDN_ALLOWLIST.get(orig_host, frozenset()):
             raise urllib.error.URLError("Cross-host redirect rejected by governance gate.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -462,8 +468,22 @@ def _secure_download(url: str, dest_path: Path) -> dict:
             raise urllib.error.URLError(f"File URL does not match ENGRAM_UPDATE_CANDIDATE_ZIP: {file_path} vs {cand_path}")
 
     opener = urllib.request.build_opener(_SameHostRedirectHandler())
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with opener.open(req) as response, open(dest_path, "wb") as f:
+    headers = {} if parsed.netloc == "downloads.sourceforge.net" else {"User-Agent": "Mozilla/5.0"}
+    try:
+        stream = opener.open(urllib.request.Request(url, headers=headers))
+    except urllib.error.URLError as exc:
+        # Retry only before opening the destination. Restart at the declared origin.
+        if parsed.scheme != "https":
+            raise
+        if isinstance(exc, urllib.error.HTTPError):
+            if exc.code not in (502, 503, 504) or (exc.headers and "Retry-After" in exc.headers):
+                raise
+            exc.close()
+        elif not isinstance(exc.reason, ConnectionResetError):
+            raise
+        time.sleep(2)
+        stream = opener.open(urllib.request.Request(url, headers=headers))
+    with stream as response, open(dest_path, "wb") as f:
         shutil.copyfileobj(response, f)
         f.flush()
         os.fsync(f.fileno())
@@ -791,6 +811,8 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             elif layout == "preserve_tree":
                 strip = int(cfg.get("strip_components", 0))
                 _copy_preserve_tree(extract_tmp, tmp_dir, strip)
+                if name == "exiftool" and (tmp_dir / "exiftool(-k).exe").is_file():
+                    (tmp_dir / "exiftool(-k).exe").rename(tmp_dir / "ExifTool.exe")
             else:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 return {"status": "error", "detail": f"Unknown archive_layout {layout!r}"}
@@ -928,11 +950,12 @@ def _already_current(dest_dir: Path, manifest_path: Path, cfg: dict, declared_ve
     return True
 
 
-def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False) -> dict:
+def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *, isolated: bool = False) -> dict:
     """Install `name` (a runtimes.json `tools` entry) if missing or stale.
     Read-only no-op if the manifest already matches the declared version."""
     sys_dir = sys_dir or _default_sys_dir()
-    _drain_deferred_lazy(orch, sys_dir, skip_kind="tool", skip_name=name)
+    if not isolated:
+        _drain_deferred_lazy(orch, sys_dir, skip_kind="tool", skip_name=name)
 
     _, _, TOOLS = _load_runtimes(sys_dir)
     cfg = TOOLS.get(name)
@@ -1176,7 +1199,7 @@ def _resolve_tool_from_catalog(catalog: dict, tool_or_alias: str) -> dict | None
     return None
 
 
-def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False) -> dict:
+def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *, isolated: bool = False) -> dict:
     """Install a peer CLI if missing, or update it if tool-catalog.v1.json's pinned
     version changed. `peer` may be a tool_id (claude/codex/agy) or an alias (cc/cx/ag/...)."""
     sys_dir = sys_dir or _default_sys_dir()
@@ -1187,7 +1210,8 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         return {"status": "error", "detail": f"Peer {peer!r} not found in tool-catalog.v1.json"}
 
     tool_id = tool_entry.get("tool_id", peer)
-    _drain_deferred_lazy(orch, sys_dir, skip_kind="peer", skip_name=tool_id)
+    if not isolated:
+        _drain_deferred_lazy(orch, sys_dir, skip_kind="peer", skip_name=tool_id)
 
     install = tool_entry.get("install", {})
     mechanism = install.get("mechanism")
@@ -1558,6 +1582,9 @@ def deploy(ctx: dict) -> dict:
     only_filter = ctx.get("only")
     if only_filter is not None:
         only_filter = {str(x).lower() for x in only_filter}
+    if only_filter is None and ctx.get("exclude"):
+        only_filter = ({key.lower() for key in V} | set(TOOLS) | {"python", "venv"} |
+                       {item["tool_id"] for item in catalog.get("tools", [])}) - set(ctx["exclude"])
     _ACTIVE_ONLY_FILTER = only_filter
 
     installed = []

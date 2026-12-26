@@ -1,6 +1,6 @@
 <div align="center">
   <h1>📦 Engram</h1>
-  <p><b>A clean, portable Windows dev environment. Nothing more.</b></p>
+  <p><b>Portable Windows tools and application management.</b></p>
   <p>Virtualized Python/Node/Git/VS Code under one drive-letter-free tree — install it, register it, work, uninstall it without a trace.</p>
 
   [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://www.microsoft.com/windows)
@@ -15,16 +15,18 @@ Engram installs its runtimes and CLI tools inside the portable folder. Use `menu
 
 Engram manages vendor AI CLIs such as Claude Code and Codex. PeerHub runs separately. See [manual PeerHub setup](#ai-to-ai-collaboration--peerhub).
 
+See the [App Manager pilot](docs/design/app-manager/README.md) for the keyboard picker, signed pack handoff, file updates and separate Windows installer staging. Start with `engram apps --help`. For the picker and file installer alone, run `engram apps init` and then `engram apps`.
+
 ## What it does
 
 - **Portable runtime virtualization** — Python, Node.js, Git, VS Code, and PowerShell are downloaded, pinned by version+hash in the tracked [`_sys/defaults/runtimes.json`](_sys/defaults/runtimes.json), and run entirely from inside the portable folder. Setup materializes the operational copy at `_sys/runtimes.json`. Nothing touches `C:\Program Files` or the registry.
 - **Generic tool catalog** — dev CLI tools (ripgrep, bat, fd, delta, fzf, jq, gh, sqlite, oh-my-posh, exiftool, yq, sd, hyperfine, dust, ouch) install/update through one pinned, hash-verified pipeline (the `tools` section of tracked [`_sys/defaults/runtimes.json`](_sys/defaults/runtimes.json)); setup materializes the operational copy at `_sys/runtimes.json`.
-  Existing installations adopt newly shipped tool entries with `_sys\core\dispatch.bat migrate-layout`, then install them with `engram update`. ExifTool is manually pinned: version discovery is disabled and its SHA-256 must be recomputed by hand on each bump. Ouch provides archive operations with its own CLI; it does not provide `7z.exe` compatibility. `required_paths` declares companion payload directories checked before activation and by doctor; it detects missing directories, not corruption of individual files.
+  Existing installations adopt newly shipped tool entries with `_sys\core\dispatch.bat migrate-layout`, then install them with `engram update`. ExifTool is manually pinned: bulk version discovery is disabled and its SHA-256 must be recomputed by hand on each bump. Ouch provides archive operations with its own CLI; it does not provide `7z.exe` compatibility. `required_paths` declares companion payload directories checked before activation and by doctor; it detects missing directories, not corruption of individual files.
 
 - **AI-CLI lifecycle management** — a separate tracked catalog ([`_sys/defaults/tool-catalog.v1.json`](_sys/defaults/tool-catalog.v1.json)) tracks Claude Code / Codex / agy the same way: install, version-pin, canary-verify. Setup materializes the operational copy at `_sys/tool-catalog.v1.json`. Engram never talks to these tools' models or protocols — it only manages the binaries.
 - **No junctions or SUBST drive** — Engram uses no directory junctions and mounts no virtual drive: AI-CLI personal config is redirected via plain environment variables instead (see `docs/engram-dotdir.md`), and paths are always resolved physical.
 - **Real uninstall** — `engram uninstall` computes an installation-scoped ID, writes a journal outside the install directory (survives the directory's own deletion), and hands off to an external helper that waits for the running process to exit before purging the folder — so a running instance never tries to delete the directory it's executing from.
-- **On-demand tool updates** — `engram update` discovers newer versions of every catalog entry and applies them through the same pinned, hash-verified install path used for first-time setup.
+- **On-demand tool updates** — `engram update` discovers updates for automatically managed entries and applies them through the same pinned, hash-verified install path used for first-time setup.
 - **Zero-bloat by construction** — the packaging pipeline (`tools/winget/build_package.py`) only bundles an explicit root-file allowlist plus the runtime-owned subset of `_sys/`; source-only tests, maintainer tools, caches, temporary files, and mutable state are excluded.
 
 ## Prerequisites
@@ -54,6 +56,24 @@ The first run will prompt to bootstrap the portable environment (Python, Node, G
 Run `engram update --check` to preview updates for Engram, runtimes, tools, installed app packs, and registered extra Python series. Run `engram update` to apply after confirmation, or add `--yes` to skip the prompt. Extra series receive compatible patches within their installed minor and keep the prior build. Use `--without-python-versions` to skip extra series or `--without-pack` to skip packs. Anything that cannot be checked automatically appears under "Not checked".
 
 Core updates stage and execute detached replacement with verified automatic rollback on failure (`FAILED_ROLLED_BACK`), while environment updates take safety snapshots manageable via `engram snapshots` or reversible via `engram repair --rollback` if interrupted. The supported update/repair boundary is stated in [`docs/user_lifecycle_guide.md`](docs/user_lifecycle_guide.md).
+
+### Manual tool updates
+
+In the development build, run these commands from the portable installation you want to change. Close the selected CLI and any sessions using it. If PeerHub runs in this installation, stop its active workers and use a separate CMD window. You can update and roll back without PeerHub installed.
+
+| Task | Command |
+|---|---|
+| Compare portable versions with upstream | `engram update --manual --check` |
+| Choose one installed tool | `engram update --manual` |
+| Update Codex | `engram update --only codex --manual` |
+| Select an exact npm version | `engram update --only codex --to 0.179.0` |
+| Reinstall the previous version online | `engram rollback --only codex` |
+
+Confirm the change or pass `-y`. Claude and Codex use portable npm. ExifTool and agy require a matching reviewed archive pin. Keep an independent backup for disconnected recovery. Bulk updates skip all four tools.
+
+After an external CLI update, compare the local executable with its recorded version using `engram update --manual --sync --only agy --check`. Omit `--check` to confirm an observation in an existing receipt. This leaves the installation pin, original checksums and rollback history unchanged. Doctor labels historical observations as recorded versions.
+
+Engram verifies the installed version. If you use PeerHub, restart it and optionally test compatibility there. A failed check leaves the rollback decision to you. Engram never requests a report or spends model quota. Keep [user pip](docs/packs_guide.md#manage-pip-tools-yourself) and [npm packages](docs/packs_guide.md#manage-npm-tools-yourself) under manual control.
 
 ## Optional app packs
 
@@ -112,6 +132,9 @@ copies are moved into a backup registry, never deleted outright.
 Double-clicking `Engram.exe` opens VS Code without a persistent console.
 The first run keeps the console for setup.
 Running `engram` with no arguments in a terminal keeps the sandbox shell.
+Set `set "ENGRAM_STARTUP=cmd"` in CMD before running `engram` for shell only.
+Use `set "ENGRAM_STARTUP=C:\Tools\Editor.exe"` to start one application with the sandbox environment.
+Use `set "ENGRAM_STARTUP="` to restore VS Code. Explicit `engram open PATH` takes precedence.
 VS Code output no longer prints in the terminal; it goes to the launcher log
 at `_sys/data/logs/launcher/vscode.log`.
 Hidden-mode launcher diagnostics and failures are logged in the same folder's `start_*.log`. If nothing opens and no new log appears, run `engram` in a terminal to see the error.
@@ -148,6 +171,10 @@ Only if that check passes, run `engram update -o python --latest -y`, then
 
 Exit codes and the retired verbs (each prints its replacement and exits 2) are listed once in
 [`docs/cli_reference.md`](docs/cli_reference.md#exit-codes).
+
+### Legacy manual catalog workflow
+
+For an older client with a manual catalog and no `--manual` option, use the following procedure. In the development build, prefer [manual tool updates](#manual-tool-updates) for version checks and rollback.
 
 To install or update individual tools or runtimes directly:
 ```bat

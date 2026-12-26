@@ -255,3 +255,55 @@ def test_core_update_helper_renamed_sys_dir_rollback(tmp_path):
     assert (target_dir / "Engram.exe").read_bytes() == b"ORIGINAL EXE"
     assert (custom_sys / "core" / "layout.py").read_text(encoding="utf-8") == "# original layout"
     assert not (target_dir / "Engram.exe.old").exists()
+
+
+@pytest.mark.parametrize("transient", [True, False])
+def test_core_journal_write_failure(tmp_path, transient):
+    """Fail after replacement, including the attempt to announce rollback."""
+    target, staged = tmp_path / "installed", tmp_path / "staged"
+    target.mkdir()
+    staged.mkdir()
+    (target / "app.txt").write_bytes(b"old")
+    (target / "settings.ini").write_bytes(b"user preferences")
+    (staged / "app.txt").write_bytes(b"new")
+    (staged / "introduced.txt").write_bytes(b"added")
+    journal = tmp_path / "journal.json"
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(dict(target_dir=str(target), staged_dir=str(staged),
+                                    backup_dir=str(tmp_path / "backup"), journal_path=str(journal),
+                                    skip_process_wait=True)))
+    wrapper = tmp_path / "journal-fault.ps1"
+    wrapper.write_text(r"""
+param($Helper, $PlanPath, $Transient)
+$global:attempts = 0
+function Set-Content {
+    param([Parameter(ValueFromPipeline=$true)]$Value, $Path, $LiteralPath, $Encoding)
+    process {
+        $status = ($Value | ConvertFrom-Json).status
+        if ($status -eq 'COMPLETED') {
+            $global:attempts++
+            if ($Transient -eq 'True' -and $global:attempts -eq 1) {
+                throw [System.IO.IOException]::new('reader busy')
+            }
+            if ($Transient -eq 'False') { throw 'private-path-must-not-appear' }
+        }
+        if ($status -eq 'ROLLBACK_IN_PROGRESS') { throw 'journal unavailable' }
+        if ($Path) { $LiteralPath = $Path }
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath $LiteralPath -Value $Value -Encoding $Encoding
+    }
+}
+& $Helper -PlanPath $PlanPath
+exit $LASTEXITCODE
+""", encoding="utf-8")
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                             "Bypass", "-File", str(wrapper), str(find_root(__file__) / "core/core_update_helper.ps1"),
+                             str(plan), str(transient)], capture_output=True, timeout=30)
+    assert (target / "settings.ini").read_bytes() == b"user preferences"
+    assert (target / "app.txt").read_bytes() == (b"new" if transient else b"old")
+    assert (target / "introduced.txt").exists() == transient
+    assert result.returncode == (0 if transient else 1), result.stderr
+    receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert receipt["status"] == ("COMPLETED" if transient else "FAILED_ROLLED_BACK")
+    if not transient:
+        assert receipt["failure_phase"] == "commit_journal"
+        assert "private-path" not in str(receipt)

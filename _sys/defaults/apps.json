@@ -1,0 +1,1498 @@
+{
+  "schema": 1,
+  "platform": "windows-x64",
+  "items": [
+    {
+      "id": "python",
+      "owner": "core",
+      "requires": [],
+      "category": "runtime",
+      "route": "P",
+      "probe": "python.exe -V"
+    },
+    {
+      "id": "nodejs",
+      "owner": "core",
+      "requires": [],
+      "category": "runtime",
+      "route": "P",
+      "probe": "node.exe -v + npm.cmd -v"
+    },
+    {
+      "id": "git",
+      "owner": "core",
+      "requires": [],
+      "category": "development",
+      "route": "P",
+      "probe": "git.exe --version"
+    },
+    {
+      "id": "vscode",
+      "owner": "core",
+      "requires": [],
+      "category": "editor",
+      "route": "P",
+      "probe": "Code.exe + data directory"
+    },
+    {
+      "id": "pwsh",
+      "owner": "core",
+      "requires": [],
+      "category": "runtime",
+      "route": "P",
+      "probe": "pwsh.exe version"
+    },
+    {
+      "id": "ripgrep",
+      "owner": "core",
+      "requires": [],
+      "category": "search",
+      "route": "P",
+      "probe": "rg.exe --version"
+    },
+    {
+      "id": "bat",
+      "owner": "core",
+      "requires": [],
+      "category": "text",
+      "route": "P",
+      "probe": "bat.exe --version"
+    },
+    {
+      "id": "fd",
+      "owner": "core",
+      "requires": [],
+      "category": "search",
+      "route": "P",
+      "probe": "fd.exe --version + variant"
+    },
+    {
+      "id": "delta",
+      "owner": "core",
+      "requires": [],
+      "category": "development",
+      "route": "P",
+      "probe": "delta.exe --version"
+    },
+    {
+      "id": "fzf",
+      "owner": "core",
+      "requires": [],
+      "category": "search",
+      "route": "P",
+      "probe": "fzf.exe --version"
+    },
+    {
+      "id": "jq",
+      "owner": "core",
+      "requires": [],
+      "category": "data",
+      "route": "P",
+      "probe": "jq.exe --version"
+    },
+    {
+      "id": "gh",
+      "owner": "core",
+      "requires": [],
+      "category": "development",
+      "route": "P",
+      "probe": "gh.exe --version"
+    },
+    {
+      "id": "sqlite",
+      "owner": "core",
+      "requires": [],
+      "category": "data",
+      "route": "P",
+      "probe": "sqlite3.exe --version"
+    },
+    {
+      "id": "oh-my-posh",
+      "owner": "core",
+      "requires": [],
+      "category": "terminal",
+      "route": "P",
+      "probe": "oh-my-posh.exe version"
+    },
+    {
+      "id": "exiftool",
+      "owner": "core",
+      "requires": [],
+      "category": "documents",
+      "route": "P",
+      "probe": "ExifTool.exe -ver"
+    },
+    {
+      "id": "yq",
+      "owner": "core",
+      "requires": [],
+      "category": "data",
+      "route": "P",
+      "probe": "yq.exe --version"
+    },
+    {
+      "id": "sd",
+      "owner": "core",
+      "requires": [],
+      "category": "text",
+      "route": "P",
+      "probe": "sd.exe --version"
+    },
+    {
+      "id": "hyperfine",
+      "owner": "core",
+      "requires": [],
+      "category": "development",
+      "route": "P",
+      "probe": "hyperfine.exe --version"
+    },
+    {
+      "id": "dust",
+      "owner": "core",
+      "requires": [],
+      "category": "files",
+      "route": "P",
+      "probe": "dust.exe --version"
+    },
+    {
+      "id": "ouch",
+      "owner": "core",
+      "requires": [],
+      "category": "archive",
+      "route": "P",
+      "probe": "ouch.exe --version"
+    },
+    {
+      "id": "claude",
+      "owner": "peer",
+      "requires": [
+        "nodejs"
+      ],
+      "category": "assistant",
+      "route": "C",
+      "probe": "claude.cmd --version"
+    },
+    {
+      "id": "codex",
+      "owner": "peer",
+      "requires": [
+        "nodejs"
+      ],
+      "category": "assistant",
+      "route": "C",
+      "probe": "codex.cmd --version"
+    },
+    {
+      "id": "agy",
+      "owner": "peer",
+      "requires": [],
+      "category": "assistant",
+      "route": "C",
+      "probe": "agy.exe --version"
+    },
+    {
+      "id": "contentflow",
+      "owner": "pack",
+      "requires": [
+        "py312"
+      ],
+      "category": "pack",
+      "route": "P",
+      "probe": "contentflow --help"
+    },
+    {
+      "id": "ai",
+      "owner": "pack",
+      "requires": [
+        "@ai-python"
+      ],
+      "category": "pack",
+      "route": "P",
+      "probe": "engram-ai --help"
+    },
+    {
+      "id": "notepad++",
+      "owner": "file",
+      "requires": [],
+      "category": "editor",
+      "route": "P",
+      "probe": "notepad++.exe + local config"
+    },
+    {
+      "id": "compareplus",
+      "owner": "addon",
+      "requires": [
+        "notepad++"
+      ],
+      "category": "plugin",
+      "route": "P",
+      "probe": "plugins/ComparePlus/ComparePlus.dll"
+    },
+    {
+      "id": "jsontools",
+      "owner": "addon",
+      "requires": [
+        "notepad++"
+      ],
+      "category": "plugin",
+      "route": "P",
+      "probe": "plugins/JsonTools/JsonTools.dll"
+    },
+    {
+      "id": "winmerge",
+      "owner": "file",
+      "requires": [],
+      "category": "diff",
+      "route": "C",
+      "probe": "WinMergeU.exe + 4 bundled scripts"
+    },
+    {
+      "id": "7zr",
+      "owner": "file",
+      "requires": [],
+      "category": "archive",
+      "route": "P",
+      "probe": "7zr.exe banner"
+    },
+    {
+      "id": "7zip",
+      "owner": "file",
+      "requires": [
+        "7zr"
+      ],
+      "category": "archive",
+      "route": "P",
+      "probe": "7zFM.exe + 7z.exe"
+    },
+    {
+      "id": "everything",
+      "owner": "file",
+      "requires": [],
+      "category": "search",
+      "route": "C",
+      "probe": "Everything.exe + ini mode"
+    },
+    {
+      "id": "grepwin",
+      "owner": "file",
+      "requires": [],
+      "category": "search",
+      "route": "P",
+      "probe": "grepWin*.exe unique x64"
+    },
+    {
+      "id": "miller",
+      "owner": "file",
+      "requires": [],
+      "category": "data",
+      "route": "P",
+      "probe": "mlr.exe synthetic CSV to JSON"
+    },
+    {
+      "id": "dasel",
+      "owner": "file",
+      "requires": [],
+      "category": "data",
+      "route": "P",
+      "probe": "dasel.exe synthetic JSON"
+    },
+    {
+      "id": "tcpview",
+      "owner": "file",
+      "requires": [],
+      "category": "diagnostics",
+      "route": "C",
+      "probe": "TCPView64.exe inventory"
+    },
+    {
+      "id": "psping",
+      "owner": "file",
+      "requires": [],
+      "category": "diagnostics",
+      "route": "C",
+      "probe": "psping64.exe file version"
+    },
+    {
+      "id": "aegis",
+      "owner": "file",
+      "requires": [
+        "winps"
+      ],
+      "category": "desktop",
+      "route": "C",
+      "probe": "Start-Aegis.cmd + Aegis.ps1"
+    },
+    {
+      "id": "markitdown-gc",
+      "owner": "guide",
+      "requires": [
+        "@manual-python"
+      ],
+      "category": "documents",
+      "route": "M",
+      "probe": "markitdown-gc --help supports --inspect-pdf"
+    },
+    {
+      "id": "poppler",
+      "owner": "file",
+      "requires": [],
+      "category": "documents",
+      "route": "P",
+      "probe": "pdftoppm + pdftotext + pdfinfo"
+    },
+    {
+      "id": "tesseract",
+      "owner": "handoff",
+      "requires": [],
+      "category": "ocr",
+      "route": "S",
+      "probe": "tesseract.exe --version"
+    },
+    {
+      "id": "tessdata-eng",
+      "owner": "file",
+      "requires": [],
+      "category": "languages",
+      "route": "D",
+      "probe": "eng.traineddata digest"
+    },
+    {
+      "id": "tessdata-kor",
+      "owner": "file",
+      "requires": [],
+      "category": "languages",
+      "route": "D",
+      "probe": "kor.traineddata digest"
+    },
+    {
+      "id": "whisper-cpp",
+      "owner": "file",
+      "requires": [],
+      "category": "transcription",
+      "route": "P",
+      "probe": "whisper-cli.exe --help"
+    },
+    {
+      "id": "whisper-model-base",
+      "owner": "file",
+      "requires": [],
+      "category": "model",
+      "route": "D",
+      "probe": "ggml-base.bin digest"
+    },
+    {
+      "id": "espeak-ng",
+      "owner": "handoff",
+      "requires": [],
+      "category": "speech",
+      "route": "S",
+      "probe": "espeak-ng.exe + espeak-ng-data"
+    },
+    {
+      "id": "ffmpeg",
+      "owner": "file",
+      "requires": [],
+      "category": "media",
+      "route": "P",
+      "probe": "ffmpeg + ffprobe -version"
+    },
+    {
+      "id": "pandoc",
+      "owner": "file",
+      "requires": [],
+      "category": "documents",
+      "route": "P",
+      "probe": "pandoc.exe --version"
+    },
+    {
+      "id": "graphviz",
+      "owner": "file",
+      "requires": [],
+      "category": "diagram",
+      "route": "P",
+      "probe": "dot.exe -V"
+    },
+    {
+      "id": "libreoffice",
+      "owner": "handoff",
+      "requires": [],
+      "category": "documents",
+      "route": "S",
+      "probe": "soffice.com --version"
+    },
+    {
+      "id": "faster-whisper",
+      "owner": "guide",
+      "requires": [
+        "@manual-python"
+      ],
+      "category": "transcription",
+      "route": "M",
+      "probe": "import faster_whisper + metadata"
+    },
+    {
+      "id": "mermaid-cli",
+      "owner": "guide",
+      "requires": [
+        "nodejs"
+      ],
+      "category": "diagram",
+      "route": "M",
+      "probe": "local mmdc.cmd --version"
+    }
+  ],
+  "supplement": {
+    "py312": {
+      "route": "P",
+      "guard": "3.12.16 full CPython, separate from bootstrap"
+    },
+    "py313": {
+      "route": "P",
+      "guard": "3.13.18 full CPython, verify distribution against Hermes lock"
+    },
+    "py314": {
+      "route": "P",
+      "guard": "3.14.11 full CPython for Hindsight qualification"
+    },
+    "uv": {
+      "route": "M",
+      "guard": "Check explicitly supplied uv version and lock compatibility"
+    },
+    "winps": {
+      "route": "H",
+      "guard": "Existing Windows PowerShell. No legacy feature enablement"
+    },
+    "excel": {
+      "route": "H",
+      "guard": "Excel desktop COM plus licensed synthetic document test"
+    },
+    "word": {
+      "route": "H",
+      "guard": "Word desktop COM plus licensed synthetic document test"
+    },
+    "powerpoint": {
+      "route": "H",
+      "guard": "PowerPoint desktop COM plus licensed synthetic document test"
+    },
+    "visio": {
+      "route": "H",
+      "guard": "Visio desktop COM plus licensed synthetic document test"
+    },
+    "inspection": {
+      "route": "I",
+      "guard": "If MarkItDown GC cannot inspect, supply a complete existing inspection tied to the identical PDF SHA-256 and chosen page"
+    },
+    "voice": {
+      "route": "I",
+      "guard": "espeak-ng-data tree and voice digest"
+    },
+    "gpu-driver": {
+      "route": "H",
+      "guard": "GPU vendor and Windows build match. Offer manufacturer page only. For CPU, replace --feature accelerated with --feature local-existing and verify placement manually."
+    },
+    "vc-runtime": {
+      "route": "H",
+      "guard": "Only if a specific binary requires it. Match ABI and architecture"
+    },
+    "everything-service": {
+      "route": "H",
+      "guard": "Optional NTFS service installed by owner"
+    },
+    "postgresql": {
+      "route": "H",
+      "guard": "User managed database, version and connectivity checked separately"
+    },
+    "pgvector": {
+      "route": "H",
+      "guard": "Extension ABI and DB capability matched by DBA"
+    },
+    "hindsight": {
+      "route": "M",
+      "guard": "Separate pinned wheelhouse for CPython 3.14.11"
+    },
+    "external-ollama": {
+      "route": "H",
+      "guard": "Existing local-only server, verify local model separately"
+    },
+    "external-model": {
+      "route": "I",
+      "guard": "Existing selected model manifest digest"
+    },
+    "stt-model": {
+      "route": "I",
+      "guard": "Separate compatible local model for faster-whisper"
+    },
+    "mermaid-browser": {
+      "route": "H",
+      "guard": "Compatible browser and approved cache path"
+    },
+    "hancom": {
+      "route": "H",
+      "guard": "User-provided HWP export"
+    },
+    "peerhub": {
+      "route": "M",
+      "guard": "Separate pip tool, guide only"
+    },
+    "font": {
+      "route": "I",
+      "guard": "Licensed local font for caption rendering"
+    },
+    "wsl2": {
+      "route": "H",
+      "guard": "Optional Windows feature"
+    },
+    "sandbox": {
+      "route": "H",
+      "guard": "Optional Windows Sandbox feature"
+    }
+  },
+  "choices": {
+    "ai-python": {
+      "kind": "runtime",
+      "options": [
+        "py312",
+        "py313",
+        "py314"
+      ],
+      "rule": "Prefer an existing compatible managed runtime, then 3.12"
+    },
+    "manual-python": {
+      "kind": "runtime",
+      "options": [
+        "py312",
+        "py313",
+        "py314"
+      ],
+      "rule": "Validate package metadata, wheel availability and lock first"
+    },
+    "editor": {
+      "kind": "task",
+      "options": [
+        "notepad++",
+        "vscode"
+      ],
+      "rule": "Text editing only. Plugins stay with their host"
+    },
+    "file-search": {
+      "kind": "task",
+      "options": [
+        "fd",
+        "everything"
+      ],
+      "rule": "CLI traversal or GUI index"
+    },
+    "text-search": {
+      "kind": "task",
+      "options": [
+        "ripgrep",
+        "grepwin"
+      ],
+      "rule": "CLI or GUI matches"
+    },
+    "json": {
+      "kind": "task",
+      "options": [
+        "jq",
+        "yq",
+        "dasel"
+      ],
+      "rule": "Interactive query only. Filter expressions differ"
+    },
+    "table": {
+      "kind": "task",
+      "options": [
+        "miller",
+        "dasel"
+      ],
+      "rule": "CSV exploration. Recheck output dialect"
+    },
+    "archive": {
+      "kind": "task",
+      "options": [
+        "7zip",
+        "ouch"
+      ],
+      "rule": "General archives. 7zr is a limited extractor"
+    },
+    "assistant": {
+      "kind": "task",
+      "options": [
+        "claude",
+        "codex",
+        "agy"
+      ],
+      "rule": "Authentication and state differ"
+    },
+    "diagram": {
+      "kind": "task",
+      "options": [
+        "graphviz",
+        "mermaid-cli"
+      ],
+      "rule": "Choose DOT or Mermaid source"
+    },
+    "speech": {
+      "kind": "task",
+      "options": [
+        "whisper-cpp",
+        "faster-whisper"
+      ],
+      "rule": "Native CLI or manual Python transcript. Only native CLI for ContentFlow"
+    },
+    "office-export": {
+      "kind": "task",
+      "options": [
+        "libreoffice",
+        "word"
+      ],
+      "rule": "Manual export, verify fidelity"
+    },
+    "ocr-lang": {
+      "kind": "asset",
+      "options": [
+        "tessdata-eng",
+        "tessdata-kor"
+      ],
+      "rule": "One per invocation, both can be staged"
+    },
+    "diff": {
+      "kind": "task",
+      "options": [
+        "winmerge",
+        "compareplus"
+      ],
+      "rule": "Text comparison only"
+    }
+  },
+  "features": {
+    "ocr-ko": {
+      "needs": [
+        "contentflow",
+        "poppler",
+        "tesseract",
+        "tessdata-kor",
+        "inspection"
+      ],
+      "guard": "Same PDF. MarkItDown GC may create inspection after capability check"
+    },
+    "ocr-en": {
+      "needs": [
+        "contentflow",
+        "poppler",
+        "tesseract",
+        "tessdata-eng",
+        "inspection"
+      ],
+      "guard": "Explicit English traineddata"
+    },
+    "ocr": {
+      "needs": [
+        "contentflow",
+        "poppler",
+        "tesseract",
+        "@ocr-lang",
+        "inspection"
+      ],
+      "guard": "Select matching language"
+    },
+    "stt": {
+      "needs": [
+        "contentflow",
+        "whisper-cpp",
+        "whisper-model-base"
+      ],
+      "guard": "16 kHz mono PCM16 WAV, compatible local model at most 256 MiB"
+    },
+    "stt-manual": {
+      "needs": [
+        "faster-whisper",
+        "stt-model"
+      ],
+      "guard": "Import transcript manually"
+    },
+    "tts": {
+      "needs": [
+        "contentflow",
+        "espeak-ng",
+        "voice"
+      ],
+      "guard": "Check voice tree digest"
+    },
+    "render-preview": {
+      "needs": [
+        "contentflow"
+      ],
+      "guard": "Workflow preview only"
+    },
+    "render-external": {
+      "needs": [
+        "ffmpeg",
+        "font"
+      ],
+      "guard": "Manual render and inspect, no Windows production claim"
+    },
+    "local-existing": {
+      "needs": [
+        "external-ollama",
+        "external-model"
+      ],
+      "guard": "Read-only existing loopback service"
+    },
+    "generate": {
+      "needs": [
+        "ai",
+        "local-existing"
+      ],
+      "guard": "Local text generation"
+    },
+    "accelerated": {
+      "needs": [
+        "local-existing",
+        "gpu-driver"
+      ],
+      "guard": "Actual placement proof before GPU status"
+    },
+    "memory-probe": {
+      "needs": [
+        "ai",
+        "py314",
+        "hindsight"
+      ],
+      "guard": "Dependency check only"
+    },
+    "memory-db": {
+      "needs": [
+        "hindsight",
+        "py314",
+        "postgresql",
+        "pgvector"
+      ],
+      "guard": "Manual database readiness, no provisioning"
+    },
+    "ntfs-index": {
+      "needs": [
+        "everything",
+        "everything-service"
+      ],
+      "guard": "Optional existing service"
+    },
+    "delta-git": {
+      "needs": [
+        "git",
+        "delta"
+      ],
+      "guard": "Session-only integration"
+    },
+    "diagram-browser": {
+      "needs": [
+        "mermaid-cli",
+        "mermaid-browser"
+      ],
+      "guard": "Browser runtime checked before rendering"
+    },
+    "hwp-export": {
+      "needs": [
+        "hancom"
+      ],
+      "guard": "Manual layout-sensitive export"
+    },
+    "portable-editor": {
+      "needs": [
+        "@editor"
+      ],
+      "guard": "Filter by approved footprint"
+    },
+    "data-inspect": {
+      "needs": [
+        "@json",
+        "@table"
+      ],
+      "guard": "Coalesce repeated selections"
+    },
+    "pack-pair": {
+      "needs": [
+        "contentflow",
+        "ai"
+      ],
+      "guard": "Pack pair only, no implicit media or model downloads"
+    },
+    "compare-excel": {
+      "needs": [
+        "winmerge",
+        "excel"
+      ],
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
+    },
+    "compare-word": {
+      "needs": [
+        "winmerge",
+        "word"
+      ],
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
+    },
+    "compare-powerpoint": {
+      "needs": [
+        "winmerge",
+        "powerpoint"
+      ],
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
+    },
+    "compare-visio": {
+      "needs": [
+        "winmerge",
+        "visio"
+      ],
+      "guard": "Require the matching unpacker, desktop application and a separate synthetic test per format. Without them, use plain text comparison only."
+    }
+  },
+  "profiles": {
+    "pk.files": [
+      "winmerge",
+      "fd",
+      "fzf",
+      "7zr",
+      "everything",
+      "7zip"
+    ],
+    "pk.text": [
+      "notepad++",
+      "ripgrep",
+      "bat",
+      "sd",
+      "grepwin"
+    ],
+    "pk.structured-data": [
+      "jq",
+      "yq",
+      "miller",
+      "dasel"
+    ],
+    "pk.system": [],
+    "pk.network": [
+      "tcpview",
+      "psping"
+    ],
+    "pk.security": [],
+    "pk.development": [
+      "delta"
+    ],
+    "pk.automation": [
+      "hyperfine",
+      "aegis"
+    ],
+    "pk.documents": [],
+    "pk.transfer": [],
+    "pk.essentials": [
+      "jq",
+      "notepad++",
+      "winmerge"
+    ],
+    "pk.lightweight": [
+      "bat",
+      "delta",
+      "fd",
+      "fzf",
+      "hyperfine",
+      "ripgrep",
+      "sd",
+      "yq"
+    ],
+    "pk.workstation": [
+      "bat",
+      "fd",
+      "jq",
+      "notepad++",
+      "ripgrep",
+      "winmerge",
+      "yq"
+    ],
+    "pk.incident-response": [
+      "bat",
+      "fd",
+      "hyperfine",
+      "jq",
+      "notepad++",
+      "psping",
+      "ripgrep",
+      "tcpview",
+      "winmerge",
+      "yq"
+    ],
+    "pk.engineering": [
+      "7zip",
+      "7zr",
+      "aegis",
+      "bat",
+      "dasel",
+      "delta",
+      "everything",
+      "fd",
+      "fzf",
+      "grepwin",
+      "hyperfine",
+      "jq",
+      "miller",
+      "notepad++",
+      "ripgrep",
+      "sd",
+      "winmerge",
+      "yq"
+    ],
+    "pk.data-work": [
+      "bat",
+      "dasel",
+      "grepwin",
+      "jq",
+      "miller",
+      "notepad++",
+      "ripgrep",
+      "sd",
+      "yq"
+    ],
+    "pk.minimal": [
+      "notepad++",
+      "winmerge"
+    ],
+    "pk.mes-support": [
+      "jq",
+      "notepad++",
+      "winmerge"
+    ],
+    "pk.developer": [
+      "jq",
+      "notepad++",
+      "winmerge"
+    ],
+    "pk.all-curated": [
+      "7zip",
+      "7zr",
+      "aegis",
+      "bat",
+      "dasel",
+      "delta",
+      "everything",
+      "fd",
+      "fzf",
+      "grepwin",
+      "hyperfine",
+      "jq",
+      "miller",
+      "notepad++",
+      "psping",
+      "ripgrep",
+      "sd",
+      "tcpview",
+      "winmerge",
+      "yq"
+    ],
+    "pk.portable-productivity": [
+      "7zip",
+      "7zr",
+      "dasel",
+      "everything",
+      "grepwin",
+      "miller"
+    ],
+    "pk.files-and-logs": [
+      "7zip",
+      "7zr",
+      "bat",
+      "everything",
+      "fd",
+      "fzf",
+      "grepwin",
+      "notepad++",
+      "ripgrep",
+      "sd",
+      "winmerge"
+    ],
+    "pk.common": [
+      "notepad++",
+      "winmerge"
+    ],
+    "pk.os": [
+      "winmerge"
+    ],
+    "pk.nw": [],
+    "pk.dev": [
+      "jq",
+      "notepad++"
+    ],
+    "pk.data": [
+      "jq"
+    ],
+    "pk.diag": [
+      "jq",
+      "winmerge"
+    ]
+  },
+  "sources": {
+    "portakit": "3597bbc21ff354253712fcf4f8d6d70754400873",
+    "ContentFlow": "01bd1395c32529c1ceef7d566d4a0d65c9ebe5a3"
+  },
+  "records": [
+    {
+      "id": "notepad++",
+      "source": "portakit",
+      "pin": "8.9.9.1",
+      "origin": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip",
+      "integrity": "sha256:cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779",
+      "format": "zip",
+      "preserveOnUpdate": [
+        "config.xml",
+        "shortcuts.xml",
+        "session.xml",
+        "langs.xml",
+        "stylers.xml",
+        "userDefineLang.xml",
+        "contextMenu.xml",
+        "plugins/Config/ComparePlus.ini",
+        "plugins/Config/JsonTools/JsonTools.ini"
+      ],
+      "preserveMissingOnUpdate": [
+        "plugins"
+      ],
+      "bins": [
+        "notepad++.exe"
+      ]
+    },
+    {
+      "id": "compareplus",
+      "source": "portakit",
+      "pin": "3.1.0",
+      "origin": "https://github.com/pnedev/comparePlus/releases/download/cp_3.1.0/ComparePlus_cp_3.1.0_x64.zip",
+      "integrity": "sha256:d94b93f9fd09b7780caaa800bc1797ce8a151d6f6462ef7fd9129b70a0c4465b",
+      "format": "plugin-zip",
+      "requiredFile": "ComparePlus.dll",
+      "bins": [
+        "ComparePlus.dll"
+      ]
+    },
+    {
+      "id": "jsontools",
+      "source": "portakit",
+      "pin": "8.6",
+      "origin": "https://github.com/molsonkiko/JsonToolsNppPlugin/releases/download/v8.6/Release_x64.zip",
+      "integrity": "sha256:5a1aafb53df2435bc776d44006d46f79006b83f7f2e567b92e47299538e24ce8",
+      "format": "plugin-zip",
+      "requiredFile": "JsonTools.dll",
+      "bins": [
+        "JsonTools.dll"
+      ]
+    },
+    {
+      "id": "winmerge",
+      "source": "portakit",
+      "pin": "2.16.60.2",
+      "origin": "https://github.com/WinMerge/winmerge/releases/download/v2.16.60.2/winmerge-2.16.60.2-x64-exe.zip",
+      "integrity": "sha256:efffb5e08fa0e4fa8035ea57dac811a2d23927063baa6e63998fa8b621b27934",
+      "format": "zip",
+      "preserveOnUpdate": [
+        "WinMerge.ini"
+      ],
+      "preserveMissingOnUpdate": [
+        "MergePlugins"
+      ],
+      "bundled": [
+        "CompareMSExcelFiles.sct",
+        "CompareMSWordFiles.sct",
+        "CompareMSPowerPointFiles.sct",
+        "CompareMSVisioFiles.sct"
+      ],
+      "bins": [
+        "WinMergeU.exe"
+      ]
+    },
+    {
+      "id": "jq",
+      "source": "portakit",
+      "pin": "1.7.1",
+      "origin": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe",
+      "integrity": "sha256:7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab",
+      "format": "exe",
+      "bins": [
+        "jq.exe"
+      ]
+    },
+    {
+      "id": "ripgrep",
+      "source": "portakit",
+      "pin": "16.0.0",
+      "origin": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
+      "format": "zip",
+      "bins": [
+        "rg.exe"
+      ]
+    },
+    {
+      "id": "fd",
+      "source": "portakit",
+      "pin": "10.5.2",
+      "origin": "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6",
+      "format": "zip",
+      "bins": [
+        "fd.exe"
+      ]
+    },
+    {
+      "id": "fzf",
+      "source": "portakit",
+      "pin": "0.76.0",
+      "origin": "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-windows_amd64.zip",
+      "integrity": "sha256:5d6a8aa923a912ca29e06e954387f7fae12db33e65d8b3600e370c2657763c42",
+      "format": "zip",
+      "bins": [
+        "fzf.exe"
+      ]
+    },
+    {
+      "id": "bat",
+      "source": "portakit",
+      "pin": "0.27.0",
+      "origin": "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:3c0b0a9765bd4679de82a1f2772c522025eea5a1de5f7b97c6fa119c25721b1b",
+      "format": "zip",
+      "bins": [
+        "bat.exe"
+      ]
+    },
+    {
+      "id": "sd",
+      "source": "portakit",
+      "pin": "1.1.0",
+      "origin": "https://github.com/chmln/sd/releases/download/v1.1.0/sd-v1.1.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:59837c2e7c911099aca1cc46b663bcdc5a949fd3e9fbbaf34fc73e5d5d71007c",
+      "format": "zip",
+      "bins": [
+        "sd.exe"
+      ]
+    },
+    {
+      "id": "yq",
+      "source": "portakit",
+      "pin": "4.55.1",
+      "origin": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_windows_amd64.zip",
+      "integrity": "sha256:2f83d888e1d1338d45e962b48e9e96c89d38a697d13e9f9c433868f1972e77cd",
+      "format": "zip",
+      "bins": [
+        "yq_windows_amd64.exe"
+      ]
+    },
+    {
+      "id": "delta",
+      "source": "portakit",
+      "pin": "0.25.0",
+      "origin": "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:5f5a533507d1e201eff1653a08201a7abd2b04d7467cbf28531bca7520457dac",
+      "format": "zip",
+      "bins": [
+        "delta.exe"
+      ]
+    },
+    {
+      "id": "hyperfine",
+      "source": "portakit",
+      "pin": "2.0.0",
+      "origin": "https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip",
+      "integrity": "sha256:3dec51acee1060908e67948838d6bc0a7aacde0774acebfa4afb220dcf0bc078",
+      "format": "zip",
+      "bins": [
+        "hyperfine.exe"
+      ]
+    },
+    {
+      "id": "7zr",
+      "source": "portakit",
+      "pin": "26.06",
+      "origin": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+      "integrity": "sha256:e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc",
+      "format": "exe",
+      "bins": [
+        "7zr.exe"
+      ]
+    },
+    {
+      "id": "everything",
+      "source": "portakit",
+      "pin": "1.4.1.1032",
+      "origin": "https://www.voidtools.com/Everything-1.4.1.1032.x64.zip",
+      "integrity": "sha256:698df475ec44e638f66f1b6a32d28fea613cec78d3b6310e6abe53431eeb940c",
+      "format": "zip",
+      "preserveOnUpdate": [
+        "Everything.ini",
+        "Bookmarks.csv",
+        "Filters.csv"
+      ],
+      "bins": [
+        "Everything.exe"
+      ]
+    },
+    {
+      "id": "grepwin",
+      "source": "portakit",
+      "pin": "2.1.12",
+      "origin": "https://github.com/stefankueng/grepWin/releases/download/2.1.12/grepWin-x64-2.1.12_portable.zip",
+      "integrity": "sha256:55f0352144d67ae03c6f24db642d080c895833593b25b900339bc92a5b4d7234",
+      "format": "zip",
+      "bins": [
+        "grepWin-x64-2.1.12_portable.exe"
+      ]
+    },
+    {
+      "id": "miller",
+      "source": "portakit",
+      "pin": "6.25.0",
+      "origin": "https://github.com/johnkerl/miller/releases/download/v6.25.0/miller-6.25.0-windows-amd64.zip",
+      "integrity": "sha256:89c0136de8a9af2dc4724b15126a57a97d2d7cfeaa34a9d08c1f4eb2bf63631c",
+      "format": "zip",
+      "bins": [
+        "mlr.exe"
+      ]
+    },
+    {
+      "id": "dasel",
+      "source": "portakit",
+      "pin": "3.12.1",
+      "origin": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_windows_amd64.exe",
+      "integrity": "sha256:29d73c87bec630fe3188309f043e022d3a1dcb5e282609a1f5727b57f36f2c5a",
+      "format": "exe",
+      "bins": [
+        "dasel.exe"
+      ]
+    },
+    {
+      "id": "7zip",
+      "source": "portakit",
+      "pin": "26.06",
+      "origin": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+      "integrity": "sha256:9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+      "format": "sfx7z",
+      "bins": [
+        "7zFM.exe"
+      ]
+    },
+    {
+      "id": "tcpview",
+      "source": "portakit",
+      "pin": "4.19",
+      "origin": "https://download.sysinternals.com/files/TCPView.zip",
+      "integrity": "sha256:4fc5ceba3e1b27ad95a24df35d094b454ec5f9478e12a8ca2b1b222705b9683b",
+      "format": "zip",
+      "bins": [
+        "TCPView64.exe"
+      ]
+    },
+    {
+      "id": "psping",
+      "source": "portakit",
+      "pin": "2.13",
+      "origin": "https://live.sysinternals.com/psping64.exe",
+      "integrity": "sha256:356448f935bac37b1c71bf4289b3e74345842202523dd50140fc75c6b3338751",
+      "format": "exe",
+      "bins": [
+        "psping64.exe"
+      ]
+    },
+    {
+      "id": "aegis",
+      "source": "portakit",
+      "pin": "4.1.0-ps2",
+      "origin": "https://raw.githubusercontent.com/greatgc-flow/Engram/2df999bd95ceb51be400212e7624a6b80fa861e1/packs/aegis/Aegis-4.1.0-ps2.zip",
+      "integrity": "sha256:26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc",
+      "format": "zip",
+      "bins": [
+        "Start-Aegis.cmd"
+      ]
+    },
+    {
+      "id": "markitdown-gc",
+      "source": "ContentFlow",
+      "pin": "0.3.12",
+      "origin": "https://pypi.org/project/markitdown-gc/0.3.12/",
+      "integrity": "",
+      "format": "link",
+      "bins": [
+        "markitdown-gc.exe"
+      ],
+      "license": "MIT"
+    },
+    {
+      "id": "poppler",
+      "source": "ContentFlow",
+      "pin": "26.09.0-0",
+      "origin": "https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip",
+      "integrity": "sha256:7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0",
+      "format": "zip",
+      "bins": [
+        "poppler-26.09.0/Library/bin/pdftoppm.exe",
+        "poppler-26.09.0/Library/bin/pdftotext.exe",
+        "poppler-26.09.0/Library/bin/pdfinfo.exe"
+      ],
+      "license": "GPL-2.0-or-later",
+      "max_bytes": 67108864
+    },
+    {
+      "id": "tesseract",
+      "source": "ContentFlow",
+      "pin": "5.5.6",
+      "origin": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe",
+      "integrity": "sha256:094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8",
+      "format": "installer",
+      "bins": [
+        "tesseract.exe"
+      ],
+      "license": "Apache-2.0",
+      "max_bytes": 20531742,
+      "exact_bytes": 20531742,
+      "winget_blob": "f31c9092819e35598fa3c67d48a44d11e873be3d"
+    },
+    {
+      "id": "tessdata-eng",
+      "source": "ContentFlow",
+      "pin": "87416418657359cb625c412a48b6e1d6d41c29bd",
+      "origin": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
+      "integrity": "sha256:7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+      "format": "file",
+      "bins": [
+        "eng.traineddata"
+      ],
+      "license": "Apache-2.0",
+      "max_bytes": 8388608
+    },
+    {
+      "id": "tessdata-kor",
+      "source": "ContentFlow",
+      "pin": "87416418657359cb625c412a48b6e1d6d41c29bd",
+      "origin": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/kor.traineddata",
+      "integrity": "sha256:6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2",
+      "format": "file",
+      "bins": [
+        "kor.traineddata"
+      ],
+      "license": "Apache-2.0",
+      "max_bytes": 8388608
+    },
+    {
+      "id": "whisper-cpp",
+      "source": "ContentFlow",
+      "pin": "b5907",
+      "origin": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+      "integrity": "sha256:ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+      "format": "zip",
+      "bins": [
+        "Release/whisper-cli.exe"
+      ],
+      "license": "MIT",
+      "max_bytes": 67108864
+    },
+    {
+      "id": "whisper-model-base",
+      "source": "ContentFlow",
+      "pin": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "origin": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+      "integrity": "sha256:60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+      "format": "file",
+      "bins": [
+        "ggml-base.bin"
+      ],
+      "license": "MIT",
+      "max_bytes": 167772160
+    },
+    {
+      "id": "espeak-ng",
+      "source": "ContentFlow",
+      "pin": "1.52.0",
+      "origin": "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi",
+      "integrity": "sha256:7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9",
+      "format": "installer",
+      "bins": [
+        "espeak-ng.exe"
+      ],
+      "license": "GPL-3.0-or-later",
+      "max_bytes": 12765862,
+      "exact_bytes": 12765862,
+      "winget_blob": "047e5e98de806c1dd3b70b62a41c150465a5adbd"
+    },
+    {
+      "id": "ffmpeg",
+      "source": "ContentFlow",
+      "pin": "9.1",
+      "origin": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "integrity": "sha256:b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "format": "zip",
+      "bins": [
+        "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe",
+        "ffmpeg-9.1-essentials_build/bin/ffprobe.exe"
+      ],
+      "license": "GPL-3.0-or-later",
+      "max_bytes": 134217728
+    },
+    {
+      "id": "pandoc",
+      "source": "ContentFlow",
+      "pin": "3.15",
+      "origin": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip",
+      "integrity": "sha256:e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247",
+      "format": "zip",
+      "bins": [
+        "pandoc-3.15/pandoc.exe"
+      ],
+      "license": "GPL-2.0-or-later",
+      "max_bytes": 67108864
+    },
+    {
+      "id": "graphviz",
+      "source": "ContentFlow",
+      "pin": "16.1.3",
+      "origin": "https://gitlab.com/api/v4/projects/4207231/packages/generic/graphviz-releases/16.1.3/windows_10_cmake_Release_Graphviz-16.1.3-win64.zip",
+      "integrity": "sha256:8713d2d0f19294c163d56650b8bf53f41030fc4308ce2389efd075d818428573",
+      "format": "zip",
+      "bins": [
+        "Graphviz-16.1.3-win64/bin/dot.exe"
+      ],
+      "license": "EPL-1.0",
+      "max_bytes": 67108864
+    },
+    {
+      "id": "libreoffice",
+      "source": "ContentFlow",
+      "pin": "26.8.4",
+      "origin": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi",
+      "integrity": "sha256:ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db",
+      "format": "installer",
+      "bins": [
+        "soffice.com",
+        "soffice.exe"
+      ],
+      "license": "MPL-2.0",
+      "max_bytes": 536870912,
+      "exact_bytes": 376360960,
+      "winget_blob": "6240a0cadf1c69c8abcbe161c0468b7d8c766a89"
+    },
+    {
+      "id": "faster-whisper",
+      "source": "ContentFlow",
+      "pin": "1.2.1",
+      "origin": "https://pypi.org/project/faster-whisper/1.2.1/",
+      "integrity": "",
+      "format": "link",
+      "license": "MIT"
+    },
+    {
+      "id": "mermaid-cli",
+      "source": "ContentFlow",
+      "pin": "12.2.0",
+      "origin": "https://www.npmjs.com/package/@mermaid-js/mermaid-cli/v/12.2.0",
+      "integrity": "",
+      "format": "link",
+      "bins": [
+        "mmdc.cmd",
+        "node.exe"
+      ],
+      "license": "MIT"
+    }
+  ]
+}

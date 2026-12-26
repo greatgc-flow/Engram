@@ -38,7 +38,21 @@ def _cli_result(res: dict, *, mode: str, sys_dir: Path | None = None) -> dict:
     detail = res.get("detail", "")
     failure_detail = ""
     if sys_dir is not None and status != "success":
-        failures = [r for r in env_ops.read_journal(sys_dir)
+        records = env_ops.read_journal(sys_dir)
+        if (phase == "ROLLED_BACK" and records and res.get("op_id")
+                and records[0].get("op_id") == res["op_id"] and res.get("failed_step")):
+            step = res["failed_step"]
+            error = next((r.get("error", "") for r in reversed(records)
+                          if r.get("state") == "failed" and r.get("name") == step), "")
+            # Never echo arbitrary subprocess output or local paths.
+            detail = f"{step} failed ({detail})"
+            if error.startswith(("Holders active: PID ", "Offline bootstrap missing.",
+                                 "Bootstrap checksum mismatch.", "Bootstrap download failed.",
+                                 "Staged Python cannot import pip or virtualenv.")):
+                detail += f". {error}"
+            elif error.startswith(("get-pip failed:", "virtualenv install failed:")):
+                detail += ". " + error.split(":", 1)[0] + ". Check package availability."
+        failures = [r for r in records
                     if r.get("state") == "failed" and r.get("error", "").startswith(
                         ("[Warning] Python minor update preflight failed:",
                          "[Warning] Venv dependency verification failed:"))]
@@ -200,7 +214,12 @@ def build_plan(
                     "findings": findings
                 }
             })
-            summary.append("Repair venv (fix findings)")
+            if (all(f.get("name") == "pip_leftovers" for f in findings)
+                    and not spec[-1]["params"]["pip_candidates"]):
+                summary.append("Pip leftovers kept. No verified duplicates to move. "
+                               "Run engram doctor for manual inspection steps.")
+            else:
+                summary.append("Repair venv (" + ", ".join(f["name"] for f in findings) + ")")
     elif drift.get("status") in ("moved", "copied"):
         if only is None or "venv" in only:
             spec.append({
@@ -748,7 +767,8 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         active = detection["journal"]
         active_kind = active.get("kind") if active else None
         # A first install with an open journal always returns to its before-image.
-        mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND else "rollback"
+        legacy_apps = active_kind == "apps-files" and "binding" not in active.get("intent", {})
+        mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND and not legacy_apps else "rollback"
         if not active:
             return {"status": "failed", "operation": "repair", "detail": f"No journal to {mode}", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
@@ -768,6 +788,9 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
             if kind == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
+            if kind == "apps-files":
+                from core import apps_store
+                return apps_store.recovery_steps(sys_dir, locked)
             if kind in pack_apply.KINDS:
                 return pack_apply.recovery_steps(sys_dir, locked, mode)
             return steps_from_spec(sys_dir, base_dir, spec, **seams)

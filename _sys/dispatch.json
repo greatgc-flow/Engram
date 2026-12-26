@@ -83,6 +83,7 @@
             "method": "run",
             "failure_policy": "abort"
         },
+        "apps.run": {"module": "core.apps_cli", "method": "run", "failure_policy": "abort"},
         "pack.run": {
             "module": "core.pack_cli",
             "method": "run",
@@ -166,6 +167,7 @@
         "isolation": ["isolation.check"],
         "media": ["media.run"],
         "python": ["python.inventory"],
+        "apps": ["apps.run"],
         "pack": ["pack.run"],
         "doctor": [
             "doctor.run"

@@ -5,6 +5,8 @@ setlocal DisableDelayedExpansion
 set "SYS_DIR=%~dp0.."
 set "PY=%SYS_DIR%\env\python\python.exe"
 
+if /i "%~1"=="apps" if not exist "%PY%" if exist "%SYS_DIR%\env\apps-python\python.exe" goto :apps_only
+
 :: If Python is missing, only allow 'install'
 if not exist "%PY%" (
     if /i "%~1"=="install" (
@@ -26,10 +28,12 @@ if not exist "%PY%" (
 
 :: Execute via dispatcher.py
 set "PYTHONUTF8=1"
+if /i "%~1"=="apps" set "PYTHONDONTWRITEBYTECODE=1"
 if /i "%~1"=="pack" set "PYTHONDONTWRITEBYTECODE=1"
 "%PY%" "%SYS_DIR%\core\dispatcher.py" %*
 set "_RC=%errorlevel%"
 if /i "%~1"=="python" exit /b %_RC%
+if /i "%~1"=="apps" exit /b %_RC%
 if not "%_RC%"=="75" exit /b %_RC%
 
 :: Exit 75 = runner handoff (python swap). The engine process ran ON env\python, so it cannot rename it: it
@@ -114,3 +118,7 @@ if exist "%SYS_DIR%\data\backups\env\python\%~1\payload\python.exe" (
     set "_KIND=backup"
 )
 exit /b 0
+
+:apps_only
+"%SYS_DIR%\env\apps-python\python.exe" -I -S -B -X utf8 "%SYS_DIR%\core\dispatcher.py" %*
+exit /b %errorlevel%

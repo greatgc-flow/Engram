@@ -1,0 +1,5 @@
+*.py text eol=lf
+*.csv text eol=lf
+*.toml text eol=lf
+LICENSE text eol=lf
+ai/validation/windows-hindsight-cp314.lock.txt -text

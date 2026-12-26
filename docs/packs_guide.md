@@ -53,18 +53,19 @@ engram pack list
 
 Run `engram update --check` to preview compatible patch updates. For a patch with a download URL and no verified local archive, Engram reports “archive will be downloaded on confirm.” Close the app, then run `engram update` and approve the update.
 
-To update from a local pack ZIP, including for a release without a download URL, verify the new ZIP and put it in the pack cache. Set `$packZip` to your ZIP and `$packCache` to the folder under your Engram installation. Engram looks up the archive by its SHA-256 filename.
+For a compatible offline patch, close the app and supply the approved ZIP.
+Engram checks the signed catalog and the archive contents. Preview and
+cancellation leave the installation and cache unchanged. After confirmation,
+Engram caches the ZIP and uses the usual pack transaction. Omit `--from`
+to reuse a verified cache entry.
 
 ```powershell
-$packZip = 'C:\Downloads\contentflow-X.Y.Z.zip'
-$packCache = 'C:\Engram\_sys\data\packages\artifacts'
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $packZip -ErrorAction Stop).Hash.ToLowerInvariant()
-New-Item -ItemType Directory -Force -Path $packCache | Out-Null
-Copy-Item -LiteralPath $packZip -Destination (Join-Path $packCache "$hash.zip")
-engram update --offline
+engram pack patch contentflow --from .\contentflow-0.2.1.zip --dry-run
+engram pack patch contentflow --from .\contentflow-0.2.1.zip
 ```
 
-`--offline` skips pack downloads. Engram can still check core and tools online. Close the app before approving the update. If Engram cannot find the ZIP, check the listed version, the cache path and the filename.
+This command targets one pack and makes no online checks. The broader
+`engram update --offline` can still check core and tools online.
 
 ### Migrate ContentFlow from 0.1.0 to 0.2.x
 
@@ -120,3 +121,19 @@ Define `$tools` and `$name` again in each new terminal before running these comm
 | Remove | `Remove-Item -Recurse "$tools\$name"` |
 
 `pip install -U` updates the named tool and installs any dependency it newly requires. It upgrades other dependencies only when the new version needs them. If an update breaks a tool, pin the previous version. faster-whisper is a Python library with no command. Use its environment's `python.exe` for scripts that import it.
+
+## Manage npm tools yourself
+
+Keep user npm tools in their own project folders. For Engram's portable Claude, Codex and agy, follow [manual tool updates](../README.md#manual-tool-updates). Updating a separate global install can leave the portable version unchanged.
+
+In an Engram CMD window, change to an empty folder outside `_sys` and run `npm init -y` once. For an existing project, use a working copy with its own `package.json` and `package-lock.json`. Keep the previous pair together for recovery. Replace NAME, VERSION and COMMAND with the package, reviewed release and its executable name.
+
+| Task | Command |
+| --- | --- |
+| Inspect installed versions | `npm ls --depth=0` |
+| Check available versions | `npm outdated` |
+| Install or update one exact version | `npm install --save-exact NAME@VERSION` |
+| Run the project copy | `.\node_modules\.bin\COMMAND.cmd --version` |
+| Restore the previous dependency set | In a new folder with the previous project files and lock, run `npm ci` and then `npm ls --depth=0`. |
+
+Review lifecycle scripts before installation. Keep referenced local archives available at the same relative paths. Test the new copy before changing your launcher. Neither pip nor npm project maintenance requires PeerHub.
