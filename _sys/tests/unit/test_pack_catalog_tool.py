@@ -523,7 +523,9 @@ def test_T099_isolated_drill_mounts_only_read_only_kit(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(drill.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
     drill.run_disconnected(kit)
-    (args, options), = calls
+    (preview, preview_options), (args, options) = calls
+    assert preview == [*args, "-VerifyOnly"]
+    assert preview_options["check"] and preview_options["timeout"] > 0
     assert args[:3] == ["docker", "run", "--rm"]
     assert args[args.index("--network") + 1] == "none"
     assert "ENGRAM_DRILL_RESCUE=1" in args

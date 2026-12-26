@@ -344,13 +344,16 @@ def prepare_hosted_docker():
 
 def run_disconnected(extracted):
     """A failed isolation request must never retry in the connected host."""
-    subprocess.run(["docker", "run", "--rm", "--network", "none",
-                    "--env", "ENGRAM_DRILL_RESCUE=1", "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
-                    "--mount", rf"type=bind,source={extracted},target=C:\kit,readonly",
-                    "mcr.microsoft.com/windows/servercore:ltsc2022",
-                    "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                    "-File", r"C:\kit\tools\feasibility\offline_drill.ps1", "-RequireDisconnected"],
-                   check=True, timeout=600)
+    command = ["docker", "run", "--rm", "--network", "none",
+               "--env", "ENGRAM_DRILL_RESCUE=1", "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
+               "--mount", rf"type=bind,source={extracted},target=C:\kit,readonly",
+               "mcr.microsoft.com/windows/servercore:ltsc2022",
+               "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+               "-File", r"C:\kit\tools\feasibility\offline_drill.ps1", "-RequireDisconnected"]
+    # Use a fresh guest for installation so verification cannot prime a cache.
+    subprocess.run([*command, "-VerifyOnly"], check=True, timeout=600)
+    print(json.dumps({"disconnected_verify_only": "PASS"}), flush=True)
+    subprocess.run(command, check=True, timeout=600)
     print(json.dumps({"disconnected_drill": "PASS", "network": "none", "kit": "read-only"}))
 
 
