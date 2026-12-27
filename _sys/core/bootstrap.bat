@@ -239,11 +239,16 @@ powershell -NoProfile -NonInteractive -Command ^
     "$zip=Join-Path $root ('data\setup-files\python-'+$pin.version+'-embed-amd64.zip');" ^
     "$target=Join-Path $root 'env\apps-python'; $stage=$target+'.'+[guid]::NewGuid().ToString();" ^
     "$missing= -not (Test-Path -LiteralPath $zip -PathType Leaf);" ^
-    "if ($missing -and $env:_APPS_OFFLINE -eq '1') { throw ('Offline cache miss. Supply '+$zip) };" ^
+    "if ($missing -and $env:_APPS_OFFLINE -eq '1') { Write-Host ('Offline cache miss. Supply '+$zip); Write-Host 'Retry with engram apps init --offline'; exit 1 };" ^
     "$source=$zip; try {" ^
     "  if ($missing) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($zip)); $source=$zip+'.'+[guid]::NewGuid().ToString(); & curl.exe -fsSL $pin.url -o $source; if ($LASTEXITCODE) { throw 'Python download failed' } };" ^
     "  $sha=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($source))).Replace('-','');" ^
-    "  if ($sha -ne $pin.sha256) { throw 'Python archive checksum mismatch' };" ^
+    "  if ($sha -ne $pin.sha256) {" ^
+    "    if ($missing) { throw 'Python archive checksum mismatch. Download discarded.' };" ^
+    "    Write-Host ('Python archive checksum mismatch. Kept '+$zip);" ^
+    "    Write-Host 'Move the suspect ZIP aside and supply the verified archive.';" ^
+    "    Write-Host 'Retry with engram apps init --offline'; exit 1" ^
+    "  };" ^
     "  if ($missing) { [IO.File]::Move($source,$zip) };" ^
     "  Add-Type -AssemblyName System.IO.Compression.FileSystem;" ^
     "  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$stage);" ^

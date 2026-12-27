@@ -124,7 +124,7 @@ See the [release decision and evidence](DELIVERY.md#reinstall-first-transition).
 
 Start with `engram apps --help`. Help works before setup. On a fresh Windows x64 folder run `engram apps init`. Read the scope and type `y` to prepare only the pinned embedded Python in `_sys/env/apps-python`. It uses the shipped Python declaration, checks the archive SHA-256 and tests the catalog before publishing. No pip packages, other apps, services or shell integration are installed. A full installation already provides a suitable engine and takes precedence.
 
-For disconnected setup place the matching `python-VERSION-embed-amd64.zip` from the shipped `_sys/defaults/runtimes.json` declaration under `_sys/data/setup-files` and use `engram apps init --offline`. A missing archive or declined prompt leaves the folder untouched. This prepares the picker and file installer only. Existing owner commands such as `engram pack` and `engram python` still require full setup. Run plain `engram` separately if you want that tool set.
+For disconnected setup place the matching `python-VERSION-embed-amd64.zip` from the shipped `_sys/defaults/runtimes.json` declaration under `_sys/data/setup-files` and use `engram apps init --offline`. If the ZIP is missing, copy it to the path shown and repeat the command. If the checksum differs, move the suspect ZIP aside first. Verify the replacement against the shipped SHA-256 before retrying. No app engine is activated on either failure or when you decline the prompt. This prepares the picker and file installer only. Existing owner commands such as `engram pack` and `engram python` still require full setup. Run plain `engram` separately if you want that tool set.
 
 The following commands preview the catalog and dependencies.
 

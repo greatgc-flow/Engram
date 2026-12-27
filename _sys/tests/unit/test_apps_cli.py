@@ -256,7 +256,9 @@ def test_T039_windows_offline_init(tmp_path):
 
     assert launch("apps").returncode == 1
     assert launch("apps", "init", answer="n\n").returncode != 0
-    assert launch("apps", "init", "--offline", answer="y\n").returncode != 0
+    missing = launch("apps", "init", "--offline", answer="y\n")
+    assert missing.returncode == 1 and "Offline cache miss" in missing.stdout
+    assert "engram apps init --offline" in missing.stdout
     assert not (target / "env").exists() and not (target / "data").exists()
     version = ".".join(map(str, sys.version_info[:3]))
     archive = target / f"data/setup-files/python-{version}-embed-amd64.zip"
@@ -274,6 +276,15 @@ def test_T039_windows_offline_init(tmp_path):
         version=version, sha256=hashlib.sha256(archive.read_bytes()).hexdigest()
     )
     cfg.write_text(json.dumps(doc), encoding="utf-8")
+    verified = archive.rename(archive.with_suffix(".verified"))
+    archive.write_bytes(b"incomplete")
+    damaged = launch("apps", "init", "--offline", answer="y\n")
+    assert damaged.returncode == 1 and archive.name in damaged.stdout
+    assert "Move the suspect ZIP aside" in damaged.stdout
+    assert "engram apps init --offline" in damaged.stdout
+    assert archive.read_bytes() == b"incomplete" and not (target / "env").exists()
+    archive.rename(archive.with_suffix(".suspect"))
+    verified.rename(archive)
     result = launch("apps", "init", "--offline", answer="y\n")
     assert result.returncode == 0, (result.stdout, result.stderr)
     preview = launch("apps", "plan", "--add", "pandoc", "--json")

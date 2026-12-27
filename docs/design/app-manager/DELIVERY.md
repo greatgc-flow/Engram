@@ -125,6 +125,8 @@ T097 requires verified independent signed URLs and a compatibility check for bot
 
 #### Disconnected Windows drill
 
+In the full rehearsal, require `offline_engine_retry` and `damaged_cache_preserved`. Start with no embedded Python ZIP in the disposable setup cache, then place an interrupted copy there. Both `engram apps init --offline` attempts must name the required ZIP and the retry command without activating either Python engine. Check that the damaged copy is unchanged, move it aside and retry in the same root with verified media. Leave the source kit untouched. This exercises the apps-only entry point. The separate pack launcher prerequisite still needs full release setup evidence.
+
 The standard Windows job runs `-VerifyOnly` with a system-only PATH before the full rehearsal. It withholds Pandoc in the temporary extraction, requires the missing filename, restores the file and checks for `No installation.` Require `verify_only` and `missing_converter_blocked`. A separate disconnected guest runs the same verification against the read-only kit. Require `No installation.` and `disconnected_verify_only` before the full rehearsal in a fresh guest. Failure stops the sequence without retrying on the host. A verification-only result cannot qualify either installation gate.
 
 The five input entries use the timestamp of engram.cmd from the Git archive. Check the printed revision and drill_sha256 in both Windows jobs for the same commit and inputs. Copy time and output name must not affect the digest. Different Git versions or checkout settings may change the committed archive. Verify the transferred ZIP against the recorded digest before extraction. Reproducibility alone cannot establish publisher identity.

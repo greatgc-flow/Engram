@@ -273,9 +273,26 @@ def install_converter(root, media):
     engine = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
     name = f"python-{engine['version']}-embed-amd64.zip"
     setup = root / "data/setup-files"
-    setup.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(media / "python" / name, setup / name)
+    cached = setup / name
+    target = root / "env/apps-python"
+    assert not cached.exists() and not target.exists()
+    for damaged in (False, True):
+        if damaged:
+            setup.mkdir(parents=True, exist_ok=True)
+            cached.write_bytes(b"interrupted copy")
+        failure = apps("init", "--offline", answer="y\n", code=1)
+        reason = "Python archive checksum mismatch" if damaged else "Offline cache miss"
+        assert reason in failure and name in failure and "engram apps init --offline" in failure, failure
+        assert not target.exists() and not (root / "env/python").exists()
+        if damaged:
+            assert cached.read_bytes() == b"interrupted copy"
+            cached.rename(setup / "suspect.zip")
+        else:
+            assert not cached.exists()
+    shutil.copyfile(media / "python" / name, cached)
     apps("init", "--offline", answer="y\n")
+    assert (target / "python.exe").is_file()
+    print(json.dumps({"offline_engine_retry": "PASS", "damaged_cache_preserved": True}))
     apps("cache", "pandoc", "--from", media / "pandoc.zip")
     plan = json.loads(apps("plan", "--add", "pandoc", "--offline",
                            "--write-plan", "convert.json", "--json"))
