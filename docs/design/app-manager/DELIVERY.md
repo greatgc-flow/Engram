@@ -330,7 +330,7 @@ The inventory regression compares the restored toolsets.json to every Engram sel
 | Open discussion | Engineering disposition | Remaining evidence |
 |---|---|---|
 | [25](https://github.com/greatgc-flow/portakit/issues/25) · 34 comments | Keep research and industrial candidates out of automatic installation. Preserve the original research material. | Separate admission decisions for candidates. |
-| [27](https://github.com/greatgc-flow/portakit/issues/27) · 20 comments | Use the host keyboard picker, route filters and reviewed profiles. The recovered personal-kit GUI remains separate. | Compare deployed custom roots and saved selections before replacing launchers. |
+| [27](https://github.com/greatgc-flow/portakit/issues/27) · 20 comments | The keyboard picker filters by route or kit, supports individual selection and clears pending selections across filters with `none`. The recovered personal-kit GUI remains separate. | Compare deployed custom roots and saved selections before replacing launchers. |
 | [36](https://github.com/greatgc-flow/portakit/issues/36) · 10 comments | Support explicit ComparePlus and JsonTools selections and preserve approved preferences. | Review additional plugins separately and confirm the operator's installed set. |
 
 These links and counts are a review index. They do not preserve the discussions or establish released-client coverage. No source issue was closed.

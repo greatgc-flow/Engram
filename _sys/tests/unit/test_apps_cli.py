@@ -559,3 +559,37 @@ def test_picker_filters_routes_and_shows_dependency_review(capsys):
     assert "M mermaid-cli" in screens[7] and "M faster-whisper" not in screens[7]
     assert "No matches" in screens[8]
     assert "Filter: all | Selected: compareplus" in screens[9]
+
+
+def test_picker_browses_profiles_without_adding_them(capsys):
+    from core import apps_catalog, apps_cli
+
+    screens = []
+    answers = iter(["/@pk.minimal", "/@pk.system", "/@PK.TEXT ripgrep", "1", ""])
+
+    def ask(prompt):
+        screens.append(capsys.readouterr().out)
+        return next(answers)
+
+    assert apps_cli.select(apps_catalog.load(ROOT), ask) == ["ripgrep"]
+    assert "P notepad++" in screens[1] and "C winmerge" in screens[1]
+    assert "ripgrep" not in screens[1] and "No matches" in screens[2]
+    assert "P ripgrep" in screens[3] and "notepad++" not in screens[3]
+
+
+def test_picker_none_clears_hidden_selections_and_dependencies(capsys):
+    from core import apps_catalog, apps_cli
+
+    screens = []
+    answers = iter(["/@selected notepad++", "none", "", "/pandoc", "1", ""])
+
+    def ask(prompt):
+        screens.append(capsys.readouterr().out)
+        return next(answers)
+
+    initial = ["pk.files", "compareplus"]
+    assert apps_cli.select(apps_catalog.load(ROOT), ask, initial=initial) == ["pandoc"]
+    assert "[+] P notepad++" in screens[1]
+    assert "Filter: @selected notepad++ | Selected: none" in screens[2]
+    assert "No matches" in screens[2]
+    assert initial == ["pk.files", "compareplus"]

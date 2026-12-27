@@ -105,6 +105,7 @@ def select(c, ask=input, *, choices=None, initial=(), managed=None):
         scope, _, term = query.partition(" ")
         if not scope.startswith("@"):
             scope, term = "", query
+        profile = c["profiles"].get(scope[1:]) if scope else None
         visible = []
         for key in keys:
             item = c["items"][key]
@@ -113,6 +114,9 @@ def select(c, ask=input, *, choices=None, initial=(), managed=None):
                     continue
             elif managed is not None and scope in ("@installed", "@updates"):
                 if key not in (changes if scope == "@updates" else installed):
+                    continue
+            elif profile is not None:
+                if key not in profile:
                     continue
             elif scope and scope != "@" + item["route"].lower():
                 continue
@@ -141,7 +145,7 @@ def select(c, ask=input, *, choices=None, initial=(), managed=None):
                     reason = f"current {target}"
             print(_line(f"{n:2} [{mark}] {row['route']} {key:22} {reason}"))
         cmd = ask(
-            "N toggle | ?N compare | ? tasks | /filter | n/p | enter plan | q quit > "
+            "N toggle | none clear all | ?N info | ? tasks | /find | n/p | enter plan | q > "
         ).strip()
         if cmd in ("back", "\x1b") and (query or page):
             page, query = 0, ""
@@ -149,9 +153,12 @@ def select(c, ask=input, *, choices=None, initial=(), managed=None):
         if cmd in ("q", "back", "\x1b"):
             return None
         if cmd == "?":
-            print("Toggle with :NAME")
+            print("Toggle with :NAME or browse a kit with /@pk.text")
             for key in sorted(tasks):
                 print(":" + key)
+        elif cmd == "none":
+            chosen.clear()
+            page = 0
         elif cmd.startswith(":") and cmd[1:] in tasks:
             chosen.symmetric_difference_update([cmd[1:]])
         elif cmd.startswith("/"):
