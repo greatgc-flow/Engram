@@ -134,9 +134,9 @@
             }
         },
         "fzf": {
-            "version": "0.76.0",
-            "url": "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-windows_amd64.zip",
-            "sha256": "5d6a8aa923a912ca29e06e954387f7fae12db33e65d8b3600e370c2657763c42",
+            "version": "0.77.0",
+            "url": "https://github.com/junegunn/fzf/releases/download/v0.77.0/fzf-0.77.0-windows_amd64.zip",
+            "sha256": "1b2336e0bc52dad38772a1139f6fdd902cf8bd660f2fd0a955e4c504029b4dfc",
             "type": "zip",
             "bin": "fzf.exe",
             "discovery_provider": "github_releases",
@@ -209,9 +209,9 @@
             "sha3_256": "44f171f4e6a60b71f07863c30047862cf0a0d0dc980e9db2c11bb14ed447d890"
         },
         "oh-my-posh": {
-            "version": "33.4.4",
-            "url": "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v33.4.4/posh-windows-amd64.exe",
-            "sha256": "87489528021a703276adb4f36b3c070e74cd6c080daad568f30ec846be49a719",
+            "version": "33.6.1",
+            "url": "https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v33.6.1/posh-windows-amd64.exe",
+            "sha256": "5d464e9f6eecfa1ef8ffc30d3d1673fdb7b5bacacfdf801354e0510dd4c3536f",
             "type": "exe",
             "bin": "oh-my-posh.exe",
             "discovery_provider": "github_releases",
