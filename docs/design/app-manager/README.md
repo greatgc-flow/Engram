@@ -34,7 +34,7 @@ set "ENGRAM_SYS_DIR="
 .\engram.cmd pack install ai --from "D:\Engram Rescue\releases\ai-v0.1.0\ai-0.1.0.zip" --verify-only
 ```
 
-Run only the lines for missing packs and confirm each prompt. Version 3.13.2 takes an explicit local path and rejects the newer `--offline` flag for pack installation.
+Run only the lines for missing packs and confirm each prompt. If AI is already installed, verify and install only ContentFlow. If ContentFlow is already installed, do the same for AI. Version 3.13.2 takes an explicit local path and rejects the newer `--offline` flag for pack installation.
 
 ```bat
 .\engram.cmd pack install contentflow --from "D:\Engram Rescue\releases\contentflow-v0.2.1\contentflow-0.2.1.zip"

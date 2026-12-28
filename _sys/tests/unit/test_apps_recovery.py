@@ -500,3 +500,23 @@ def test_T104_reconcile_routes_with_independent_support_inventory(tmp_path, repl
     for invalid in (None, ["desktop", "desktop", "private-job"], ["desktop", " "]):
         record("support_window", supported_callers=invalid)
         assert "support_window" in check()["missing"]
+
+
+@pytest.mark.parametrize("retained,missing", [("ai", "contentflow"), ("contentflow", "ai")])
+def test_T104_partial_rescue_accepts_either_installed_pack(tmp_path, retained, missing):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    registry = tmp_path / "registry.json"
+    marker = tmp_path / "setting.txt"
+    marker.write_bytes(b"retained settings")
+    original = {"package_id": retained, "active_generation": "first", "state": "INSTALLED"}
+    entries = [dict(original)]
+    registry.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    drill.check_partial_rescue(registry, marker, original, installed=False)
+    entries.append({"package_id": missing, "state": "INSTALLED"})
+    registry.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    drill.check_partial_rescue(registry, marker, original, installed=True)
+    entries[0]["active_generation"] = "changed"
+    registry.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    with pytest.raises(ValueError, match="partial rescue"):
+        drill.check_partial_rescue(registry, marker, original, installed=True)
