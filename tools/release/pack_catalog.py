@@ -122,7 +122,7 @@ def check_origin(package, version, url):
 _PINS = "defaults/python-offline-artifacts.json"
 _BOOTSTRAP = ("core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
               "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
-              "defaults/requirements-runtime.txt",
+              "defaults/requirements-runtime.txt", "defaults/windows-bootstrap-cp315.lock.txt",
               "dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
               "core/pack_launch.py", "core/pack_install.py", "core/pack_cli.py",
               "core/python_cli.py", "core/apps_cli.py", "defaults/tool-catalog.v1.json",
@@ -211,6 +211,14 @@ def check_channels(root, fresh, updated, *, stage_media=None):
     current = catalog.verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
     catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
                      "review the changed pack selection")
+    # A policy shared by all three trees can still omit an installed release.
+    inventory = Path(__file__).resolve().parents[2] / "packs/releases.json"
+    released = {asset["digest"] for group in json.loads(inventory.read_bytes())
+                for asset in group["assets"] if asset["name"].endswith(".manifest.json")}
+    recognized = {"sha256:" + ref["manifest_sha256"]
+                  for ref in (*current.historical.values(), *current.candidates.values())}
+    catalog._require(len(released) == 4 and released <= recognized,
+                     "review released manifest coverage for existing installations")
     reader = "core/pack_update_catalog.py"
     expected = {name: catalog.read_metadata(reference, name, _LIMIT)
                 for name in (_CATALOG, _SIGNATURE, _TRUST, reader, *_BOOTSTRAP)}
@@ -251,6 +259,7 @@ def check_channels(root, fresh, updated, *, stage_media=None):
         catalog._require("/greatgc-flow/ContentFlow/" not in ref["source_url"],
                          "signed pack downloads still depend on ContentFlow")
         check_origin(package, release.version, ref["source_url"])
+    catalog._require(current.sequence > 3, "advance beyond the 3.13.2 catalog sequence")
     if stage_media is not None:
         output = stage_media.resolve()
         catalog._require(not output.exists() and not any(output.is_relative_to(r) for r in folders + roots),

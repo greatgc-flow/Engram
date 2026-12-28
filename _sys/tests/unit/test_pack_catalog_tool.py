@@ -245,7 +245,7 @@ def transition_root(tmp_path):
                  "core/bootstrap.bat", "core/bootstrap_pip.py", "core/python_install.py", "core/python_provider.py",
                  "core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
                  "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
-                 "defaults/requirements-runtime.txt",
+                 "defaults/requirements-runtime.txt", "defaults/windows-bootstrap-cp315.lock.txt",
                  "core/pack_artifact.py", "core/pack_update_catalog.py"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, root / name)
@@ -591,7 +591,7 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
     ("fresh", "defaults/requirements-runtime.txt"),
     ("fresh", "core/pack_launch.py"), ("updated", "dispatch.json"),
     ("updated", "core/dispatcher.py"), ("fresh", "defaults/tool-catalog.v1.json"),
-    ("fresh", "core/bootstrap_pip.py"),
+    ("fresh", "core/bootstrap_pip.py"), ("updated", "defaults/windows-bootstrap-cp315.lock.txt"),
     ("fresh", "core/bootstrap.bat"), ("updated", "defaults/python-offline-artifacts.json"),
     ("updated", "core/pack_artifact.py"), ("fresh", "defaults/apps.json"),
 ])
@@ -777,7 +777,7 @@ def test_T097_reject_incomplete_channel_before_download(transition_root, tmp_pat
 
 @pytest.mark.parametrize("damage", ["missing", "changed", "extra"])
 def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
-    from tools.feasibility import windows_pack_recovery as drill
+    from core import bootstrap_pip
 
     lock = tmp_path / "requirements.txt"
     lock.write_text("example==1 --hash=sha256:" + sha256(b"good").hexdigest() + "\n")
@@ -785,7 +785,7 @@ def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
     wheels.mkdir()
     wheel = wheels / "example-1-py3-none-any.whl"
     wheel.write_bytes(b"good")
-    drill.verify_wheels(wheels, lock)
+    bootstrap_pip.verify_wheels(wheels, lock)
     if damage == "changed":
         wheel.write_bytes(b"bad")
     elif damage == "missing":
@@ -793,7 +793,7 @@ def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
     else:
         (wheels / "extra-1-py3-none-any.whl").write_bytes(b"extra")
     with pytest.raises(ValueError, match="wheel"):
-        drill.verify_wheels(wheels, lock)
+        bootstrap_pip.verify_wheels(wheels, lock)
 
 
 @pytest.mark.parametrize("damage", ["missing", "version", "unrequested", "empty"])
@@ -854,3 +854,16 @@ def test_T099_drill_digest_is_independent_of_copy_time(tmp_path, monkeypatch):
         return digest
 
     assert build("first.zip", 1700000000) == build("second.zip", 1800000000)
+
+
+def test_T097_identical_channels_cannot_drop_a_released_manifest(transition_root, tmp_path):
+    trust = transition_root / pack_catalog._TRUST
+    policy = json.loads(trust.read_bytes())
+    policy["installed_manifests"].pop()
+    _write_json(trust, policy)
+    fresh, updated = tmp_path / "fresh", tmp_path / "updated"
+    for channel in (fresh, updated):
+        shutil.copytree(transition_root.parent, channel)
+    with pytest.raises(ValueError, match="released manifest"):
+        pack_catalog.check_channels(transition_root, fresh, updated, stage_media=tmp_path / "out")
+    assert not (tmp_path / "out").exists()

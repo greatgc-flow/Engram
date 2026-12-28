@@ -18,6 +18,7 @@ sys.path.insert(0, str(SYSTEM))
 
 from core import apps_catalog, env_manifest, pack_cli, pack_install, pack_installed, pack_launch, python_cli, python_install, python_provider
 from core.pack_update_catalog import verify_shipped_catalog
+from core import bootstrap_pip
 
 RELEASE_3132 = "dc672ed2ae8620fbbc0668caa059a8a8882d7565"
 BASELINES = {
@@ -383,32 +384,19 @@ def run_disconnected(extracted):
     print(json.dumps({"disconnected_drill": "PASS", "network": "none", "kit": "read-only"}))
 
 
-def verify_wheels(wheels, lock):
-    """Recheck the entire transferred wheel directory before running pip."""
-    expected = [line.split("--hash=sha256:")[-1] for line in lock.read_text().splitlines() if line]
-    actual = [sha256(path.read_bytes()).hexdigest() for path in wheels.iterdir()
-              if path.is_file() and path.suffix == ".whl"]
-    if not expected or sorted(actual) != sorted(expected) or len(list(wheels.iterdir())) != len(actual):
-        raise ValueError("Incomplete or changed offline wheel set")
-
-
-def stage_bootstrap(inputs):
-    from core.bootstrap_pip import GET_PIP_SHA256
-
+def stage_bootstrap(inputs, lock):
     inputs.mkdir()
     seed = inputs / "get-pip.py"
     subprocess.run(["curl.exe", "-fsSL", "--retry", "2", "https://bootstrap.pypa.io/get-pip.py",
                     "-o", seed], check=True, timeout=90)
-    if sha256(seed.read_bytes()).hexdigest() != GET_PIP_SHA256:
+    if sha256(seed.read_bytes()).hexdigest() != bootstrap_pip.GET_PIP_SHA256:
         raise ValueError("Review the changed PyPA bootstrap")
-    lock = inputs / "requirements.txt"
-    shutil.copyfile(Path(__file__).with_name("windows-bootstrap-cp315.lock.txt"), lock)
     wheels = inputs / "wheelhouse"
     subprocess.run([sys.executable, "-I", "-m", "pip", "download", "--only-binary=:all:",
                     "--python-version", "3.15", "--platform", "win_amd64", "--implementation", "cp",
                     "--abi", "cp315", "--no-deps", "--require-hashes", "-r", lock, "-d", wheels],
                    check=True, timeout=240)
-    verify_wheels(wheels, lock)
+    bootstrap_pip.verify_wheels(wheels, lock)
 
 
 def verify_snapshot_replay(before, after):
@@ -480,7 +468,7 @@ def rehearse_bootstrap(folder, media, inputs):
     pth.write_text(pth.read_text().replace("#import site", "import site"))
     wheels = root / "data/cache/wheelhouse"
     shutil.copytree(inputs / "wheelhouse", wheels)
-    verify_wheels(wheels, inputs / "requirements.txt")
+    bootstrap_pip.verify_wheels(wheels, bootstrap_pip.WHEEL_LOCK)
     env = dict(os.environ, PIP_CONFIG_FILE=os.devnull, PIP_NO_CACHE_DIR="1", PIP_NO_INDEX="1")
     source = python_manager._pip_sources(True, wheels)
 
@@ -488,8 +476,7 @@ def rehearse_bootstrap(folder, media, inputs):
         subprocess.run([exe, *args], env=env, cwd=folder, check=True, timeout=120)
 
     python = engine / "python.exe"
-    with python_manager._verified_bootstrap(inputs / "get-pip.py", True, None) as seed:
-        run(python, seed, "--no-warn-script-location", *source)
+    run(python, SYSTEM / "core/bootstrap_pip.py", "--offline", inputs)
     pins = runtime_pins()
     run(python, "-m", "pip", "install", *source, pins.pop("virtualenv"))
     target = root / "env/venv"
@@ -532,7 +519,7 @@ def standalone_drill(folder, media, *, disconnected=False):
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     if disconnected:
         stage_legacy_rescue(extracted / "legacy")
-        stage_bootstrap(extracted / "bootstrap")
+        stage_bootstrap(extracted / "bootstrap", extracted / "_sys/defaults/windows-bootstrap-cp315.lock.txt")
         return run_disconnected(extracted)
     env = os.environ.copy()
     system = Path(os.environ["SYSTEMROOT"]) / "System32"

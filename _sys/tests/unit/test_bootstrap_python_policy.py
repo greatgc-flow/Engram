@@ -185,3 +185,43 @@ def test_update_uses_only_reviewed_bootstrap_without_overwriting_local_copy(tmp_
     assert requests == (["https://bootstrap.pypa.io/get-pip.py"] if mode in ("online", "bad-download") else [])
     assert script.read_bytes() == original
     assert list(tmp_path.iterdir()) == [script]
+
+
+@pytest.mark.parametrize("damage", ["seed", "wheel", "extra", None])
+def test_T099_disconnected_pip_uses_only_reviewed_media(tmp_path, monkeypatch, damage):
+    import hashlib
+    from core import bootstrap_pip as bootstrap
+
+    seed = tmp_path / "get-pip.py"
+    seed.write_bytes(b"seed")
+    wheels = tmp_path / "wheelhouse"
+    wheels.mkdir()
+    wheel = wheels / "pip-1-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    lock = tmp_path / "reviewed.lock"
+    lock.write_text("pip==1 --hash=sha256:" + hashlib.sha256(b"wheel").hexdigest() + "\n")
+    monkeypatch.setattr(bootstrap, "GET_PIP_SHA256", hashlib.sha256(b"seed").hexdigest())
+    monkeypatch.setattr(bootstrap, "WHEEL_LOCK", lock)
+    calls = []
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda args, **kw: calls.append((args, kw)))
+    monkeypatch.setattr(bootstrap, "_ready", lambda: bool(calls))
+    if damage:
+        if damage == "seed":
+            seed.write_bytes(b"incomplete")
+        elif damage == "wheel":
+            wheel.write_bytes(b"bad")
+            # A matching lock supplied alongside a bad wheel cannot change policy.
+            (tmp_path / "requirements.txt").write_text("pip==1 --hash=sha256:" + hashlib.sha256(b"bad").hexdigest())
+        else:
+            (wheels / "extra.whl").write_bytes(b"extra")
+        with pytest.raises(ValueError):
+            bootstrap.install_offline(tmp_path)
+        assert not calls
+        return
+    monkeypatch.setenv("PIP_FIND_LINKS", "https://example.invalid")
+    bootstrap.install_offline(tmp_path)
+    assert len(calls) == 1
+    command, options = calls[0]
+    assert Path(command[2]) == seed and "--no-index" in command and "--no-cache-dir" in command
+    assert Path(command[command.index("--find-links") + 1]) == wheels
+    assert "PIP_FIND_LINKS" not in options["env"]
