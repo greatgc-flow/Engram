@@ -914,3 +914,25 @@ def test_T098_fresh_root_comes_from_a_portable_archive(tmp_path):
     with pytest.raises(FileExistsError):
         drill.extract_fresh_candidate(target)
     assert marker.read_bytes() == b"original"
+
+
+def test_T097_same_version_rebuild_cannot_shadow_installed_bytes(transition_root, tmp_path):
+    root = transition_root
+    active = json.loads((root / pack_catalog._CATALOG).read_bytes())["releases"][0]
+    manifests = root / "defaults/packages/manifests"
+    doc = json.loads((manifests / (active["manifest_sha256"] + ".json")).read_bytes())
+    doc["artifact_sha256"] = "a" * 64
+    changed = json.dumps(doc).encode()
+    digest = sha256(changed).hexdigest()
+    (manifests / (digest + ".json")).write_bytes(changed)
+    trust = root / pack_catalog._TRUST
+    policy = json.loads(trust.read_bytes())
+    ref = {k: v for k, v in active.items() if k != "source_url"}
+    policy["installed_manifests"].append(ref | {"manifest_sha256": digest})
+    _write_json(trust, policy)
+    fresh, updated = tmp_path / "fresh", tmp_path / "updated"
+    for target in (fresh, updated):
+        shutil.copytree(root.parent, target)
+    with pytest.raises(ValueError, match="new version"):
+        pack_catalog.check_channels(root, fresh, updated, stage_media=tmp_path / "out")
+    assert not (tmp_path / "out").exists()

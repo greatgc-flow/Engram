@@ -213,25 +213,29 @@ def check_channels(root, fresh, updated, *, stage_media=None):
                      "review the changed pack selection")
     # A policy shared by all three trees can still omit an installed release.
     inventory = Path(__file__).resolve().parents[2] / "packs/releases.json"
-    released = {asset["digest"] for group in json.loads(inventory.read_bytes())
+    released = {group["tag"]: asset["digest"] for group in json.loads(inventory.read_bytes())
                 for asset in group["assets"] if asset["name"].endswith(".manifest.json")}
-    recognized = {"sha256:" + ref["manifest_sha256"]
-                  for ref in (*current.historical.values(), *current.candidates.values())}
-    catalog._require(len(released) == 4 and released <= recognized,
+    recognized = {}
+    for ref in (*current.historical.values(), *current.candidates.values()):
+        release = pack_installed._release(reference, ref)
+        tag = f"{ref['package_id']}-v{release.version}"
+        digest = "sha256:" + ref["manifest_sha256"]
+        catalog._require(released.get(tag, digest) == digest and recognized.get(tag, digest) == digest,
+                         f"{tag} already identifies different bytes. Use a new version for a rebuild.")
+        recognized[tag] = digest
+    catalog._require(len(released) == 4 and released.keys() <= recognized.keys(),
                      "review released manifest coverage for existing installations")
     reader = "core/pack_update_catalog.py"
     expected = {name: catalog.read_metadata(reference, name, _LIMIT)
                 for name in (_CATALOG, _SIGNATURE, _TRUST, reader, *_BOOTSTRAP)}
     launcher = catalog.read_metadata(reference.parent, "engram.cmd", _LIMIT)
     trust = catalog.decode_metadata(expected[_TRUST])
-    for label, target in (("reference", reference), ("fresh", fresh), ("updated", updated)):
+    for label, target in (("fresh", fresh), ("updated", updated)):
         try:
             for ref in current.historical.values():
                 pack_installed._release(target, ref)
         except (ValueError, OSError) as exc:
             raise ValueError(f"{label} channel has incomplete pack history") from exc
-        if target == reference:
-            continue
         try:
             delivered = catalog.read_metadata(target.parent, "engram.cmd", _LIMIT)
         except (ValueError, OSError) as exc:
