@@ -74,14 +74,19 @@ def ensure_pip(cache: Path, url: str) -> None:
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--offline"]:
+        if sys.argv[1] in ("--offline", "--verify-offline"):
             if len(sys.argv) != 3:
                 raise SystemExit("Supply one offline bootstrap folder.")
-            install_offline(Path(sys.argv[2]).resolve())
+            folder = Path(sys.argv[2]).resolve()
+            if sys.argv[1] == "--verify-offline":
+                verify_offline(folder)
+                print("Verified offline pip bootstrap and locked wheels. No installation.")
+            else:
+                install_offline(folder)
         else:
             ensure_pip(Path(__file__).resolve().parents[1] / "data/setup-files/get-pip.py", sys.argv[1])
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         detail = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__
-        retry = "Check offline media." if sys.argv[1:2] == ["--offline"] else "Retry full setup."
+        retry = "Check offline media." if sys.argv[1].startswith("--") else "Retry full setup."
         print(f"[Error] pip bootstrap failed: {detail} {retry}", file=sys.stderr)
         sys.exit(1)

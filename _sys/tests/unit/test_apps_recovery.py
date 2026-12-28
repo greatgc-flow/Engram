@@ -579,3 +579,22 @@ def test_T104_hosted_records_cover_each_git_pull_and_discussion(tmp_path):
         write(key, records[key])
     with pytest.raises(ValueError):
         check_records(tmp_path, {**refs, b"refs/pull/9/head": b"b" * 40})
+
+
+@pytest.mark.parametrize("damage", ["activated", "partial", "wrong-error", "success", None])
+def test_T104_released_download_must_fail_cleanly_before_rescue(tmp_path, damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    registry, cache = tmp_path / "registry", tmp_path / "cache"
+    cache.mkdir()
+    if damage == "activated":
+        registry.write_bytes(b"state")
+    if damage == "partial":
+        (cache / "payload.zip.partial").write_bytes(b"incomplete")
+    result = subprocess.CompletedProcess([], 0 if damage == "success" else 1, b"",
+                                         b"Wrong policy" if damage == "wrong-error" else b"Pack download failed (URLError).")
+    if damage:
+        with pytest.raises(ValueError, match="download"):
+            drill.check_blocked_download(result, registry, cache)
+    else:
+        drill.check_blocked_download(result, registry, cache)

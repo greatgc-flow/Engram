@@ -481,7 +481,8 @@ def test_T099_standalone_uses_windows_system_path_only(tmp_path, monkeypatch):
     from tools.feasibility import windows_pack_recovery as drill
     from zipfile import ZipFile
 
-    def fixture(media, output):
+    def fixture(media, output, *, with_bootstrap):
+        assert not with_bootstrap
         with ZipFile(output, "w") as bundle:
             bundle.writestr("tools/feasibility/offline_drill.ps1", "# fixture")
             bundle.writestr("media/pandoc.zip", b"fixture")
@@ -556,7 +557,8 @@ def test_T099_changed_outer_kit_never_reaches_container(tmp_path, monkeypatch):
     from tools.feasibility import windows_pack_recovery as drill
     from zipfile import ZipFile
 
-    def replaced(media, output):
+    def replaced(media, output, *, with_bootstrap):
+        assert with_bootstrap
         with ZipFile(output, "w") as kit:
             kit.writestr("unreviewed.txt", "unexpected")
         return "0" * 64
@@ -867,3 +869,48 @@ def test_T097_identical_channels_cannot_drop_a_released_manifest(transition_root
     with pytest.raises(ValueError, match="released manifest"):
         pack_catalog.check_channels(transition_root, fresh, updated, stage_media=tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_T099_extended_drill_seals_runtime_inputs(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / "pandoc.zip").write_bytes(b"converter")
+    monkeypatch.setattr(pack_catalog, "check_media", lambda root, folder, clean: [folder / "pandoc.zip"])
+
+    def stage(folder, lock):
+        assert lock.read_bytes() == drill.bootstrap_pip.WHEEL_LOCK.read_bytes()
+        wheels = folder / "wheelhouse"
+        wheels.mkdir(parents=True)
+        (wheels / "pip.whl").write_bytes(b"wheel")
+        (folder / "get-pip.py").write_bytes(b"seed")
+        (folder / "operator.txt").write_bytes(b"do not include")
+
+    monkeypatch.setattr(drill, "stage_bootstrap", stage)
+    out = tmp_path / "extended.zip"
+    digest = drill.build_drill(media, out, with_bootstrap=True)
+    assert sha256(out.read_bytes()).hexdigest() == digest
+    with ZipFile(out) as kit:
+        assert kit.read("bootstrap/get-pip.py") == b"seed"
+        assert kit.read("bootstrap/wheelhouse/pip.whl") == b"wheel"
+        assert "bootstrap/operator.txt" not in kit.namelist()
+        assert kit.read("_sys/defaults/windows-bootstrap-cp315.lock.txt") == drill.bootstrap_pip.WHEEL_LOCK.read_bytes()
+
+
+def test_T098_fresh_root_comes_from_a_portable_archive(tmp_path):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    target = tmp_path / "new installation"
+    drill.extract_fresh_candidate(target)
+    root = target / "_sys"
+    manifest = json.loads((root / "core/release-manifest.json").read_bytes())
+    for name in ("engram.cmd", "_sys/core/bootstrap.bat", "_sys/defaults/windows-bootstrap-cp315.lock.txt"):
+        assert sha256((target / name).read_bytes()).hexdigest().upper() == manifest["files"][name]
+    assert not any((root / name).exists() for name in ("runtimes.json", "tool-catalog.v1.json", "data", "env/python"))
+    marker = target / "keep"
+    marker.write_bytes(b"original")
+    with pytest.raises(FileExistsError):
+        drill.extract_fresh_candidate(target)
+    assert marker.read_bytes() == b"original"

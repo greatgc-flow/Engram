@@ -158,18 +158,25 @@ def check_partial_rescue(registry, marker, original, *, installed):
         raise ValueError("Unexpected pack state after partial rescue")
 
 
-def rehearse_legacy_rescue(folder, cache, inputs):
-    """Consume read-only transferred inputs without downloading or rebuilding them."""
+def check_blocked_download(result, registry, cache):
+    """Require a real network failure and no pack activation or partial payload."""
+    if (result.returncode != 1 or b"Pack download failed" not in result.stdout + result.stderr
+            or registry.exists() or any(cache.glob("*.zip")) or any(cache.glob("*.partial"))):
+        raise ValueError("Released client did not stop cleanly on the blocked download")
+
+
+def rehearse_legacy_rescue(folder, cache, inputs, *, disconnected=False):
+    """Exercise a failed legacy download only inside the isolated Windows guest."""
     payload = (inputs / RESCUE_NAME).read_bytes()
     if sha256(payload).hexdigest() != RESCUE_SHA256:
         raise ValueError("Unexpected 3.13.2 rescue ZIP digest")
     for retained in ("contentflow", "ai"):
         case = folder / retained
         case.mkdir()
-        _rescue_missing_pack(case, cache, inputs, payload, retained)
+        _rescue_missing_pack(case, cache, inputs, payload, retained, disconnected)
 
 
-def _rescue_missing_pack(folder, cache, inputs, payload, retained):
+def _rescue_missing_pack(folder, cache, inputs, payload, retained, disconnected):
     target = folder / "client"
     extract_released_client(inputs / "client.zip", target)
     root = prepare_root(target, cache, released=True)
@@ -187,6 +194,11 @@ def _rescue_missing_pack(folder, cache, inputs, payload, retained):
 
     registry = root / "data/state/package-registry.json"
     assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
+    if disconnected:
+        blocked = subprocess.run(["cmd.exe", "/d", "/c", r".\engram.cmd", "pack", "install", retained, "--yes"],
+                                 cwd=target, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
+        check_blocked_download(blocked, registry, root / pack_installed.ARTIFACT_CACHE)
+        print(json.dumps({"blocked_legacy_download": retained, "empty_cache": True}))
     media = folder / "Engram Rescue"
     with ZipFile(BytesIO(payload)) as bundle:
         bundle.extractall(media)
@@ -199,7 +211,7 @@ def _rescue_missing_pack(folder, cache, inputs, payload, retained):
         args = (r".\engram.cmd", "pack", "install", package, "--from", str(source))
         command(*args, "--verify-only")
         commands[package] = args
-    assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
+    assert not registry.exists() and not any((root / pack_installed.ARTIFACT_CACHE).glob("*.zip"))
     first = commands.pop(retained)
     (missing, second), = commands.items()
     command(*first, "--yes")
@@ -260,12 +272,39 @@ def prepare_drill_launcher(root, media):
     assert not result.get("skipped")
 
 
-def install_converter(root, media):
-    for name in ("core", "defaults"):
-        shutil.copytree(SYSTEM / name, root / name, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copyfile(SYSTEM / "dispatch.json", root / "dispatch.json")
-    shutil.copyfile(ROOT / "engram.cmd", root.parent / "engram.cmd")
+def extract_fresh_candidate(target):
+    """Use the portable builder on committed files only. Never package a populated checkout."""
+    sys.path.insert(0, str(ROOT))
+    from tools.winget.build_package import ROOT_FILES_ALLOW, create_portable_archive
+
+    target.mkdir()
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        work = Path(tmp)
+        source = work / "source"
+        snapshot = work / "source.zip"
+        subprocess.run(["git", "archive", "--format=zip", "-o", snapshot, "HEAD",
+                        *sorted(ROOT_FILES_ALLOW), "_sys", ":(exclude)_sys/tools"], cwd=ROOT, check=True, timeout=90)
+        with ZipFile(snapshot) as archive:
+            archive.extractall(source)
+        version = json.loads((source / "_sys/core/version.json").read_bytes())["version"]
+        bundle, digest, *_ = create_portable_archive(source, work / "dist", version)
+        payload = bundle.read_bytes()
+        if sha256(payload).hexdigest().upper() != digest:
+            raise ValueError("Portable rehearsal archive changed before extraction")
+        with ZipFile(BytesIO(payload)) as archive:
+            archive.extractall(target)
+    print(json.dumps({"fresh_portable_extraction": "PASS", "pilot_sha256": digest}))
+
+
+def install_converter(root, media, *, packaged=False):
+    if packaged:
+        extract_fresh_candidate(root.parent)
+    else:
+        for name in ("core", "defaults"):
+            shutil.copytree(SYSTEM / name, root / name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(SYSTEM / "dispatch.json", root / "dispatch.json")
+        shutil.copyfile(ROOT / "engram.cmd", root.parent / "engram.cmd")
     env = os.environ.copy()
     for key in ("ENGRAM_SYS_DIR", "PYTHONPATH", "PYTHONHOME"):
         env.pop(key, None)
@@ -319,7 +358,7 @@ def copy_drill_media(source_media, target_dir, files):
         shutil.copyfile(source, target)
 
 
-def build_drill(source_media, output):
+def build_drill(source_media, output, *, with_bootstrap=False):
     """Export committed code and five checked payloads for a disposable offline host."""
     sys.path.insert(0, str(ROOT))
     from tools.release.pack_catalog import check_media
@@ -339,7 +378,12 @@ def build_drill(source_media, output):
             archive.extractall(stage)
         selected = check_media(stage / "_sys", source_media, clean=True)
         copy_drill_media(source_media, stage / "media", selected)
-        verified = check_media(stage / "_sys", stage / "media", clean=True)
+        verified = list(check_media(stage / "_sys", stage / "media", clean=True))
+        if with_bootstrap:
+            inputs = stage / "bootstrap"
+            stage_bootstrap(inputs, stage / "_sys/defaults/windows-bootstrap-cp315.lock.txt")
+            verified.append(inputs / "get-pip.py")
+            verified.extend(sorted((inputs / "wheelhouse").glob("*.whl")))
         with ZipFile(bundle, "a") as archive:
             # Use the committed launcher's timestamp instead of the local copy time.
             timestamp = archive.getinfo("engram.cmd").date_time
@@ -508,7 +552,7 @@ def rehearse_bootstrap(folder, media, inputs):
 
 def standalone_drill(folder, media, *, disconnected=False):
     output = folder / "offline drill.zip"
-    expected = build_drill(media, output)
+    expected = build_drill(media, output, with_bootstrap=disconnected)
     extracted = folder / "standalone"
     payload = output.read_bytes()
     if sha256(payload).hexdigest() != expected:
@@ -519,7 +563,6 @@ def standalone_drill(folder, media, *, disconnected=False):
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     if disconnected:
         stage_legacy_rescue(extracted / "legacy")
-        stage_bootstrap(extracted / "bootstrap", extracted / "_sys/defaults/windows-bootstrap-cp315.lock.txt")
         return run_disconnected(extracted)
     env = os.environ.copy()
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
@@ -598,7 +641,7 @@ def rehearse_media(folder, source_media, *, bridge=False):
     print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS",
                       "damaged_converter_reported": "PASS"}))
     root = folder / "new installation" / "_sys"
-    command = install_converter(root, media)
+    command = install_converter(root, media, packaged=bridge)
     assert not (root / "env/python").exists()
     prepare_drill_launcher(root, media)
     command("engram.cmd", "python", "install", "3.12", "--offline",
@@ -703,21 +746,27 @@ if __name__ == "__main__":
             standalone_drill(folder, prepare_media(folder), disconnected=True)
         sys.exit(0)
     if sys.argv[1:2] == ["--build-drill"]:
-        if len(sys.argv) != 4:
-            raise SystemExit("Supply reviewed media and a new ZIP path")
-        build_drill(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
+        if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--with-bootstrap"]):
+            raise SystemExit("Supply reviewed media and a new ZIP path, optionally followed by --with-bootstrap")
+        build_drill(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), with_bootstrap=len(sys.argv) == 5)
         sys.exit(0)
     if sys.argv[1:2] == ["--offline-media"]:
-        if len(sys.argv) != 3:
+        if len(sys.argv) < 3 or sys.argv[3:] not in ([], ["--disconnected-rescue"]):
             raise SystemExit("Supply one reviewed media folder")
+        inputs = ROOT / "bootstrap"
+        rescue = sys.argv[3:] == ["--disconnected-rescue"] and os.environ.get("ENGRAM_DRILL_RESCUE") == "1"
+        extended = rescue or inputs.exists()
+        if extended:
+            bootstrap_pip.verify_offline(inputs)
         with TemporaryDirectory(prefix="kit-") as temp:
             media = Path(sys.argv[2]).resolve()
             rehearse_media(Path(temp).resolve(), media)
-        if os.environ.get("ENGRAM_DRILL_RESCUE") == "1":
+        if extended:
             with TemporaryDirectory(prefix="wh-") as temp:
-                rehearse_bootstrap(Path(temp).resolve(), media, ROOT / "bootstrap")
+                rehearse_bootstrap(Path(temp).resolve(), media, inputs)
+        if rescue:
             with TemporaryDirectory(prefix="rescue-") as temp:
-                rehearse_legacy_rescue(Path(temp).resolve(), media / "python", ROOT / "legacy")
+                rehearse_legacy_rescue(Path(temp).resolve(), media / "python", ROOT / "legacy", disconnected=True)
         sys.exit(0)
     with TemporaryDirectory(prefix="fresh-") as temp:
         rehearse_fresh(Path(temp).resolve(), Path(sys.argv[1]).resolve())
