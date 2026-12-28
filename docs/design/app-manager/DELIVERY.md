@@ -209,6 +209,10 @@ python -I packs/review_migration.py --check-bundle D:\Review\source.bundle --adv
 
 The check restores into a temporary bare repository using only local file transport, verifies Git objects and compares branch, tag and pull head IDs with the inventory. To keep a restored copy use `git clone --mirror D:\Review\source.bundle RESTORED` in a new location. Before retirement repeat the live source comparison below, including the default branch. A bundle alone cannot establish inventory freshness or preserve LFS payloads, hosted discussions, CI records or release downloads.
 
+For a public recovery kit, append `--records records/portakit` or `--records records/ContentFlow` to the corresponding bundle command. Supply GitHub snapshots named `issues.json`, `pulls.json`, `issues_comments.json` and `reviews.json`. The last file maps every decimal PR number to its list of submitted reviews. An empty list records a successful lookup with no submissions. Do not substitute an empty list for a failed request. Verify the kit digest separately before trusting its contents.
+
+The December 28 check matched all 159 pull heads in both directions and reconciled 129 issue-thread comments with their parent counts. Submitted review queries returned zero for ContentFlow and twelve COMMENTED reviews for PortaKit. These are not approvals. The checker verifies coverage and counts, not the authenticity or completeness of review bodies. Preserve those bytes through the kit manifest. Individual review threads, CI logs and external attachments require separate review where relevant.
+
 Public replay matched 132 commits and 23 refs for ContentFlow and 966 commits and 151 refs for PortaKit. The negative tests cover a missing advertised PR head and a truncated bundle. No private source was included. Retirement remains on HOLD.
 
 ### Git history replay on 2026-12-23

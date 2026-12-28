@@ -1,6 +1,7 @@
 """Check a local review packet. No network, repository mutations or publication."""
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -60,7 +61,32 @@ def compare_history(source, restored, advertised_refs=None):
     return history_result(refs, count, advertised_refs)
 
 
-def check_bundle(bundle, advertised_refs):
+def check_records(folder, refs):
+    """Match public hosting snapshots to the restored Git refs without printing their contents."""
+    def read(name):
+        return json.loads((folder / (name + ".json")).read_bytes())
+
+    pulls, issues = read("pulls"), read("issues")
+    comments, reviews = read("issues_comments"), read("reviews")
+    expected = {ref.split(b"/")[2].decode("ascii"): oid.decode("ascii")
+                for ref, oid in refs.items() if ref.startswith(b"refs/pull/")}
+    heads = {str(row["number"]): row["head"]["sha"] for row in pulls}
+    listed = {str(row["number"]) for row in issues if "pull_request" in row}
+    if heads != expected or len(heads) != len(pulls) or listed != heads.keys():
+        raise ValueError("Pull inventory mismatch")
+    if (not isinstance(reviews, dict) or reviews.keys() != heads.keys()
+            or not all(isinstance(rows, list) for rows in reviews.values())):
+        raise ValueError("Missing pull review inventory")
+    totals = {str(row["number"]): row["comments"] for row in issues}
+    observed = Counter(row["issue_url"].rsplit("/", 1)[-1] for row in comments)
+    if (len(totals) != len(issues) or len({row["id"] for row in comments}) != len(comments)
+            or observed != Counter(totals)):
+        raise ValueError("Issue discussion mismatch")
+    return {"issues": len(issues) - len(pulls), "pulls": len(pulls), "comments": len(comments),
+            "reviews": sum(map(len, reviews.values()))}
+
+
+def check_bundle(bundle, advertised_refs, records=None):
     """Reconstruct the selected Git history without the source remote or object store."""
     if bundle.is_symlink() or not bundle.is_file():
         raise ValueError("Expected a standalone bundle")
@@ -71,7 +97,10 @@ def check_bundle(bundle, advertised_refs):
         subprocess.run(["git", "clone", "--mirror", str(bundle.resolve()), str(restored)],
                        env=env, capture_output=True, check=True)
         _, refs, count = history(restored)
-        return history_result(refs, count, advertised_refs)
+        result = history_result(refs, count, advertised_refs)
+        if records is not None:
+            result["records"] = check_records(records, refs)
+        return result
 
 
 def history_result(refs, count, advertised_refs):
@@ -217,7 +246,10 @@ if __name__ == "__main__":
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
     parser.add_argument("--check-bundle", type=Path, help="Rehearse offline restore of a full Git bundle")
     parser.add_argument("--advertised-refs", type=Path, help="Filtered git ls-remote --refs output")
+    parser.add_argument("--records", type=Path, help="Public issue, pull, comment and review export folder")
     args = parser.parse_args()
+    if args.records and not args.check_bundle:
+        parser.error("--records requires --check-bundle")
     if args.check_bundle:
         if not args.advertised_refs or any((args.packet, args.compare_history, args.release, args.backup, args.retrieval)):
             parser.error("Use --check-bundle FILE with --advertised-refs FILE")
@@ -227,7 +259,7 @@ if __name__ == "__main__":
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
         if args.check_bundle:
-            print(json.dumps(check_bundle(args.check_bundle, args.advertised_refs)))
+            print(json.dumps(check_bundle(args.check_bundle, args.advertised_refs, args.records)))
         elif args.compare_history:
             print(json.dumps(compare_history(*args.compare_history, advertised_refs=args.advertised_refs)))
         else:

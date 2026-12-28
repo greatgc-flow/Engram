@@ -540,3 +540,30 @@ def test_T104_partial_rescue_accepts_either_installed_pack(tmp_path, retained, m
     registry.write_text(json.dumps({"entries": entries}), encoding="utf-8")
     with pytest.raises(ValueError, match="partial rescue"):
         drill.check_partial_rescue(registry, marker, original, installed=True)
+
+
+def test_T104_hosted_records_cover_each_git_pull_and_discussion(tmp_path):
+    from packs.review_migration import check_records
+
+    refs = {b"refs/pull/7/head": b"a" * 40}
+    records = {
+        "pulls": [{"number": 7, "head": {"sha": "a" * 40}}],
+        "issues": [{"number": 7, "pull_request": {}, "comments": 0}, {"number": 8, "comments": 1}],
+        "issues_comments": [{"id": 10, "issue_url": "https://example.invalid/issues/8"}],
+        "reviews": {"7": []},
+    }
+
+    def write(name, value):
+        (tmp_path / (name + ".json")).write_text(json.dumps(value), encoding="utf-8")
+
+    for name, value in records.items():
+        write(name, value)
+    assert check_records(tmp_path, refs) == {"issues": 1, "pulls": 1, "comments": 1, "reviews": 0}
+    for key, damaged in (("reviews", {}), ("pulls", []), ("issues_comments", []),
+                         ("pulls", [{"number": 7, "head": {"sha": "b" * 40}}])):
+        write(key, damaged)
+        with pytest.raises(ValueError):
+            check_records(tmp_path, refs)
+        write(key, records[key])
+    with pytest.raises(ValueError):
+        check_records(tmp_path, {**refs, b"refs/pull/9/head": b"b" * 40})
