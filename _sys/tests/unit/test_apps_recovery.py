@@ -294,6 +294,8 @@ def test_T104_standalone_rescue_kit(tmp_path):
         result = restore(dest, "--rescue-3132")
         assert result.returncode == 0, result.stderr
     assert first.read_bytes() == other.read_bytes()
+    from tools.feasibility.windows_pack_recovery import RESCUE_SHA256
+    assert hashlib.sha256(first.read_bytes()).hexdigest() == RESCUE_SHA256
     assert restore(first, "--rescue-3132").returncode != 0
     with ZipFile(first) as kit, ZipFile(ROOT / "packs/recovery/releases.zip") as source:
         selected = [p for p in source.namelist() if p.startswith(("contentflow-v0.2.1/", "ai-v0.1.0/"))]
