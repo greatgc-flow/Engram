@@ -125,7 +125,7 @@ def file_matches(path, digest):
         return hashlib.file_digest(stream, "sha256").hexdigest() == digest
 
 
-def private_restore(receipt, backup, retrieval):
+def private_restore(receipt, backup, retrieval, release_digest):
     """Check the transferred bytes locally. Host labels are operator-assigned aliases."""
     source, target = (receipt.get(key) for key in ("source_host", "target_host"))
     digest = receipt.get("backup_sha256")
@@ -137,6 +137,7 @@ def private_restore(receipt, backup, retrieval):
         and receipt.get("verified_sha256") == digest
         and receipt.get("original_detached") is True
         and receipt.get("inference") == receipt.get("retrieval") == "PASS"
+        and release_digest not in (digest, expected)
         and expected != digest
         and file_matches(retrieval, expected)
         and file_matches(backup, digest)
@@ -193,7 +194,7 @@ def verified_receipt(path, expected, identity, backup, retrieval, release_digest
             and release_matches(receipt, release_digest)
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
-                 or private_restore(receipt, backup, retrieval))
+                 or private_restore(receipt, backup, retrieval, release_digest))
             and isinstance(receipt.get("reference"), str)
             and bool(receipt["reference"].strip())
         ):

@@ -349,6 +349,18 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path, 
     record("restore", **(proof | {"expected_retrieval_sha256": digest}))
     assert review(packet, backup, backup, release=replacement)["missing"] == ["restore"]
     record("restore", **proof)
+    # Even a separate file cannot prove recovery by copying the public replacement.
+    for role in ("backup", "retrieval"):
+        copy = tmp_path / "release-copy"
+        copy.write_bytes(replacement.read_bytes())
+        if role == "backup":
+            record("restore", **(proof | {"backup_sha256": RELEASE_SHA256, "verified_sha256": RELEASE_SHA256}))
+            result = review(packet, copy, answer, release=replacement)
+        else:
+            record("restore", **(proof | {"expected_retrieval_sha256": RELEASE_SHA256}))
+            result = review(packet, backup, copy, release=replacement)
+        assert result["missing"] == ["restore"]
+    record("restore", **proof)
     backup.write_bytes(b"different copy")
     assert review(packet, backup, answer, release=replacement)["missing"] == ["restore"]
     backup.write_bytes(payload)
