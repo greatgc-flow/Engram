@@ -530,6 +530,8 @@ def _assert_shim_version(shim, version, cwd):
     assert result.returncode == 0 and result.stdout.strip() == version, (result.stdout, result.stderr)
 
 
+# Initial install, interrupted build and retry each create a real Windows venv.
+@pytest.mark.timeout(120)
 def test_patch_builds_venv_before_publication_and_rolls_it_back(update_root, make_release, provision):
     old = make_release()
     assert _install(update_root, old)["exit_code"] == 0
@@ -552,6 +554,8 @@ def test_patch_builds_venv_before_publication_and_rolls_it_back(update_root, mak
     _assert_shim_version(new.shim, "1.2.4", update_root.parent)
 
 
+# Initial install, interrupted build and retry each create a real Windows venv.
+@pytest.mark.timeout(120)
 def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_release, provision):
     pack = make_release()
     assert _install(update_root, pack)["exit_code"] == 0
