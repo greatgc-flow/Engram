@@ -64,11 +64,13 @@ On the preparation PC, use Python, Git and a clean checkout of the reviewed comm
 python -I -B tools\feasibility\windows_pack_recovery.py --build-drill "D:\Review\pack-media" "D:\Review\Engram-drill.zip"
 ```
 
+For the optional pip and virtual environment rehearsal, append `--with-bootstrap` to the build command on a connected Windows preparation PC with curl and pip. This downloads the reviewed PyPA script and 15 locked Windows wheels. The extended ZIP has 21 payloads. The default five-input build needs no network once the media is ready.
+
 Record the printed revision and SHA-256 separately. To check repeatability, build again to another filename with the same commit, tools and inputs. The digests must match even if the files were copied at different times. The ZIP contains committed launcher and test code, shipped defaults, both Python archives, Pandoc and both Lite ZIPs. Keep this internal rehearsal separate from the 3.13.2 rescue kit.
 
 On a disposable Windows x64 PC, disconnect networking and check the ZIP against the digest from the preparation PC. Stop on any mismatch. Extract to a short new local folder. From the extracted folder, use PowerShell under the host's script policy.
 
-To check the five inputs only, run
+To verify the transferred inputs without installing them, run
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected -VerifyOnly
@@ -76,7 +78,9 @@ powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_dril
 
 Require exit code zero and the message `No installation.` The script checks and temporarily extracts the embedded Python engine, verifies the signed catalog and media, then removes its temporary engine. It does not install packs or run the sample. If any check fails, replace the reported files from the reviewed source and retry. This mode does not replace the outer ZIP hash check.
 
-For the full rehearsal, omit `-VerifyOnly`.
+For the extended kit also require `Verified offline pip bootstrap and locked wheels`. If this line is absent, check that the extended kit was transferred intact. Stop before installation.
+
+For the full rehearsal, omit `-VerifyOnly`. The extended kit runs a separate disposable runtime test after the Lite packs. Require `offline_snapshot_replay`, `offline_editable_replay` and `offline_wheel_bootstrap` to pass. This does not change manual pip or npm management.
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected
