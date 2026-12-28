@@ -420,7 +420,25 @@ def test_history_comparison_includes_unmerged_pulls(tmp_path):
     verified = compare(copy, "--advertised-refs", str(inventory))
     assert verified.returncode == 0
     assert json.loads(verified.stdout)["advertised_refs"] == "PASS"
+    bundle = tmp_path / "private.bundle"
+    git(source, "bundle", "create", str(bundle), "HEAD", "--branches", "--tags", "--glob=refs/pull/*/head")
+
+    def replay():
+        result = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "packs/review_migration.py"), "--check-bundle",
+             str(bundle), "--advertised-refs", str(inventory)],
+            capture_output=True, text=True, timeout=30,
+        )
+        assert not any(value in result.stdout + result.stderr for value in (tip, bundle.name, inventory.name))
+        return result
+
+    assert json.loads(replay().stdout) == json.loads(verified.stdout)
     # Both local copies omit an advertised PR head.
+    inventory.write_text(rows + f"\n{tip}\trefs/pull/8/head\n", encoding="utf-8")
+    assert replay().returncode == 1
+    inventory.write_text(rows, encoding="utf-8")
+    bundle.write_bytes(bundle.read_bytes()[:32])
+    assert replay().returncode == 1
     inventory.write_text(rows + f"\n{tip}\trefs/pull/8/head\n", encoding="utf-8")
     incomplete = compare(copy, "--advertised-refs", str(inventory))
     assert incomplete.returncode == 1 and "HOLD" in incomplete.stderr

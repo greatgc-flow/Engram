@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 GATES = (
     "branches", "tags", "issues", "pulls", "sidecars", "restore", "licenses",
@@ -14,11 +15,17 @@ GATES = (
 )
 
 
-def history(repo):
-    """Compare local Git objects only. Ignore volatile synthetic merge refs."""
+def git_environment():
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    return env
+
+
+def history(repo):
+    """Compare local Git objects only. Ignore volatile synthetic merge refs."""
+    env = git_environment()
 
     def git(*args, data=b""):
         return subprocess.run(
@@ -50,6 +57,24 @@ def compare_history(source, restored, advertised_refs=None):
     head, refs, count = history(source)
     if (head, refs, count) != history(restored):
         raise ValueError("History mismatch")
+    return history_result(refs, count, advertised_refs)
+
+
+def check_bundle(bundle, advertised_refs):
+    """Reconstruct the selected Git history without the source remote or object store."""
+    if bundle.is_symlink() or not bundle.is_file():
+        raise ValueError("Expected a standalone bundle")
+    with TemporaryDirectory() as temp:
+        restored = Path(temp) / "restored.git"
+        env = git_environment()
+        env["GIT_ALLOW_PROTOCOL"] = "file"
+        subprocess.run(["git", "clone", "--mirror", str(bundle.resolve()), str(restored)],
+                       env=env, capture_output=True, check=True)
+        _, refs, count = history(restored)
+        return history_result(refs, count, advertised_refs)
+
+
+def history_result(refs, count, advertised_refs):
     result = {
         "git_history": "PASS", "commits": count, "retirement": "HOLD",
         "branches": sum(r.startswith(b"refs/heads/") for r in refs),
@@ -190,14 +215,20 @@ if __name__ == "__main__":
     parser.add_argument("--backup", type=Path, help="Local transferred backup for a private packet")
     parser.add_argument("--retrieval", type=Path, help="Local result exported from the restored data")
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
+    parser.add_argument("--check-bundle", type=Path, help="Rehearse offline restore of a full Git bundle")
     parser.add_argument("--advertised-refs", type=Path, help="Filtered git ls-remote --refs output")
     args = parser.parse_args()
-    if args.advertised_refs and not args.compare_history:
+    if args.check_bundle:
+        if not args.advertised_refs or any((args.packet, args.compare_history, args.release, args.backup, args.retrieval)):
+            parser.error("Use --check-bundle FILE with --advertised-refs FILE")
+    elif args.advertised_refs and not args.compare_history:
         parser.error("--advertised-refs requires --compare-history")
-    if bool(args.packet) == bool(args.compare_history) or (any((args.release, args.backup, args.retrieval)) and not args.packet):
+    elif bool(args.packet) == bool(args.compare_history) or (any((args.release, args.backup, args.retrieval)) and not args.packet):
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
-        if args.compare_history:
+        if args.check_bundle:
+            print(json.dumps(check_bundle(args.check_bundle, args.advertised_refs)))
+        elif args.compare_history:
             print(json.dumps(compare_history(*args.compare_history, advertised_refs=args.advertised_refs)))
         else:
             print(json.dumps(review(args.packet, args.backup, args.retrieval, release=args.release)))

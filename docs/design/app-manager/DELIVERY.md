@@ -198,6 +198,19 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 | PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
+### Offline Git bundle replay on 2026-12-28
+
+Capture the advertised inventory separately as described below. From a verified bare mirror with all pull heads, create a full bundle outside the repository. Choose a fresh filename for each source. Keep approved backup storage separate from the checkout. Compare the digest against a separately retained value after transfer.
+
+```bat
+git -C SOURCE bundle create D:\Review\source.bundle HEAD --branches --tags --glob=refs/pull/*/head
+python -I packs/review_migration.py --check-bundle D:\Review\source.bundle --advertised-refs advertised.txt
+```
+
+The check restores into a temporary bare repository using only local file transport, verifies Git objects and compares branch, tag and pull head IDs with the inventory. To keep a restored copy use `git clone --mirror D:\Review\source.bundle RESTORED` in a new location. Before retirement repeat the live source comparison below, including the default branch. A bundle alone cannot establish inventory freshness or preserve LFS payloads, hosted discussions, CI records or release downloads.
+
+Public replay matched 132 commits and 23 refs for ContentFlow and 966 commits and 151 refs for PortaKit. The negative tests cover a missing advertised PR head and a truncated bundle. No private source was included. Retirement remains on HOLD.
+
 ### Git history replay on 2026-12-23
 
 For each public source, start with a fresh bare clone. Fetch PR heads with `git -C SOURCE fetch origin "+refs/pull/*/head:refs/pull/*/head"`. From a separate directory in cmd.exe, capture the advertised inventory with `git -C SOURCE ls-remote --refs origin "refs/heads/*" "refs/tags/*" "refs/pull/*/head" > advertised.txt`. Check the command succeeded and keep this file outside Git. Repeat that inventory immediately before any retirement review.
