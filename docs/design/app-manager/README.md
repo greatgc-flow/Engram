@@ -98,6 +98,18 @@ python -I -B tools\feasibility\windows_pack_recovery.py --disconnected
 
 The [isolation checks](DELIVERY.md#disconnected-windows-drill) require a read-only kit, no guest networking and a short temporary path. A missing Docker engine or failed container stops the command. There is no retry on the connected host.
 
+### Test a delivered portable ZIP
+
+The default Docker run builds a disposable pilot ZIP. To test a delivered candidate, first [compare the installed and updated channels](DELIVERY.md#compare-the-delivered-channels) and [prepare the five matching inputs](DELIVERY.md#stage-independent-release-media). Use the reviewed commit, a trusted candidate digest obtained independently and a locally available Server Core image. Run from Command Prompt with `CANDIDATE_SHA256` set to the reviewed 64 hex digits.
+
+```bat
+python -I -B tools\feasibility\windows_pack_recovery.py --disconnected --candidate "D:\Review\portable.zip" --sha256 "%CANDIDATE_SHA256%" --media "D:\Review\candidate-media"
+```
+
+This mode uses existing media and skips the separate 3.13.2 downloads and pip rehearsal. Require the same `candidate_sha256` at staging and `fresh_portable_extraction`. Check both Lite commands and the converted sample after removing the copied media. Keep the logs with the release evidence.
+
+On a separate disconnected Windows PC, put the verified portable ZIP beside the extracted kit's `engram.cmd` as `candidate.zip`. Pass `-CandidateSha256` followed by the independently reviewed digest to **both** PowerShell commands above. The ordinary kit without a candidate only tests the committed files. Stop if the candidate hash is missing or different.
+
 ### Local pack media
 
 Use the following commands with this development branch. For 3.13.2 use the preceding procedure.
