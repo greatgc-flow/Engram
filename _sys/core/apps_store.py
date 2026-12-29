@@ -631,7 +631,7 @@ def enable_packs(root):
             with zipfile.ZipFile(io.BytesIO(payload)) as bundle:
                 bundle.extractall(stage)
             probe = subprocess.run([stage / "python.exe", "-I", "-S", "--version"],
-                                   capture_output=True, text=True, timeout=20)
+                                   capture_output=True, encoding="utf-8", errors="replace", timeout=20)
             if probe.returncode or probe.stdout.strip() != "Python " + version:
                 raise ValueError("Unexpected pack launcher version")
             (stage / ".packs-only").touch()

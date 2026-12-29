@@ -509,6 +509,7 @@ engram apps - select applications and review a portable change plan
 
 Usage: engram apps [--update]
        engram apps init [--offline]
+       engram apps enable-packs --offline
        engram apps recover resume | rollback
        engram apps list [--category NAME] [--json]
        engram apps why ID
@@ -537,6 +538,8 @@ Usage: engram apps [--update]
 
 Description:
   On Windows, init prepares pinned Python for apps only after confirmation.
+  On a fresh apps root, enable-packs reuses the verified cached archive.
+  It creates a launcher and install ID only. Use another root for full setup.
   Use recover for interrupted app file operations. The menu marks required
   rows with +. Type back to clear a filter or exit. Use the numbered menu or
   preview a selection. Use ? for tasks, :NAME to toggle and ?N to compare.
