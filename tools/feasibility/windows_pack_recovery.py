@@ -143,14 +143,41 @@ def read_rescue_kit(path):
     return payload
 
 
-def stage_legacy_rescue(inputs, *, rescue_kit=None):
+RELEASES_URL = ("https://raw.githubusercontent.com/greatgc-flow/Engram/"
+                "6340c7ba536a1854c27f138aa8050e37cd87fc0d/packs/recovery/releases.zip")
+RELEASES_SHA256 = "e36457d0793c7fc0966b9b42f50f805317475d96af03ef73fb0641a5b120fa16"
+
+
+def read_legacy_media(inputs):
+    """Verify the transferred bytes before creating either client root."""
+    archive = inputs / "releases.zip"
+    if not archive.exists():
+        return read_rescue_kit(inputs / RESCUE_NAME), "."
+    payload = archive.read_bytes()
+    if sha256(payload).hexdigest() != RELEASES_SHA256:
+        raise ValueError("Unexpected Engram releases ZIP digest")
+    return payload, "releases"
+
+
+def extract_rescue_media(media, verified):
+    payload, subdirectory = verified
+    with ZipFile(BytesIO(payload)) as bundle:
+        bundle.extractall(media / subdirectory)
+
+
+def stage_legacy_rescue(inputs, *, rescue_kit=None, mirror=False):
     """Use the received kit verbatim when supplied. Never rebuild it on failure."""
     payload = read_rescue_kit(rescue_kit) if rescue_kit is not None else None
     inputs.mkdir()
     snapshot = inputs / "client.zip"
     url = "https://github.com/greatgc-flow/Engram/releases/download/v3.13.2/Engram-v3.13.2-portable-x64.zip"
     subprocess.run(["curl.exe", "-fsSL", "--retry", "2", url, "-o", snapshot], check=True, timeout=90)
-    if payload is None:
+    if mirror and payload is None:
+        subprocess.run(["curl.exe", "-fsSL", "--retry", "2", RELEASES_URL, "-o", inputs / "releases.zip"],
+                       check=True, timeout=90)
+        read_legacy_media(inputs)
+        print(json.dumps({"rescue_kit": "Engram mirror", "rescue_sha256": RELEASES_SHA256}), flush=True)
+    elif payload is None:
         subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
                         inputs / RESCUE_NAME, "--rescue-3132"], check=True, timeout=90)
     else:
@@ -247,14 +274,14 @@ def check_blocked_download(result, registry, cache, before=None):
 
 def rehearse_legacy_rescue(folder, cache, inputs, *, disconnected=False):
     """Exercise a failed legacy download only inside the isolated Windows guest."""
-    payload = read_rescue_kit(inputs / RESCUE_NAME)
+    verified = read_legacy_media(inputs)
     for retained in ("contentflow", "ai"):
         case = folder / retained
         case.mkdir()
-        _rescue_missing_pack(case, cache, inputs, payload, retained, disconnected)
+        _rescue_missing_pack(case, cache, inputs, verified, retained, disconnected)
 
 
-def _rescue_missing_pack(folder, cache, inputs, payload, retained, disconnected):
+def _rescue_missing_pack(folder, cache, inputs, verified, retained, disconnected):
     target = folder / "client"
     extract_released_client(inputs / "client.zip", target)
     root = prepare_root(target, cache, released=True)
@@ -282,8 +309,7 @@ def _rescue_missing_pack(folder, cache, inputs, payload, retained, disconnected)
         blocked_download(retained)
         print(json.dumps({"blocked_legacy_download": retained, "empty_cache": True}))
     media = folder / "Engram Rescue"
-    with ZipFile(BytesIO(payload)) as bundle:
-        bundle.extractall(media)
+    extract_rescue_media(media, verified)
     protected = {p: p.read_bytes() for p in (root / "defaults/packages").glob("update-*")}
     assert len(protected) >= 3
     command(r".\engram.cmd", "pack", "list")
@@ -722,7 +748,7 @@ def standalone_drill(folder, media, *, disconnected=False, candidate=None, rescu
     if disconnected:
         if rescue:
             candidate = build_fresh_candidate(folder)
-            stage_legacy_rescue(extracted / "legacy", rescue_kit=rescue_kit)
+            stage_legacy_rescue(extracted / "legacy", rescue_kit=rescue_kit, mirror=rescue_kit is None)
             stage_portakit(extracted / "portakit")
         payload, digest = verify_candidate(candidate)
         with (extracted / "candidate.zip").open("xb") as stream:

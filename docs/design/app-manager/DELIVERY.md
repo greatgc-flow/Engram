@@ -206,7 +206,7 @@ Review only dependencies of the source under consideration. Keep 99/104 (95.19/1
 
 | Source | Decision | Remaining work for that source |
 |---|---|---|
-| ContentFlow | HOLD | Both signed URLs in 3.13.2 still target the original. Deliver the compatible signed replacement and prove clean installation. Verify rescue access for supported clients. |
+| ContentFlow | HOLD | Both signed URLs in 3.13.2 still target the original. Deliver the compatible signed replacement and prove clean installation. The [manual mirror](README.md#get-the-3132-packs-without-a-local-kit) covers missing ZIPs. Confirm deployed caller coverage separately. |
 | PortaKit | Source recovery ready for the reviewed scope | No reported direct downstream jobs. Retain the independent backup, [local archive route](README.md#recover-aegis-with-the-original-portakit-installer) and [issue dispositions](#portakit-selection-and-issue-review-on-2026-12-19). Recheck for changes before owner action. |
 | Operator-owned source | HOLD | Verify a separate durable recovery copy and account for actual callers and unique inputs privately. A Git restore alone cannot establish application or data recovery. |
 
@@ -217,6 +217,14 @@ Only the later snapshot adds Aegis. Its SHA-256 matched the live Engram mirror, 
 Keep T099 and T101 open for their respective field checks. An unrelated disconnected install or model migration need not delay a source that has no such dependency. Document the scope and communicate the replacement before any separate owner action.
 
 [Windows at 8f8ba550](https://github.com/greatgc-flow/Engram/actions/runs/52452185931) passed 3,370 tests with four skips, four warnings and 173 subtests. The [provider proof](https://github.com/greatgc-flow/Engram/actions/runs/52452185952) passed. The Engram-hosted Aegis archive matched the original pin and all seven files are available for offline recovery. The Windows pilot checks damaged media, a fresh install, the receipt, every installed byte and library version with the network disabled. See [PR 199](https://github.com/greatgc-flow/Engram/pull/199) for results.
+
+### Empty-cache recovery from Engram on December 29
+
+The [pinned Engram download](README.md#get-the-3132-packs-without-a-local-kit) matched the public recovery kit's releases.zip and the reviewed checkout byte for byte. The outer SHA-256 is `e36457d0793c7fc0966b9b42f50f805317475d96af03ef73fb0641a5b120fa16`. The ordinary 3.13.2 reader still verifies each selected ZIP against sequence 3. An empty-cache recipient can use this route without relying on the original source or preparing a kit from Git.
+
+For the default disconnected drill require `rescue_kit` equal to `Engram mirror` in the preparation log. The host downloads the pinned archive to a fresh directory. The guest checks it again and opens it only after the original online install fails. Require both retained launch checks, both damaged second ZIP rejections, unchanged policy and both launches after media removal. The ordinary Windows job still exercises the generated kit. Explicit `--rescue-kit` exercises the received file separately. See [PR 199](https://github.com/greatgc-flow/Engram/pull/199) for results.
+
+This manual path does not change the default signed download URLs. It cannot qualify T097–T099 or complete the deployed support review for T104. Keep the original repository available.
 
 ### December 29 release review
 
@@ -241,7 +249,7 @@ python -m pytest -q _sys/tests/unit/test_apps*.py _sys/tests/unit/test_pack*.py 
 (cd packs/contentflow && PYTHONPATH=.:.. python -m pytest -q tests -p no:cacheprovider)
 ```
 
-The first suite passed 447 with 33 skips and the second passed 126 with two skips on CPython 3.12.16. Both reported one third-party pytest deprecation warning. Run the additional cmd.exe bootstrap declarations on Windows.
+The first suite passed 450 with 33 skips and the second passed 126 with two skips on CPython 3.12.16. Both reported one third-party pytest deprecation warning. Run the additional cmd.exe bootstrap declarations on Windows.
 
 [Windows CI at 5e14ab5](https://github.com/greatgc-flow/Engram/actions/runs/52423633233) passed 3,353 tests with four skips, four warnings and 173 passing subtests. The restored AI Lite wheel and the native CPU probe generated local responses using a public model. Both exports passed the private inference checker on one Linux host. A different model digest failed. This does not establish private cross-host recovery. The [disconnected run](https://github.com/greatgc-flow/Engram/actions/runs/52431275849/job/162191106018) verified the pilot ZIP in both guests. The extraction digest matched the staged bytes, both Lite commands ran and the offline conversion passed.
 

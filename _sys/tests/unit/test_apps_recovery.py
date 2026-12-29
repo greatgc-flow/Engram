@@ -704,3 +704,43 @@ def test_T104_portakit_rescue_uses_engram_mirror(tmp_path, damaged):
     catalog = json.loads((kit / "catalog.json").read_bytes())["tools"]
     dependent = [t["id"] for t in catalog if "/greatgc-flow/portakit/" in t["url"].lower()]
     assert dependent == ["aegis"]
+
+
+@pytest.mark.parametrize("damage", ["download", "transfer", None])
+def test_T104_empty_cache_recovery_from_pinned_engram_archive(tmp_path, monkeypatch, damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    payload = (ROOT / "packs/recovery/releases.zip").read_bytes()
+    fetched = []
+
+    def fetch(args, **kwargs):
+        assert args[0] == "curl.exe"
+        target = args[-1]
+        assert not target.exists()
+        fetched.append(args[-3])
+        target.write_bytes(payload[:-1] if damage == "download" else payload)
+
+    monkeypatch.setattr(drill.subprocess, "run", fetch)
+    inputs = tmp_path / "legacy"
+    if damage == "download":
+        with pytest.raises(ValueError, match="Engram releases ZIP digest"):
+            drill.stage_legacy_rescue(inputs, mirror=True)
+        assert not (inputs / drill.RESCUE_NAME).exists()
+        return
+    drill.stage_legacy_rescue(inputs, mirror=True)
+    assert fetched == [
+        "https://github.com/greatgc-flow/Engram/releases/download/v3.13.2/Engram-v3.13.2-portable-x64.zip",
+        "https://raw.githubusercontent.com/greatgc-flow/Engram/6340c7ba536a1854c27f138aa8050e37cd87fc0d/packs/recovery/releases.zip",
+    ]
+    assert {p.name for p in inputs.iterdir()} == {"client.zip", "releases.zip"}
+    if damage == "transfer":
+        (inputs / "releases.zip").write_bytes(payload[:-1])
+        with pytest.raises(ValueError, match="Engram releases ZIP digest"):
+            drill.rehearse_legacy_rescue(tmp_path, tmp_path / "cache", inputs, disconnected=True)
+        assert not (tmp_path / "contentflow").exists()
+        return
+    media = tmp_path / "Engram Rescue"
+    drill.extract_rescue_media(media, drill.read_legacy_media(inputs))
+    for tag in ("ai-v0.1.0", "contentflow-v0.2.1"):
+        archive = media / "releases" / tag / (tag.replace("-v", "-") + ".zip")
+        assert archive.is_file()
