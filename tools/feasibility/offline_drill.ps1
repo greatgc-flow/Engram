@@ -1,5 +1,5 @@
 # Run only from the verified, extracted drill ZIP. No host Python, Git or downloads.
-param([switch]$RequireDisconnected, [switch]$VerifyOnly)
+param([switch]$RequireDisconnected, [switch]$VerifyOnly, [string]$CandidateSha256)
 $ErrorActionPreference = 'Stop'
 
 function Confirm-DrillIsolation {
@@ -12,6 +12,14 @@ function Confirm-DrillIsolation {
 if ($RequireDisconnected) { Confirm-DrillIsolation }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $media = Join-Path $root 'media'
+$candidate = Join-Path $root 'candidate.zip'
+if ($CandidateSha256 -or (Test-Path -LiteralPath $candidate) -or $env:ENGRAM_DRILL_RESCUE -eq '1') {
+    if ($CandidateSha256 -notmatch '^[a-f0-9]{64}$' -or
+        (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne $CandidateSha256) {
+        throw 'Portable candidate digest mismatch'
+    }
+    Write-Output 'Verified portable candidate before setup'
+}
 $pin = (Get-Content -LiteralPath (Join-Path $root '_sys\defaults\runtimes.json') -Raw -Encoding UTF8 | ConvertFrom-Json).runtimes.python
 if ($pin.version -notmatch '^3\.\d+\.\d+$' -or $pin.sha256 -notmatch '^[a-f0-9]{64}$') {
     throw 'Invalid embedded engine pin'
@@ -46,6 +54,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Offline media verification failed' }
     } else {
         $options = @()
+        if ($CandidateSha256) { $options += @('--candidate-sha256', $CandidateSha256) }
         if ($env:ENGRAM_DRILL_RESCUE -eq '1') {
             if (-not $RequireDisconnected) { throw 'Legacy download test requires isolation' }
             $options += '--disconnected-rescue'

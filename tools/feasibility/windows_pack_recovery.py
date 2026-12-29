@@ -1,4 +1,5 @@
 """Rehearse clean Lite installation and offline recovery in disposable Windows roots."""
+import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -290,13 +291,12 @@ def prepare_drill_launcher(root, media):
     assert not result.get("skipped")
 
 
-def extract_fresh_candidate(target):
+def build_fresh_candidate(parent):
     """Use the portable builder on committed files only. Never package a populated checkout."""
     sys.path.insert(0, str(ROOT))
     from tools.winget.build_package import ROOT_FILES_ALLOW, create_portable_archive
 
-    target.mkdir()
-    with TemporaryDirectory(dir=target.parent) as tmp:
+    with TemporaryDirectory(dir=parent) as tmp:
         work = Path(tmp)
         source = work / "source"
         snapshot = work / "source.zip"
@@ -306,17 +306,31 @@ def extract_fresh_candidate(target):
             archive.extractall(source)
         version = json.loads((source / "_sys/core/version.json").read_bytes())["version"]
         bundle, digest, *_ = create_portable_archive(source, work / "dist", version)
-        payload = bundle.read_bytes()
-        if sha256(payload).hexdigest().upper() != digest:
-            raise ValueError("Portable rehearsal archive changed before extraction")
-        with ZipFile(BytesIO(payload)) as archive:
-            archive.extractall(target)
-    print(json.dumps({"fresh_portable_extraction": "PASS", "pilot_sha256": digest}))
+        return bundle.read_bytes(), digest.lower()
 
 
-def install_converter(root, media, *, packaged=False):
-    if packaged:
-        extract_fresh_candidate(root.parent)
+def verify_candidate(candidate):
+    payload, digest = candidate
+    if sha256(payload).hexdigest() != digest:
+        raise ValueError("Portable candidate digest mismatch")
+    return payload, digest
+
+
+def extract_fresh_candidate(target, candidate=None):
+    if target.exists():
+        raise FileExistsError(target)
+    if candidate is None:
+        candidate = build_fresh_candidate(target.parent)
+    payload, digest = verify_candidate(candidate)
+    with ZipFile(BytesIO(payload)) as archive:
+        target.mkdir()
+        archive.extractall(target)
+    print(json.dumps({"fresh_portable_extraction": "PASS", "candidate_sha256": digest}))
+
+
+def install_converter(root, media, *, packaged=False, candidate=None):
+    if packaged or candidate is not None:
+        extract_fresh_candidate(root.parent, candidate)
     else:
         for name in ("core", "defaults"):
             shutil.copytree(SYSTEM / name, root / name, dirs_exist_ok=True,
@@ -431,14 +445,15 @@ def prepare_hosted_docker():
     subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True, timeout=30)
 
 
-def run_disconnected(extracted):
+def run_disconnected(extracted, digest, *, rescue):
     """A failed isolation request must never retry in the connected host."""
     command = ["docker", "run", "--rm", "--network", "none",
-               "--env", "ENGRAM_DRILL_RESCUE=1", "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
+               "--env", "ENGRAM_DRILL_RESCUE=" + ("1" if rescue else "0"),
+               "--workdir", r"C:\t", "--env", r"TEMP=C:\t", "--env", r"TMP=C:\t",
                "--mount", rf"type=bind,source={extracted},target=C:\kit,readonly",
                "mcr.microsoft.com/windows/servercore:ltsc2022",
                "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-               "-File", r"C:\kit\tools\feasibility\offline_drill.ps1", "-RequireDisconnected"]
+               "-File", r"C:\kit\tools\feasibility\offline_drill.ps1", "-CandidateSha256", digest, "-RequireDisconnected"]
     # Use a fresh guest for installation so verification cannot prime a cache.
     subprocess.run([*command, "-VerifyOnly"], check=True, timeout=600)
     print(json.dumps({"disconnected_verify_only": "PASS"}), flush=True)
@@ -568,9 +583,10 @@ def rehearse_bootstrap(folder, media, inputs):
     print(json.dumps({"offline_wheel_bootstrap": "PASS", "wheelhouse_detached": True}))
 
 
-def standalone_drill(folder, media, *, disconnected=False):
+def standalone_drill(folder, media, *, disconnected=False, candidate=None):
+    rescue = disconnected and candidate is None
     output = folder / "offline drill.zip"
-    expected = build_drill(media, output, with_bootstrap=disconnected)
+    expected = build_drill(media, output, with_bootstrap=rescue)
     extracted = folder / "standalone"
     payload = output.read_bytes()
     if sha256(payload).hexdigest() != expected:
@@ -580,8 +596,14 @@ def standalone_drill(folder, media, *, disconnected=False):
     del payload
     assert not (extracted / ".git").exists() and not (extracted / "packs").exists()
     if disconnected:
-        stage_legacy_rescue(extracted / "legacy")
-        return run_disconnected(extracted)
+        if rescue:
+            candidate = build_fresh_candidate(folder)
+            stage_legacy_rescue(extracted / "legacy")
+        payload, digest = verify_candidate(candidate)
+        with (extracted / "candidate.zip").open("xb") as stream:
+            stream.write(payload)
+        print(json.dumps({"candidate_sha256": digest, "source": "pilot" if rescue else "supplied"}), flush=True)
+        return run_disconnected(extracted, digest, rescue=rescue)
     env = os.environ.copy()
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
     shell = system / "WindowsPowerShell/v1.0"
@@ -630,7 +652,7 @@ def rehearse_fresh(folder, cache):
     standalone_drill(folder, media)
 
 
-def rehearse_media(folder, source_media, *, bridge=False):
+def rehearse_media(folder, source_media, *, bridge=False, candidate=None):
     """Copy only pinned inputs. Never rename or edit the operator's kit."""
     sys.path.insert(0, str(ROOT))
     from tools.release.pack_catalog import check_media
@@ -659,7 +681,7 @@ def rehearse_media(folder, source_media, *, bridge=False):
     print(json.dumps({"preinstall_media_check": "PASS", "missing_runtime_and_pack": "PASS",
                       "damaged_converter_reported": "PASS"}))
     root = folder / "new installation" / "_sys"
-    command = install_converter(root, media, packaged=bridge)
+    command = install_converter(root, media, packaged=bridge, candidate=candidate)
     assert not (root / "env/python").exists()
     command("engram.cmd", "apps", "enable-packs", "--offline")
     manifest = env_manifest.manifest_path(root)
@@ -765,11 +787,20 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Rehearsal requires assertions")
     sys.addaudithook(deny_network)
-    if sys.argv[1:] == ["--disconnected"]:
+    if sys.argv[1:2] == ["--disconnected"]:
+        candidate = None
+        if sys.argv[2:]:
+            parser = argparse.ArgumentParser(description="Test a reviewed portable ZIP and local media in an offline guest.")
+            parser.add_argument("--candidate", required=True, type=Path)
+            parser.add_argument("--sha256", required=True)
+            parser.add_argument("--media", required=True, type=Path)
+            args = parser.parse_args(sys.argv[2:])
+            candidate = verify_candidate((args.candidate.read_bytes(), args.sha256.lower()))
         prepare_hosted_docker()
         with TemporaryDirectory(prefix="isolated-") as temp:
             folder = Path(temp).resolve()
-            standalone_drill(folder, prepare_media(folder), disconnected=True)
+            media = prepare_media(folder) if candidate is None else args.media.resolve(strict=True)
+            standalone_drill(folder, media, disconnected=True, candidate=candidate)
         sys.exit(0)
     if sys.argv[1:2] == ["--build-drill"]:
         if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--with-bootstrap"]):
@@ -777,16 +808,24 @@ if __name__ == "__main__":
         build_drill(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), with_bootstrap=len(sys.argv) == 5)
         sys.exit(0)
     if sys.argv[1:2] == ["--offline-media"]:
-        if len(sys.argv) < 3 or sys.argv[3:] not in ([], ["--disconnected-rescue"]):
-            raise SystemExit("Supply one reviewed media folder")
+        parser = argparse.ArgumentParser(description="Rehearse installation from verified local media.")
+        parser.add_argument("media", type=Path)
+        parser.add_argument("--candidate-sha256")
+        parser.add_argument("--disconnected-rescue", action="store_true")
+        args = parser.parse_args(sys.argv[2:])
         inputs = ROOT / "bootstrap"
-        rescue = sys.argv[3:] == ["--disconnected-rescue"] and os.environ.get("ENGRAM_DRILL_RESCUE") == "1"
+        rescue = args.disconnected_rescue
+        if rescue and (os.environ.get("ENGRAM_DRILL_RESCUE") != "1" or not args.candidate_sha256):
+            parser.error("Legacy rescue requires the isolated guest and portable candidate")
+        candidate = None
+        if args.candidate_sha256:
+            candidate = verify_candidate(((ROOT / "candidate.zip").read_bytes(), args.candidate_sha256.lower()))
         extended = rescue or inputs.exists()
         if extended:
             bootstrap_pip.verify_offline(inputs)
         with TemporaryDirectory(prefix="kit-") as temp:
-            media = Path(sys.argv[2]).resolve()
-            rehearse_media(Path(temp).resolve(), media)
+            media = args.media.resolve()
+            rehearse_media(Path(temp).resolve(), media, candidate=candidate)
         if extended:
             with TemporaryDirectory(prefix="wh-") as temp:
                 rehearse_bootstrap(Path(temp).resolve(), media, inputs)

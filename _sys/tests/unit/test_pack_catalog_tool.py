@@ -524,13 +524,14 @@ def test_T099_isolated_drill_mounts_only_read_only_kit(tmp_path, monkeypatch):
     kit.mkdir()
     calls = []
     monkeypatch.setattr(drill.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
-    drill.run_disconnected(kit)
+    drill.run_disconnected(kit, "a" * 64, rescue=True)
     (preview, preview_options), (args, options) = calls
     assert preview == [*args, "-VerifyOnly"]
     assert preview_options["check"] and preview_options["timeout"] > 0
     assert args[:3] == ["docker", "run", "--rm"]
     assert args[args.index("--network") + 1] == "none"
     assert "ENGRAM_DRILL_RESCUE=1" in args
+    assert args[args.index("-CandidateSha256") + 1] == "a" * 64
     assert args[args.index("--workdir") + 1] == r"C:\t"
     assert r"TEMP=C:\t" in args and r"TMP=C:\t" in args
     assert args.count("--mount") == 1
@@ -550,7 +551,7 @@ def test_T099_isolated_drill_never_falls_back(tmp_path, monkeypatch):
 
     monkeypatch.setattr(drill.subprocess, "run", unavailable)
     with pytest.raises(subprocess.CalledProcessError):
-        drill.run_disconnected(tmp_path)
+        drill.run_disconnected(tmp_path, "a" * 64, rescue=False)
     assert len(calls) == 1
 
 
@@ -942,3 +943,61 @@ def test_T097_same_version_rebuild_cannot_shadow_installed_bytes(transition_root
     with pytest.raises(ValueError, match="new version"):
         pack_catalog.check_channels(root, fresh, updated, stage_media=tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_T099_guest_uses_verified_portable_bytes_before_any_setup(tmp_path):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    archive = tmp_path / "candidate.zip"
+    target = tmp_path / "empty root"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("engram.cmd", b"delivered launcher")
+        bundle.writestr("_sys/core/release-manifest.json", b"{}")
+    payload = archive.read_bytes()
+    digest = sha256(payload).hexdigest()
+    with pytest.raises(ValueError, match="digest"):
+        drill.extract_fresh_candidate(target, (payload[:-1], digest))
+    assert not target.exists()
+    drill.extract_fresh_candidate(target, (payload, digest))
+    assert (target / "engram.cmd").read_bytes() == b"delivered launcher"
+    assert not (target / "_sys/env").exists()
+
+
+def test_T099_supplied_candidate_skips_host_downloads_and_legacy_rescue(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    def build(media, output, *, with_bootstrap):
+        assert media == tmp_path / "media" and not with_bootstrap
+        with ZipFile(output, "w") as kit:
+            kit.writestr("media/pandoc.zip", b"converter")
+        return sha256(output.read_bytes()).hexdigest()
+
+    calls = []
+    def docker(args, **kwargs):
+        assert args[0] == "docker" and "ENGRAM_DRILL_RESCUE=1" not in args
+        assert args[args.index("-CandidateSha256") + 1] == digest
+        calls.append(args)
+
+    monkeypatch.setattr(drill, "build_drill", build)
+    monkeypatch.setattr(drill.subprocess, "run", docker)
+    payload = b"reviewed candidate"
+    digest = sha256(payload).hexdigest()
+    drill.standalone_drill(tmp_path, tmp_path / "media", disconnected=True, candidate=(payload, digest))
+    assert len(calls) == 2
+    assert (tmp_path / "standalone/candidate.zip").read_bytes() == payload
+    assert not (tmp_path / "standalone/legacy").exists()
+
+
+def test_T099_wrong_candidate_digest_stops_before_docker_or_media(tmp_path):
+    import sys
+    from tools.feasibility import windows_pack_recovery as drill
+
+    supplied = tmp_path / "portable.zip"
+    supplied.write_bytes(b"damaged transfer")
+    result = subprocess.run([sys.executable, "-I", "-B", drill.__file__, "--disconnected",
+                             "--candidate", supplied, "--sha256", "0" * 64, "--media", tmp_path / "absent"],
+                            cwd=tmp_path, capture_output=True, timeout=30)
+    assert result.returncode and b"Portable candidate digest mismatch" in result.stderr
+    assert list(tmp_path.iterdir()) == [supplied]
