@@ -334,20 +334,36 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path, 
     expected = b"stable-record-id"
     answer.write_bytes(expected)
     expected_digest = hashlib.sha256(expected).hexdigest()
-    proof = dict(expected_retrieval_sha256=expected_digest, source_host="alpha", target_host="beta", backup_sha256=digest,
+    output = tmp_path / "local-inference.json"
+    model = "b" * 64
+    response = dict(schema_version=1, provider="ollama", model="local:fixture", model_digest=model,
+                    response="private synthetic output")
+    output.write_text(json.dumps(response))
+    proof = dict(expected_model_sha256=model, inference_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
+                 expected_retrieval_sha256=expected_digest, source_host="alpha", target_host="beta", backup_sha256=digest,
                  verified_sha256=digest, original_detached=True, inference="PASS", retrieval="PASS")
     for change in ({"target_host": "alpha"}, {"original_detached": False}, {"inference": "NOT_RUN"},
                    {"retrieval": "FAIL"}, {"verified_sha256": "d" * 64}, {"expected_retrieval_sha256": None}):
         record("restore", **(proof | change))
-        assert review(packet, backup, answer, release=replacement)["retirement"] == "HOLD"
+        assert review(packet, backup, answer, release=replacement, inference=output)["retirement"] == "HOLD"
     record("restore", **proof)
-    assert review(packet, release=replacement)["missing"] == ["restore"]
-    assert review(packet, backup, release=replacement)["missing"] == ["restore"]
-    answer.write_bytes(b"wrong-record-id")
+    assert review(packet, release=replacement, inference=output)["missing"] == ["restore"]
+    assert review(packet, backup, release=replacement, inference=output)["missing"] == ["restore"]
     assert review(packet, backup, answer, release=replacement)["missing"] == ["restore"]
+    for change in ({"model_digest": "c" * 64}, {"response": "  "}, {"status": "FAIL"}):
+        output.write_text(json.dumps(response | change))
+        record("restore", **(proof | {"inference_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}))
+        assert review(packet, backup, answer, release=replacement, inference=output)["missing"] == ["restore"]
+    record("restore", **proof)
+    output.write_text(json.dumps(response | {"response": "substituted"}))
+    assert review(packet, backup, answer, release=replacement, inference=output)["missing"] == ["restore"]
+    output.write_text(json.dumps(response))
+    assert not review(packet, backup, answer, release=replacement, inference=output)["missing"]
+    answer.write_bytes(b"wrong-record-id")
+    assert review(packet, backup, answer, release=replacement, inference=output)["missing"] == ["restore"]
     answer.write_bytes(expected)
     record("restore", **(proof | {"expected_retrieval_sha256": digest}))
-    assert review(packet, backup, backup, release=replacement)["missing"] == ["restore"]
+    assert review(packet, backup, backup, release=replacement, inference=output)["missing"] == ["restore"]
     record("restore", **proof)
     # Even a separate file cannot prove recovery by copying the public replacement.
     for role in ("backup", "retrieval"):
@@ -355,20 +371,22 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path, 
         copy.write_bytes(replacement.read_bytes())
         if role == "backup":
             record("restore", **(proof | {"backup_sha256": RELEASE_SHA256, "verified_sha256": RELEASE_SHA256}))
-            result = review(packet, copy, answer, release=replacement)
+            result = review(packet, copy, answer, release=replacement, inference=output)
         else:
             record("restore", **(proof | {"expected_retrieval_sha256": RELEASE_SHA256}))
-            result = review(packet, backup, copy, release=replacement)
+            result = review(packet, backup, copy, release=replacement, inference=output)
         assert result["missing"] == ["restore"]
     record("restore", **proof)
     backup.write_bytes(b"different copy")
-    assert review(packet, backup, answer, release=replacement)["missing"] == ["restore"]
+    assert review(packet, backup, answer, release=replacement, inference=output)["missing"] == ["restore"]
     backup.write_bytes(payload)
     checked = subprocess.run(
         [sys.executable, "-I", str(ROOT / "packs/review_migration.py"), str(packet),
-         "--backup", str(backup), "--retrieval", str(answer), "--release", str(replacement)], capture_output=True, text=True, timeout=30, check=True,
+         "--backup", str(backup), "--retrieval", str(answer), "--inference", str(output),
+         "--release", str(replacement)], capture_output=True, text=True, timeout=30, check=True,
     )
-    for private in (backup.name, digest, answer.name, expected.decode(), expected_digest):
+    for private in (backup.name, digest, answer.name, expected.decode(), expected_digest, output.name,
+                    model, response["response"], response["model"], proof["inference_sha256"]):
         assert private not in checked.stdout + checked.stderr
     result = json.loads(checked.stdout)
     assert result["retirement"] == "ARCHIVE_CANDIDATE"
@@ -598,3 +616,28 @@ def test_T104_released_download_must_fail_cleanly_before_rescue(tmp_path, damage
             drill.check_blocked_download(result, registry, cache)
     else:
         drill.check_blocked_download(result, registry, cache)
+
+
+@pytest.mark.parametrize("damage", ["registry", "previous", "new", "partial", None])
+def test_T104_failed_second_download_preserves_working_pack(tmp_path, damage):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    registry = tmp_path / "registry"
+    registry.write_bytes(b"previous registry")
+    previous = tmp_path / "installed.zip"
+    previous.write_bytes(b"known good")
+    before = drill.rescue_state(registry, tmp_path)
+    if damage == "registry":
+        registry.write_bytes(b"changed")
+    elif damage == "previous":
+        previous.write_bytes(b"changed")
+    elif damage == "new":
+        (tmp_path / "new.zip").write_bytes(b"partial")
+    elif damage == "partial":
+        (tmp_path / "new.zip.partial").touch()
+    result = subprocess.CompletedProcess([], 1, b"Pack download failed", b"")
+    if damage:
+        with pytest.raises(ValueError, match="download"):
+            drill.check_blocked_download(result, registry, tmp_path, before)
+    else:
+        drill.check_blocked_download(result, registry, tmp_path, before)

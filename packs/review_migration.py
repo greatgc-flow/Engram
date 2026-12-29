@@ -125,7 +125,22 @@ def file_matches(path, digest):
         return hashlib.file_digest(stream, "sha256").hexdigest() == digest
 
 
-def private_restore(receipt, backup, retrieval, release_digest):
+def inference_matches(path, receipt):
+    """Check the local generation export without displaying model names or answers."""
+    if path is None or path.is_symlink() or not path.is_file():
+        return False
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != receipt.get("inference_sha256"):
+        return False
+    output = json.loads(raw)
+    model = receipt.get("expected_model_sha256")
+    return (isinstance(model, str) and re.fullmatch("[0-9a-f]{64}", model)
+            and isinstance(output, dict) and output.get("model_digest") == model
+            and output.get("status", "PASS") == "PASS" and "error" not in output
+            and isinstance(output.get("response"), str) and bool(output["response"].strip()))
+
+
+def private_restore(receipt, backup, retrieval, release_digest, inference):
     """Check the transferred bytes locally. Host labels are operator-assigned aliases."""
     source, target = (receipt.get(key) for key in ("source_host", "target_host"))
     digest = receipt.get("backup_sha256")
@@ -138,6 +153,8 @@ def private_restore(receipt, backup, retrieval, release_digest):
         and receipt.get("original_detached") is True
         and receipt.get("inference") == receipt.get("retrieval") == "PASS"
         and release_digest not in (digest, expected)
+        and receipt.get("inference_sha256") not in (digest, expected, release_digest)
+        and inference_matches(inference, receipt)
         and expected != digest
         and file_matches(retrieval, expected)
         and file_matches(backup, digest)
@@ -179,7 +196,7 @@ def release_matches(receipt, digest):
     return downstream(receipt)
 
 
-def verified_receipt(path, expected, identity, backup, retrieval, release_digest):
+def verified_receipt(path, expected, identity, backup, retrieval, release_digest, inference):
     if not expected or path.is_symlink() or not path.is_file():
         return None
     try:
@@ -194,7 +211,7 @@ def verified_receipt(path, expected, identity, backup, retrieval, release_digest
             and release_matches(receipt, release_digest)
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
-                 or private_restore(receipt, backup, retrieval, release_digest))
+                 or private_restore(receipt, backup, retrieval, release_digest, inference))
             and isinstance(receipt.get("reference"), str)
             and bool(receipt["reference"].strip())
         ):
@@ -204,7 +221,7 @@ def verified_receipt(path, expected, identity, backup, retrieval, release_digest
         return None
 
 
-def review(path, backup=None, retrieval=None, *, release=None):
+def review(path, backup=None, retrieval=None, *, release=None, inference=None):
     doc = json.loads(path.read_bytes())
     identity = {k: doc[k] for k in ("source", "revision")}
     if not isinstance(identity["source"], str) or not identity["source"].strip() or not re.fullmatch("[a-f0-9]{40}", identity["revision"]):
@@ -219,7 +236,7 @@ def review(path, backup=None, retrieval=None, *, release=None):
         digest = None
     receipts = {
         key: verified_receipt(path.parent / key, evidence.get(key), identity | {"gate": key},
-                              backup, retrieval, digest)
+                              backup, retrieval, digest, inference)
         for key in GATES
     }
     # A caller omitted from both downstream fields still appears in the support review.
@@ -243,6 +260,7 @@ if __name__ == "__main__":
     parser.add_argument("packet", type=Path, nargs="?")
     parser.add_argument("--release", type=Path, help="Local copy of the released replacement artifact")
     parser.add_argument("--backup", type=Path, help="Local transferred backup for a private packet")
+    parser.add_argument("--inference", type=Path, help="Local JSON generation result for a private packet")
     parser.add_argument("--retrieval", type=Path, help="Local result exported from the restored data")
     parser.add_argument("--compare-history", type=Path, nargs=2, metavar=("SOURCE", "RESTORED"))
     parser.add_argument("--check-bundle", type=Path, help="Rehearse offline restore of a full Git bundle")
@@ -252,11 +270,11 @@ if __name__ == "__main__":
     if args.records and not args.check_bundle:
         parser.error("--records requires --check-bundle")
     if args.check_bundle:
-        if not args.advertised_refs or any((args.packet, args.compare_history, args.release, args.backup, args.retrieval)):
+        if not args.advertised_refs or any((args.packet, args.compare_history, args.release, args.backup, args.retrieval, args.inference)):
             parser.error("Use --check-bundle FILE with --advertised-refs FILE")
     elif args.advertised_refs and not args.compare_history:
         parser.error("--advertised-refs requires --compare-history")
-    elif bool(args.packet) == bool(args.compare_history) or (any((args.release, args.backup, args.retrieval)) and not args.packet):
+    elif bool(args.packet) == bool(args.compare_history) or (any((args.release, args.backup, args.retrieval, args.inference)) and not args.packet):
         parser.error("Choose a packet or --compare-history SOURCE RESTORED")
     try:
         if args.check_bundle:
@@ -264,7 +282,7 @@ if __name__ == "__main__":
         elif args.compare_history:
             print(json.dumps(compare_history(*args.compare_history, advertised_refs=args.advertised_refs)))
         else:
-            print(json.dumps(review(args.packet, args.backup, args.retrieval, release=args.release)))
+            print(json.dumps(review(args.packet, args.backup, args.retrieval, release=args.release, inference=args.inference)))
     except subprocess.CalledProcessError:
         parser.exit(1, "Git history verification failed. HOLD.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

@@ -158,10 +158,15 @@ def check_partial_rescue(registry, marker, original, *, installed):
         raise ValueError("Unexpected pack state after partial rescue")
 
 
-def check_blocked_download(result, registry, cache):
+def rescue_state(registry, cache):
+    return (registry.read_bytes() if registry.exists() else None,
+            sorted((p.name, sha256(p.read_bytes()).digest()) for p in cache.glob("*.zip")))
+
+
+def check_blocked_download(result, registry, cache, before=None):
     """Require a real network failure and no pack activation or partial payload."""
     if (result.returncode != 1 or b"Pack download failed" not in result.stdout + result.stderr
-            or registry.exists() or any(cache.glob("*.zip")) or any(cache.glob("*.partial"))):
+            or rescue_state(registry, cache) != (before or (None, [])) or any(cache.glob("*.partial"))):
         raise ValueError("Released client did not stop cleanly on the blocked download")
 
 
@@ -194,10 +199,14 @@ def _rescue_missing_pack(folder, cache, inputs, payload, retained, disconnected)
 
     registry = root / "data/state/package-registry.json"
     assert not registry.exists() and not (root / pack_installed.ARTIFACT_CACHE).exists()
-    if disconnected:
-        blocked = subprocess.run(["cmd.exe", "/d", "/c", r".\engram.cmd", "pack", "install", retained, "--yes"],
+
+    def blocked_download(package, before=None):
+        blocked = subprocess.run(["cmd.exe", "/d", "/c", r".\engram.cmd", "pack", "install", package, "--yes"],
                                  cwd=target, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
-        check_blocked_download(blocked, registry, root / pack_installed.ARTIFACT_CACHE)
+        check_blocked_download(blocked, registry, root / pack_installed.ARTIFACT_CACHE, before)
+
+    if disconnected:
+        blocked_download(retained)
         print(json.dumps({"blocked_legacy_download": retained, "empty_cache": True}))
     media = folder / "Engram Rescue"
     with ZipFile(BytesIO(payload)) as bundle:
@@ -220,6 +229,15 @@ def _rescue_missing_pack(folder, cache, inputs, payload, retained, disconnected)
     marker.write_bytes(b"retained settings")
     original, = json.loads(registry.read_bytes())["entries"]
     Path(first[-1]).rename(folder / "detached-first.zip")
+
+    if disconnected:
+        blocked_download(missing, rescue_state(registry, root / pack_installed.ARTIFACT_CACHE))
+        check_partial_rescue(registry, marker, original, installed=False)
+        if retained == "ai":
+            command(r"bin\engram-ai.cmd", "--version")
+        else:
+            command(r"bin\contentflow.cmd", "brief", "preview", "--json")
+        print(json.dumps({"blocked_second_download": missing, "retained_launch": "PASS"}))
 
     # Simulate an incomplete second transfer without changing the verified kit.
     damaged = folder / Path(second[-1]).name
