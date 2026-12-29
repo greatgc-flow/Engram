@@ -376,6 +376,10 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path, 
             record("restore", **(proof | {"expected_retrieval_sha256": RELEASE_SHA256}))
             result = review(packet, backup, copy, release=replacement, inference=output)
         assert result["missing"] == ["restore"]
+        # The declared public digest still cannot count as private data before delivery.
+        pending = review(packet, copy if role == "backup" else backup,
+                         copy if role == "retrieval" else answer, inference=output)
+        assert "restore" in pending["missing"] and "released_clients" in pending["missing"]
     record("restore", **proof)
     backup.write_bytes(b"different copy")
     assert review(packet, backup, answer, release=replacement, inference=output)["missing"] == ["restore"]
@@ -641,3 +645,36 @@ def test_T104_failed_second_download_preserves_working_pack(tmp_path, damage):
             drill.check_blocked_download(result, registry, tmp_path, before)
     else:
         drill.check_blocked_download(result, registry, tmp_path, before)
+
+
+def test_T104_supplied_rescue_kit_is_never_regenerated(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    kit = tmp_path / "received.zip"
+    assert restore(kit, "--rescue-3132").returncode == 0
+    payload = kit.read_bytes()
+    calls = []
+
+    def fetch(args, **kwargs):
+        assert args[0] == "curl.exe" and args[-1].name == "client.zip"
+        calls.append(args)
+
+    monkeypatch.setattr(drill.subprocess, "run", fetch)
+    staged = drill.stage_legacy_rescue(tmp_path / "legacy", rescue_kit=kit)
+    assert (staged / drill.RESCUE_NAME).read_bytes() == payload == kit.read_bytes()
+    assert len(calls) == 1
+    kit.write_bytes(payload[:-1])
+    with pytest.raises(ValueError, match="rescue ZIP digest"):
+        drill.stage_legacy_rescue(tmp_path / "damaged", rescue_kit=kit)
+    assert not (tmp_path / "damaged").exists() and len(calls) == 1
+
+
+def test_T104_bad_supplied_kit_stops_before_preparation(tmp_path):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    broken = tmp_path / "truncated.zip"
+    broken.write_bytes(b"not the reviewed kit")
+    result = subprocess.run([sys.executable, "-I", "-B", drill.__file__, "--disconnected",
+                             "--rescue-kit", broken], capture_output=True, timeout=30)
+    assert result.returncode and b"rescue ZIP digest" in result.stderr
+    assert broken.read_bytes() == b"not the reviewed kit"

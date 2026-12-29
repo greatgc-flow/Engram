@@ -136,14 +136,26 @@ RESCUE_NAME = "Engram-3.13.2-Lite-Rescue.zip"
 RESCUE_SHA256 = "05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e"
 
 
-def stage_legacy_rescue(inputs):
-    """Only the connected preparation host needs GitHub and the recovery export."""
+def read_rescue_kit(path):
+    payload = path.read_bytes()
+    if sha256(payload).hexdigest() != RESCUE_SHA256:
+        raise ValueError("Unexpected 3.13.2 rescue ZIP digest")
+    return payload
+
+
+def stage_legacy_rescue(inputs, *, rescue_kit=None):
+    """Use the received kit verbatim when supplied. Never rebuild it on failure."""
+    payload = read_rescue_kit(rescue_kit) if rescue_kit is not None else None
     inputs.mkdir()
     snapshot = inputs / "client.zip"
     url = "https://github.com/greatgc-flow/Engram/releases/download/v3.13.2/Engram-v3.13.2-portable-x64.zip"
     subprocess.run(["curl.exe", "-fsSL", "--retry", "2", url, "-o", snapshot], check=True, timeout=90)
-    subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
-                    inputs / RESCUE_NAME, "--rescue-3132"], check=True, timeout=90)
+    if payload is None:
+        subprocess.run([sys.executable, "-I", "-B", ROOT / "packs/restore_sources.py",
+                        inputs / RESCUE_NAME, "--rescue-3132"], check=True, timeout=90)
+    else:
+        (inputs / RESCUE_NAME).write_bytes(payload)
+        print(json.dumps({"rescue_kit": "supplied", "rescue_sha256": RESCUE_SHA256}), flush=True)
     return inputs
 
 
@@ -173,9 +185,7 @@ def check_blocked_download(result, registry, cache, before=None):
 
 def rehearse_legacy_rescue(folder, cache, inputs, *, disconnected=False):
     """Exercise a failed legacy download only inside the isolated Windows guest."""
-    payload = (inputs / RESCUE_NAME).read_bytes()
-    if sha256(payload).hexdigest() != RESCUE_SHA256:
-        raise ValueError("Unexpected 3.13.2 rescue ZIP digest")
+    payload = read_rescue_kit(inputs / RESCUE_NAME)
     for retained in ("contentflow", "ai"):
         case = folder / retained
         case.mkdir()
@@ -618,7 +628,7 @@ def rehearse_bootstrap(folder, media, inputs):
     print(json.dumps({"offline_wheel_bootstrap": "PASS", "wheelhouse_detached": True}))
 
 
-def standalone_drill(folder, media, *, disconnected=False, candidate=None):
+def standalone_drill(folder, media, *, disconnected=False, candidate=None, rescue_kit=None):
     rescue = disconnected and candidate is None
     output = folder / "offline drill.zip"
     expected = build_drill(media, output, with_bootstrap=rescue)
@@ -633,7 +643,7 @@ def standalone_drill(folder, media, *, disconnected=False, candidate=None):
     if disconnected:
         if rescue:
             candidate = build_fresh_candidate(folder)
-            stage_legacy_rescue(extracted / "legacy")
+            stage_legacy_rescue(extracted / "legacy", rescue_kit=rescue_kit)
         payload, digest = verify_candidate(candidate)
         with (extracted / "candidate.zip").open("xb") as stream:
             stream.write(payload)
@@ -833,18 +843,23 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["--disconnected"]:
         candidate = None
-        if sys.argv[2:]:
-            parser = argparse.ArgumentParser(description="Test a reviewed portable ZIP and local media in an offline guest.")
-            parser.add_argument("--candidate", required=True, type=Path)
-            parser.add_argument("--sha256", required=True)
-            parser.add_argument("--media", required=True, type=Path)
-            args = parser.parse_args(sys.argv[2:])
+        parser = argparse.ArgumentParser(description="Test a portable ZIP or a received rescue kit in an offline guest.")
+        parser.add_argument("--candidate", type=Path)
+        parser.add_argument("--sha256")
+        parser.add_argument("--media", type=Path)
+        parser.add_argument("--rescue-kit", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        if any(value is not None for value in (args.candidate, args.sha256, args.media)):
+            if not (args.candidate and args.sha256 and args.media) or args.rescue_kit is not None:
+                parser.error("Use --candidate, --sha256 and --media together, separately from --rescue-kit")
             candidate = verify_portable((args.candidate.read_bytes(), args.sha256.lower()))
+        elif args.rescue_kit is not None:
+            read_rescue_kit(args.rescue_kit)
         prepare_hosted_docker()
         with TemporaryDirectory(prefix="isolated-") as temp:
             folder = Path(temp).resolve()
             media = prepare_media(folder) if candidate is None else args.media.resolve(strict=True)
-            standalone_drill(folder, media, disconnected=True, candidate=candidate)
+            standalone_drill(folder, media, disconnected=True, candidate=candidate, rescue_kit=args.rescue_kit)
         sys.exit(0)
     if sys.argv[1:2] == ["--build-drill"]:
         if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--with-bootstrap"]):

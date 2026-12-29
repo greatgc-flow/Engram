@@ -228,15 +228,15 @@ def review(path, backup=None, retrieval=None, *, release=None, inference=None):
         raise ValueError("Supply one source and its reviewed commit")
     evidence = doc.get("evidence", {})
     # Compare the actual replacement once, before accepting any release-specific receipt.
-    digest = doc.get("release_sha256")
+    declared = doc.get("release_sha256")
     try:
-        if not file_matches(release, digest):
-            digest = None
+        digest = declared if file_matches(release, declared) else None
     except OSError:
         digest = None
+    # Even before delivery, exclude the declared public bytes from private restore evidence.
     receipts = {
         key: verified_receipt(path.parent / key, evidence.get(key), identity | {"gate": key},
-                              backup, retrieval, digest, inference)
+                              backup, retrieval, declared if key == "restore" else digest, inference)
         for key in GATES
     }
     # A caller omitted from both downstream fields still appears in the support review.

@@ -54,6 +54,14 @@ The 3.13.2 distribution does not include the recovery export. A maintainer can b
 python -I -B packs\restore_sources.py "D:\Engram-3.13.2-Lite-Rescue.zip" --rescue-3132
 ```
 
+To exercise an actual copy of the pinned rescue ZIP on the [Windows Docker host](#rehearse-a-clean-offline-selection), run
+
+```bat
+python -I -B tools\feasibility\windows_pack_recovery.py --disconnected --rescue-kit "D:\Review\Engram-3.13.2-Lite-Rescue.zip"
+```
+
+The preparation host still downloads the published client and prepares pilot inputs. Require `rescue_kit` to be `supplied` and compare `rescue_sha256` with the reviewed record. A mismatch stops preparation. Both partial installation orders use the received bytes. Keep the delivery reference and caller checks separately. Run the candidate test in a separate invocation.
+
 For a local export of all historical release files, use `--releases-only` with a new directory instead.
 
 ### Rehearse a clean offline selection
@@ -99,6 +107,14 @@ python -I -B tools\feasibility\windows_pack_recovery.py --disconnected
 The [isolation checks](DELIVERY.md#disconnected-windows-drill) require a read-only kit, no guest networking and a short temporary path. A missing Docker engine or failed container stops the command. There is no retry on the connected host.
 
 ### Test a delivered portable ZIP
+
+On a clean Windows x64 host, block the original repositories and retain network observations. Use a trusted checkout, an independently reviewed ZIP digest and a separate [updated installation](DELIVERY.md#compare-the-delivered-channels). Set `CANDIDATE_SHA256` in Command Prompt. This exercise executes the approved candidate in a temporary directory.
+
+```bat
+python -I -B tools\feasibility\windows_pack_recovery.py --clean-install --candidate "D:\Review\portable.zip" --sha256 "%CANDIDATE_SHA256%" --updated "D:\Updated"
+```
+
+Require `portable_manifest`, both channel checks, five staged downloads and `clean_install` with the same digest. The reviewed checker stages the downloads. The installer uses only that media in a second empty extraction. The temporary installation and downloads are discarded. The command cannot establish host cleanliness or enforce the external network block. Sequence 3 is ineligible.
 
 The default Docker run builds a disposable pilot ZIP. To test a delivered candidate, first [compare the installed and updated channels](DELIVERY.md#compare-the-delivered-channels) and [prepare the five matching inputs](DELIVERY.md#stage-independent-release-media). Use the reviewed commit, a trusted candidate digest obtained independently and a locally available Server Core image. Run from Command Prompt with `CANDIDATE_SHA256` set to the reviewed 64 hex digits.
 
