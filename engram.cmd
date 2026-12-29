@@ -113,8 +113,6 @@ if /i "%SUBCMD%"=="update" (
 )
 goto :journal_blocked
 :journal_gate_pass
-
-if "%SUBCMD%"=="" goto :cmd_open
 if /i "%SUBCMD%"=="help" (
     if "%~2"=="" goto :show_help
     goto :help_topic
@@ -126,6 +124,14 @@ if /i "%SUBCMD%"=="version" goto :show_version
 if /i "%SUBCMD%"=="--version" goto :show_version
 if /i "%SUBCMD%"=="-v" goto :show_version
 
+:: A minimal launcher is not a full portable development environment.
+if exist "%SYS_PATH%\env\python\.packs-only" (
+    for %%V in (apps python pack) do if /i "%SUBCMD%"=="%%V" goto :public_verbs
+    if "%_JOURNAL_ACTIVE%"=="1" if /i "%SUBCMD%"=="repair" goto :cmd_repair
+    goto :packs_only
+)
+:public_verbs
+if "%SUBCMD%"=="" goto :cmd_open
 :: Public verbs; paths require explicit open PATH. No automatic migration.
 if /i "%SUBCMD%"=="open" goto :cmd_open
 if /i "%SUBCMD%"=="rollback" goto :cmd_update
@@ -199,6 +205,10 @@ if exist "%SYS_PATH%\core\help\%~1.txt" (
     echo Help file missing: _sys\core\help\%~1.txt
 )
 exit /b 0
+
+:packs_only
+echo This folder supports apps, python and pack only. Use a separate folder for full setup.
+exit /b 1
 
 :cmd_open
 if not exist "%SYS_PATH%\env\python\python.exe" (

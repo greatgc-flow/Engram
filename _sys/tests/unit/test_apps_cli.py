@@ -604,3 +604,50 @@ def test_picker_none_clears_hidden_selections_and_dependencies(capsys):
     assert "Filter: @selected notepad++ | Selected: none" in screens[2]
     assert "No matches" in screens[2]
     assert initial == ["pk.files", "compareplus"]
+
+
+def test_offline_pack_launcher_is_explicit_and_uses_only_pinned_cache(tmp_path, monkeypatch):
+    import hashlib
+    import zipfile
+
+    from core import apps_cli, env_manifest, python_registry
+
+    root = tmp_path / "_sys"
+    engine = root / "env/apps-python/python.exe"
+    engine.parent.mkdir(parents=True)
+    engine.touch()
+    archive = root / "data/setup-files/python-3.14.1-embed-amd64.zip"
+    archive.parent.mkdir(parents=True)
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("python.exe", b"fixture")
+    payload = archive.read_bytes()
+    declaration = {"version": "3.14.1", "sha256": hashlib.sha256(payload).hexdigest()}
+    (root / "defaults").mkdir()
+    (root / "defaults/runtimes.json").write_text(json.dumps({"runtimes": {"python": declaration}}))
+
+    def invoke():
+        return apps_cli.run({"sys_dir": root, "args": ["enable-packs", "--offline"]})["exit_code"]
+
+    launcher = root / "env/python"
+    manifest = env_manifest.manifest_path(root)
+    archive.write_bytes(b"damaged")
+    assert invoke() != 0
+    assert not launcher.exists() and not manifest.exists()
+    assert archive.read_bytes() == b"damaged"
+    archive.write_bytes(payload)
+    old = root / "data/state/install.state.json"
+    old.parent.mkdir(exist_ok=True, parents=True)
+    old.write_text("{}")
+    assert invoke() != 0
+    assert not launcher.exists() and not manifest.exists()
+    old.rename(old.with_suffix(".saved"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 0, stdout="Python 3.14.1", stderr=""))
+    assert invoke() == 0
+    assert (launcher / "python.exe").read_bytes() == b"fixture"
+    assert (launcher / ".packs-only").is_file()
+    assert not (root / "env/venv").exists()
+    identity = python_registry._installation(root)
+    assert invoke() == 0
+    assert python_registry._installation(root) == identity
+    assert not (root / "data/state/package-registry.json").exists()

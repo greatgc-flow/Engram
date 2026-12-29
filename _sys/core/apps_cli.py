@@ -16,6 +16,7 @@ def _parser():
         nargs="?",
         choices=[
             "list",
+            "enable-packs",
             "import",
             "compare",
             "cache",
@@ -342,6 +343,12 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.action == "enable-packs":
+        if args != ["enable-packs", "--offline"]:
+            parser.error("Use engram apps enable-packs --offline")
+        apps_store.enable_packs(root)
+        print("Pack launcher ready. Install managed Python and selected packs separately.")
+        return 0
     if a.setting and a.action != "import-settings":
         parser.error("--setting requires import-settings")
     if a.include_plugins and not (a.action == "import" and a.save_profile):

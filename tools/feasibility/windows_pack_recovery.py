@@ -643,7 +643,15 @@ def rehearse_media(folder, source_media, *, bridge=False):
     root = folder / "new installation" / "_sys"
     command = install_converter(root, media, packaged=bridge)
     assert not (root / "env/python").exists()
-    prepare_drill_launcher(root, media)
+    command("engram.cmd", "apps", "enable-packs", "--offline")
+    manifest = env_manifest.manifest_path(root)
+    identity = manifest.read_bytes()
+    command("engram.cmd", "apps", "enable-packs", "--offline")
+    assert manifest.read_bytes() == identity and (root / "env/python/.packs-only").is_file()
+    assert "separate folder" in command("engram.cmd", code=1)
+    assert "separate folder" in command("engram.cmd", "open", code=1)
+    assert not (root / "env/venv").exists() and not (root / "data/state/install.state.json").exists()
+    print(json.dumps({"offline_pack_launcher": "PASS", "full_setup_blocked": True}))
     command("engram.cmd", "python", "install", "3.12", "--offline",
             "--cache-dir", media / "python", "--yes", "--json")
     # Only the original signed inputs are trusted. The draft stays outside the client.

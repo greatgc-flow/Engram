@@ -593,3 +593,56 @@ def import_settings(root, key, source, approval, names=None):
         }
 
     return _commit(root, prepare)
+
+
+def enable_packs(root):
+    """Give a fresh apps installation a pinned launcher and a registry identity, offline."""
+    import hashlib
+    import io
+    import subprocess
+    import zipfile
+
+    from core import env_lock, env_manifest
+
+    target = _plain(root, "env/python")
+    state = _plain(root, "data/state")
+    with env_lock.guard(root, env_ops.new_op_id("enable-packs")):
+        if env_ops.active_journal(root):
+            raise ValueError("Finish the interrupted operation first")
+        if _plain(root, "env/python/.packs-only").is_file() and (target / "python.exe").is_file():
+            python_registry._installation(root)
+            return
+        if (not _plain(root, "env/apps-python/python.exe").is_file()
+                or any(_plain(root, path).exists() for path in (
+                    "env/python", "env/venv", "data/last_base_dir.txt", "data/state/install.state.json",
+                    "data/state/" + env_manifest.MANIFEST_FILENAME, "data/state/" + python_registry.FILENAME,
+                    "data/state/package-registry.json"))):
+            raise ValueError("Use a fresh folder with engram apps init --offline")
+        pin = apps_catalog.read(root / "defaults/runtimes.json")["runtimes"]["python"]
+        version = pin["version"]
+        if not re.fullmatch(r"3[.]\d+[.]\d+", version):
+            raise ValueError("Invalid pinned Python version")
+        archive = _plain(root, f"data/setup-files/python-{version}-embed-amd64.zip")
+        payload = archive.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != pin["sha256"]:
+            raise ValueError(f"Python archive checksum mismatch. Kept {archive}")
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            stage = Path(folder) / "launcher"
+            with zipfile.ZipFile(io.BytesIO(payload)) as bundle:
+                bundle.extractall(stage)
+            probe = subprocess.run([stage / "python.exe", "-I", "-S", "--version"],
+                                   capture_output=True, text=True, timeout=20)
+            if probe.returncode or probe.stdout.strip() != "Python " + version:
+                raise ValueError("Unexpected pack launcher version")
+            (stage / ".packs-only").touch()
+            stage.rename(target)
+            try:
+                result = env_manifest.commit_install(
+                    {"sys_dir": root, "base_dir": root.parent, "paths": {"state": state}},
+                    python_version_probe=lambda _: version,
+                )
+                if result.get("skipped"):
+                    raise ValueError("Existing installation identity. Use a fresh folder")
+            except Exception:
+                target.rename(stage)
+                raise

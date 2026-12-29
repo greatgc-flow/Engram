@@ -48,6 +48,11 @@ if exist "!_JF!" (
 
 if /i "%~1"=="--apps-only" goto :apps_only
 
+if exist "!SYS_DIR!\env\python\.packs-only" (
+    echo Use a separate folder for full setup. This folder is for apps and packs.
+    exit /b 1
+)
+
 :: -- Bootstrap default configuration --
 if not exist "!SYS_DIR!\runtimes.json" copy /y "!SYS_DIR!\defaults\runtimes.json" "!SYS_DIR!\runtimes.json" >nul
 if not exist "!SYS_DIR!\tool-catalog.v1.json" copy /y "!SYS_DIR!\defaults\tool-catalog.v1.json" "!SYS_DIR!\tool-catalog.v1.json" >nul
