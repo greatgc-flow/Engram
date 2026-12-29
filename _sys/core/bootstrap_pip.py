@@ -14,10 +14,19 @@ WHEEL_LOCK = Path(__file__).resolve().parents[1] / "defaults/windows-bootstrap-c
 
 def verify_wheels(wheels, lock):
     """Only the exact reviewed Windows wheel set may reach the offline installer."""
-    expected = [line.split("--hash=sha256:")[-1] for line in lock.read_text().splitlines() if line]
+    expected = []
+    for line in lock.read_text().splitlines():
+        if line:
+            spec, digest = line.split(" --hash=sha256:")
+            name, version = spec.split("==")
+            expected.append((name.replace("-", "_").lower(), version, digest))
     files = list(wheels.iterdir())
-    actual = [hashlib.sha256(path.read_bytes()).hexdigest() for path in files
-              if path.is_file() and not path.is_symlink() and path.suffix == ".whl"]
+    actual = []
+    for path in files:
+        parts = path.stem.split("-")
+        if (path.is_file() and not path.is_symlink() and path.suffix == ".whl"
+                and len(parts) in (5, 6)):
+            actual.append((parts[0].lower(), parts[1], hashlib.sha256(path.read_bytes()).hexdigest()))
     if not expected or len(files) != len(actual) or sorted(actual) != sorted(expected):
         raise ValueError("Incomplete or changed offline wheel set")
 

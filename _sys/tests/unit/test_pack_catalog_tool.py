@@ -240,6 +240,7 @@ def transition_root(tmp_path):
     shutil.copyfile(source.parent / "engram.cmd", root.parent / "engram.cmd")
     for name in ("dispatch.json", "core/dispatch.bat", "core/dispatcher.py", "core/pack_launch.py",
                  "core/pack_install.py", "core/pack_cli.py", "core/python_cli.py", "core/apps_cli.py",
+                 "core/apps_store.py", "core/env_manifest.py",
                  "defaults/tool-catalog.v1.json",
                  "defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
                  "core/bootstrap.bat", "core/bootstrap_pip.py", "core/python_install.py", "core/python_provider.py",
@@ -591,6 +592,7 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
     ("fresh", "core/apps_artifact.py"), ("updated", "core/python_artifact.py"),
     ("fresh", "core/pack_installed.py"), ("updated", "core/python_manager.py"),
     ("fresh", "defaults/requirements-runtime.txt"),
+    ("fresh", "core/apps_store.py"), ("updated", "core/env_manifest.py"),
     ("fresh", "core/pack_launch.py"), ("updated", "dispatch.json"),
     ("updated", "core/dispatcher.py"), ("fresh", "defaults/tool-catalog.v1.json"),
     ("fresh", "core/bootstrap_pip.py"), ("updated", "defaults/windows-bootstrap-cp315.lock.txt"),
@@ -777,7 +779,7 @@ def test_T097_reject_incomplete_channel_before_download(transition_root, tmp_pat
     assert not (tmp_path / "out").exists()
 
 
-@pytest.mark.parametrize("damage", ["missing", "changed", "extra"])
+@pytest.mark.parametrize("damage", ["missing", "changed", "extra", "wrong-name", "wrong-version"])
 def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
     from core import bootstrap_pip
 
@@ -790,6 +792,10 @@ def test_T099_offline_wheels_checked_before_install(tmp_path, damage):
     bootstrap_pip.verify_wheels(wheels, lock)
     if damage == "changed":
         wheel.write_bytes(b"bad")
+    elif damage == "wrong-name":
+        wheel.rename(wheels / "other-1-py3-none-any.whl")
+    elif damage == "wrong-version":
+        wheel.rename(wheels / "example-2-py3-none-any.whl")
     elif damage == "missing":
         wheel.unlink()
     else:
