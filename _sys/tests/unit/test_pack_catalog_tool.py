@@ -710,6 +710,11 @@ def test_T098_stage_independent_media(transition_root, tmp_path, monkeypatch):
     override.write_bytes(b"keep user settings")
     fresh.rename(tmp_path / "old fresh")
     _deliver_test_candidate(root, fresh, updated)
+    from tools.feasibility import windows_pack_recovery as drill
+
+    payload = next((tmp_path / "dist").glob("*.zip")).read_bytes()
+    candidate = payload, sha256(payload).hexdigest()
+    assert drill.check_offline_candidate(root, candidate, pilot=False) == candidate
     assert not (fresh / "_sys/tool-catalog.v1.json").exists()
     assert not (fresh / "_sys/runtimes.json").exists()
     assert retained.read_bytes() == b"keep runtime settings"
@@ -1062,3 +1067,44 @@ def test_T098_channel_rejection_stops_before_install(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         drill.clean_install(tmp_path, tmp_path / "missing update", candidate)
     assert not (tmp_path / "new installation").exists()
+
+
+@pytest.mark.parametrize("change", [None, "core/apps_cli.py", "defaults/packages/update-catalog.sig"])
+def test_T099_verify_only_compares_candidate_with_kit(transition_root, tmp_path, change, capsys):
+    from tools.feasibility import windows_pack_recovery as drill
+    from tools.winget.build_package import create_portable_archive
+
+    source = tmp_path / "candidate"
+    shutil.copytree(transition_root.parent, source)
+    if change:
+        (source / "_sys" / change).write_bytes(b"different build")
+    version = json.loads((source / "_sys/core/version.json").read_bytes())["version"]
+    archive, digest, *_ = create_portable_archive(source, tmp_path / "dist", version)
+    candidate = (archive.read_bytes(), digest.lower())
+    if change:
+        with pytest.raises(ValueError, match="fresh.*" + change):
+            drill.check_offline_candidate(transition_root, candidate, pilot=True)
+    else:
+        assert drill.check_offline_candidate(transition_root, candidate, pilot=True) == candidate
+        assert '"offline_candidate": "pilot"' in capsys.readouterr().out
+        with pytest.raises(ValueError, match="ContentFlow"):
+            drill.check_offline_candidate(transition_root, candidate, pilot=False)
+    assert not (transition_root / "env").exists()
+
+
+def test_T099_verify_only_rejects_invalid_manifest_before_checking_media(tmp_path):
+    import sys
+    from tools.feasibility import windows_pack_recovery as drill
+
+    kit = tmp_path / "kit"
+    entry = kit / "tools/feasibility/windows_pack_recovery.py"
+    entry.parent.mkdir(parents=True)
+    shutil.copyfile(drill.__file__, entry)
+    shutil.copytree(drill.SYSTEM / "core", kit / "_sys/core", ignore=shutil.ignore_patterns("__pycache__"))
+    payload = b"not a portable ZIP"
+    (kit / "candidate.zip").write_bytes(payload)
+    result = subprocess.run([sys.executable, "-I", "-B", entry, "--offline-media", kit / "media",
+                             "--candidate-sha256", sha256(payload).hexdigest(), "--verify-only"],
+                            capture_output=True, timeout=30)
+    assert result.returncode and b"Invalid portable release manifest" in result.stderr, result.stderr
+    assert not (kit / "_sys/env").exists()

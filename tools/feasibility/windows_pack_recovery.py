@@ -347,6 +347,22 @@ def verify_portable(candidate):
     return payload, digest
 
 
+def check_offline_candidate(reference, candidate, *, pilot):
+    """Compare the pinned ZIP with the kit before either verification or installation."""
+    candidate = verify_portable(candidate)
+    sys.path.insert(0, str(ROOT))
+    from tools.release.pack_catalog import compare_delivery
+
+    current = verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
+    with TemporaryDirectory(prefix="compare-") as temp:
+        fresh = Path(temp).resolve() / "fresh"
+        extract_fresh_candidate(fresh, candidate)
+        compare_delivery(reference, fresh / "_sys", current, pilot=pilot)
+    print(json.dumps({"offline_candidate": "pilot" if pilot else "independent",
+                      "catalog_sequence": current.sequence, "candidate_sha256": candidate[1]}))
+    return candidate
+
+
 def clean_install(folder, updated, candidate):
     """Run the trusted channel checker before executing anything from the ZIP."""
     candidate = verify_portable(candidate)
@@ -870,6 +886,7 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description="Rehearse installation from verified local media.")
         parser.add_argument("media", type=Path)
         parser.add_argument("--candidate-sha256")
+        parser.add_argument("--verify-only", action="store_true")
         parser.add_argument("--disconnected-rescue", action="store_true")
         args = parser.parse_args(sys.argv[2:])
         inputs = ROOT / "bootstrap"
@@ -878,12 +895,20 @@ if __name__ == "__main__":
             parser.error("Legacy rescue requires the isolated guest and portable candidate")
         candidate = None
         if args.candidate_sha256:
-            candidate = verify_portable(((ROOT / "candidate.zip").read_bytes(), args.candidate_sha256.lower()))
+            candidate = check_offline_candidate(
+                SYSTEM, ((ROOT / "candidate.zip").read_bytes(), args.candidate_sha256.lower()), pilot=rescue)
         extended = rescue or inputs.exists()
         if extended:
             bootstrap_pip.verify_offline(inputs)
+            print("Verified offline pip bootstrap and locked wheels. No installation.")
+        media = args.media.resolve()
+        if args.verify_only:
+            sys.path.insert(0, str(ROOT))
+            from tools.release.pack_catalog import check_media
+
+            check_media(SYSTEM, media, clean=True)
+            sys.exit(0)
         with TemporaryDirectory(prefix="kit-") as temp:
-            media = args.media.resolve()
             rehearse_media(Path(temp).resolve(), media, candidate=candidate)
         if extended:
             with TemporaryDirectory(prefix="wh-") as temp:

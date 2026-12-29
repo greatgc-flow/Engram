@@ -43,25 +43,15 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $engine)
     $python = Join-Path $engine 'python.exe'
-    if ($VerifyOnly) {
-        $bootstrap = Join-Path $root 'bootstrap'
-        if ($env:ENGRAM_DRILL_RESCUE -eq '1' -or (Test-Path -LiteralPath $bootstrap)) {
-            & $python -I -B -X utf8 (Join-Path $root '_sys\core\bootstrap_pip.py') --verify-offline $bootstrap
-            if ($LASTEXITCODE -ne 0) { throw 'Offline bootstrap verification failed' }
-        }
-        $checker = Join-Path $root 'tools\release\pack_catalog.py'
-        & $python -I -B -X utf8 $checker check-media --clean --root $root --media $media
-        if ($LASTEXITCODE -ne 0) { throw 'Offline media verification failed' }
-    } else {
-        $options = @()
-        if ($CandidateSha256) { $options += @('--candidate-sha256', $CandidateSha256) }
-        if ($env:ENGRAM_DRILL_RESCUE -eq '1') {
-            if (-not $RequireDisconnected) { throw 'Legacy download test requires isolation' }
-            $options += '--disconnected-rescue'
-        }
-        & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'windows_pack_recovery.py') --offline-media $media @options
-        if ($LASTEXITCODE -ne 0) { throw 'Offline rehearsal failed' }
+    $options = @()
+    if ($VerifyOnly) { $options += '--verify-only' }
+    if ($CandidateSha256) { $options += @('--candidate-sha256', $CandidateSha256) }
+    if ($env:ENGRAM_DRILL_RESCUE -eq '1') {
+        if (-not $RequireDisconnected) { throw 'Legacy download test requires isolation' }
+        $options += '--disconnected-rescue'
     }
+    & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'windows_pack_recovery.py') --offline-media $media @options
+    if ($LASTEXITCODE -ne 0) { throw 'Offline rehearsal failed' }
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }

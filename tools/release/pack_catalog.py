@@ -206,9 +206,6 @@ def check_channels(root, fresh, updated, *, stage_media=None):
     roots = [system(folder) for folder in folders]
     catalog._require(len(set(roots)) == 3, "supply distinct reference, fresh and updated roots")
     reference, fresh, updated = roots
-    for name in ("runtimes.json", "tool-catalog.v1.json"):
-        catalog._require(not os.path.lexists(fresh / name),
-                         f"fresh channel contains {name}. Check a new extraction before first launch.")
     current = catalog.verify_shipped_catalog(reference, now=datetime.now(timezone.utc))
     catalog._require(set(current.candidates) == {("contentflow", "lite"), ("ai", "lite")},
                      "review the changed pack selection")
@@ -226,12 +223,31 @@ def check_channels(root, fresh, updated, *, stage_media=None):
         recognized[tag] = digest
     catalog._require(len(released) == 4 and released.keys() <= recognized.keys(),
                      "review released manifest coverage for existing installations")
+    bootstrap = compare_delivery(reference, fresh, current, updated=updated)
+    if stage_media is not None:
+        output = stage_media.resolve()
+        catalog._require(not output.exists() and not any(output.is_relative_to(r) for r in folders + roots),
+                         "choose a new media directory outside the reviewed system trees")
+        _stage_media(reference, current, bootstrap, output)
+        print(f"Verified five downloads for signed sequence {current.sequence}. No installation.")
+    else:
+        print(f"Both channels match signed sequence {current.sequence} and Engram origins. Downloads untested.")
+
+
+def compare_delivery(reference, fresh, current, *, updated=None, pilot=False):
+    """Compare delivered files as data against a verified reference, even in an offline kit."""
+    channels = [("fresh", fresh)]
+    if updated is not None:
+        channels.append(("updated", updated))
+    for name in ("runtimes.json", "tool-catalog.v1.json"):
+        catalog._require(not os.path.lexists(fresh / name),
+                         f"fresh channel contains {name}. Check a new extraction before first launch.")
     reader = "core/pack_update_catalog.py"
     expected = {name: catalog.read_metadata(reference, name, _LIMIT)
                 for name in (_CATALOG, _SIGNATURE, _TRUST, reader, *_BOOTSTRAP)}
     launcher = catalog.read_metadata(reference.parent, "engram.cmd", _LIMIT)
     trust = catalog.decode_metadata(expected[_TRUST])
-    for label, target in (("fresh", fresh), ("updated", updated)):
+    for label, target in channels:
         try:
             for ref in current.historical.values():
                 pack_installed._release(target, ref)
@@ -259,20 +275,15 @@ def check_channels(root, fresh, updated, *, stage_media=None):
             pack_installed._release(target, ref)
 
     bootstrap = _check_bootstrap(expected)
+    if pilot:
+        return bootstrap
     for (package, _), ref in current.candidates.items():
         release = pack_installed._release(reference, ref)
         catalog._require("/greatgc-flow/ContentFlow/" not in ref["source_url"],
                          "signed pack downloads still depend on ContentFlow")
         check_origin(package, release.version, ref["source_url"])
     catalog._require(current.sequence > 3, "advance beyond the 3.13.2 catalog sequence")
-    if stage_media is not None:
-        output = stage_media.resolve()
-        catalog._require(not output.exists() and not any(output.is_relative_to(r) for r in folders + roots),
-                         "choose a new media directory outside the reviewed system trees")
-        _stage_media(reference, current, bootstrap, output)
-        print(f"Verified five downloads for signed sequence {current.sequence}. No installation.")
-    else:
-        print(f"Both channels match signed sequence {current.sequence} and Engram origins. Downloads untested.")
+    return bootstrap
 
 
 def check_media(root, media, *, clean=False):
