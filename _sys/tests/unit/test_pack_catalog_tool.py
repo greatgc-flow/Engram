@@ -1001,3 +1001,64 @@ def test_T099_wrong_candidate_digest_stops_before_docker_or_media(tmp_path):
                             cwd=tmp_path, capture_output=True, timeout=30)
     assert result.returncode and b"Portable candidate digest mismatch" in result.stderr
     assert list(tmp_path.iterdir()) == [supplied]
+
+
+@pytest.mark.parametrize("damage", ["changed", "unlisted", "missing", "version"])
+def test_T097_candidate_manifest_before_staging(tmp_path, damage):
+    from tools.feasibility import windows_pack_recovery as drill
+    from zipfile import ZipFile
+
+    path = tmp_path / "portable.zip"
+    version = b'{"version":"1.2.3"}'
+    files = {"engram.cmd": b"reviewed", "_sys/core/version.json": version}
+    manifest = {"version": "0.0.1" if damage == "version" else "1.2.3",
+                "files": {name: sha256(raw).hexdigest().upper() for name, raw in files.items()}}
+    if damage == "changed":
+        files["engram.cmd"] = b"other"
+    if damage == "unlisted":
+        files["_sys/data/setup-files/pandoc.zip"] = b"cached"
+    if damage == "missing":
+        del files["engram.cmd"]
+    with ZipFile(path, "w") as bundle:
+        for name, data in files.items():
+            bundle.writestr(name, data)
+        bundle.writestr("_sys/core/release-manifest.json", json.dumps(manifest))
+    payload = path.read_bytes()
+    with pytest.raises(ValueError, match="manifest"):
+        drill.verify_portable((payload, sha256(payload).hexdigest()))
+
+
+def test_T098_clean_install_uses_the_compared_zip(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    candidate = drill.build_fresh_candidate(tmp_path)
+    updated = tmp_path / "updated"
+    seen = []
+
+    def compare(args, **kwargs):
+        assert args[3] == drill.ROOT / "tools/release/pack_catalog.py"
+        assert args[4] == "check-channels" and args[args.index("--updated") + 1] == updated
+        assert kwargs["check"]
+        fresh = args[args.index("--fresh") + 1]
+        seen.append((fresh / "engram.cmd").read_bytes())
+        args[args.index("--stage-media") + 1].mkdir()
+
+    def install(folder, media, *, candidate):
+        assert media.is_dir() and not (folder / "new installation").exists()
+        drill.extract_fresh_candidate(folder / "new installation", candidate)
+        seen.append((folder / "new installation/engram.cmd").read_bytes())
+
+    monkeypatch.setattr(drill.subprocess, "run", compare)
+    monkeypatch.setattr(drill, "rehearse_media", install)
+    drill.clean_install(tmp_path, updated, candidate)
+    assert len(seen) == 2 and seen[0] == seen[1] and seen[0]
+
+
+def test_T098_channel_rejection_stops_before_install(tmp_path, monkeypatch):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    candidate = drill.build_fresh_candidate(tmp_path)
+    monkeypatch.setattr(drill, "rehearse_media", lambda *a, **kw: pytest.fail("started installation"))
+    with pytest.raises(subprocess.CalledProcessError):
+        drill.clean_install(tmp_path, tmp_path / "missing update", candidate)
+    assert not (tmp_path / "new installation").exists()

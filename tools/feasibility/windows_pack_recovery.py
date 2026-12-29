@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ROOT / "_sys"
@@ -314,6 +314,41 @@ def verify_candidate(candidate):
     if sha256(payload).hexdigest() != digest:
         raise ValueError("Portable candidate digest mismatch")
     return payload, digest
+
+
+def verify_portable(candidate):
+    """Check the complete builder inventory against the independently pinned ZIP."""
+    payload, digest = verify_candidate(candidate)
+    name = "_sys/core/release-manifest.json"
+    try:
+        with ZipFile(BytesIO(payload)) as archive:
+            manifest = json.loads(archive.read(name))
+            version = json.loads(archive.read("_sys/core/version.json"))["version"]
+            files = manifest["files"]
+            if (manifest["version"] != version or "engram.cmd" not in files
+                    or sorted(archive.namelist()) != sorted([name, *files])):
+                raise ValueError("Portable manifest inventory or version mismatch")
+            for path, expected in files.items():
+                if sha256(archive.read(path)).hexdigest().upper() != expected:
+                    raise ValueError("Portable manifest file digest mismatch")
+    except (BadZipFile, KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid portable release manifest or ZIP") from exc
+    print(json.dumps({"portable_manifest": "PASS", "files": len(files), "candidate_sha256": digest}))
+    return payload, digest
+
+
+def clean_install(folder, updated, candidate):
+    """Run the trusted channel checker before executing anything from the ZIP."""
+    candidate = verify_portable(candidate)
+    fresh = folder / "channel"
+    media = folder / "media"
+    extract_fresh_candidate(fresh, candidate)
+    # Only the existing staging command needs network access. Keep the install offline.
+    subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
+                    "check-channels", "--root", ROOT, "--fresh", fresh, "--updated", updated,
+                    "--stage-media", media], check=True, timeout=900)
+    rehearse_media(folder, media, candidate=candidate)
+    print(json.dumps({"clean_install": "PASS", "candidate_sha256": candidate[1]}))
 
 
 def extract_fresh_candidate(target, candidate=None):
@@ -787,6 +822,15 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Rehearsal requires assertions")
     sys.addaudithook(deny_network)
+    if sys.argv[1:2] == ["--clean-install"]:
+        parser = argparse.ArgumentParser(description="Compare a delivered ZIP and update, stage and install.")
+        parser.add_argument("--candidate", required=True, type=Path)
+        parser.add_argument("--sha256", required=True)
+        parser.add_argument("--updated", required=True, type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        with TemporaryDirectory(prefix="clean-") as temp:
+            clean_install(Path(temp).resolve(), args.updated, (args.candidate.read_bytes(), args.sha256.lower()))
+        sys.exit(0)
     if sys.argv[1:2] == ["--disconnected"]:
         candidate = None
         if sys.argv[2:]:
@@ -795,7 +839,7 @@ if __name__ == "__main__":
             parser.add_argument("--sha256", required=True)
             parser.add_argument("--media", required=True, type=Path)
             args = parser.parse_args(sys.argv[2:])
-            candidate = verify_candidate((args.candidate.read_bytes(), args.sha256.lower()))
+            candidate = verify_portable((args.candidate.read_bytes(), args.sha256.lower()))
         prepare_hosted_docker()
         with TemporaryDirectory(prefix="isolated-") as temp:
             folder = Path(temp).resolve()
@@ -819,7 +863,7 @@ if __name__ == "__main__":
             parser.error("Legacy rescue requires the isolated guest and portable candidate")
         candidate = None
         if args.candidate_sha256:
-            candidate = verify_candidate(((ROOT / "candidate.zip").read_bytes(), args.candidate_sha256.lower()))
+            candidate = verify_portable(((ROOT / "candidate.zip").read_bytes(), args.candidate_sha256.lower()))
         extended = rescue or inputs.exists()
         if extended:
             bootstrap_pip.verify_offline(inputs)
