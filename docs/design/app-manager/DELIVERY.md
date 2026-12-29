@@ -202,6 +202,12 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 
 ### December 29 release review
 
+The [c74f317 offline job](https://github.com/greatgc-flow/Engram/actions/runs/52451552232/job/162258645061) compared the same 139-file pilot against the kit in both Windows guests. Both Lite commands, detached conversion, wheel replay and both 3.13.2 rescue orders passed. The [provider proof](https://github.com/greatgc-flow/Engram/actions/runs/52451552223) passed. For later results use [PR 199](https://github.com/greatgc-flow/Engram/pull/199).
+
+For T098 retain the five verified inputs with [the clean install option](README.md#test-a-delivered-portable-zip) to avoid downloading them again for T099. A supplied ZIP must pass the offline comparison in both guests, including independent origins. In the public Python install command require the missing managed archive name, unchanged installation identity and no published managed Python registry before retry. Require `offline_managed_retry` after the archive returns. Keep the internal sequence 3 pilot separate.
+
+The released v3.13.2 ZIP matched its external digest and 127-file inventory. The signed catalog, signature and trust file match main at 167d18cb. Verification of the domain-prefixed catalog passed. Both URLs still require ContentFlow. The public recovery ZIP matched SHA-256 `0377f5f6d4af33be034f43be9486634b06177651aca036248514872b83dcdfab`. Both bare restores matched all 174 live refs. The release inventories matched four ContentFlow releases with 20 assets and one PortaKit release without attachments. The received rescue kit matched the reproducible export. The three [source decisions](#december-28-release-review) remain HOLD. PortaKit issues 25, 27 and 36 remain open. The private checker now rejects public bytes even when the recorded and supplied replacements differ. No second-host result was supplied.
+
 The [39e3cdf Windows run](https://github.com/greatgc-flow/Engram/actions/runs/52432649442) passed 3,356 tests with four skips, four warnings and 173 subtests. The [provider run](https://github.com/greatgc-flow/Engram/actions/runs/52432649429) passed. At 61049df the [isolated Windows guest](https://github.com/greatgc-flow/Engram/actions/runs/52436186506/job/162207733672) verified all 139 pilot files before setup. Both Lite commands, conversion and both rescue orders passed. The [provider proof](https://github.com/greatgc-flow/Engram/actions/runs/52436186455) passed. See [PR 199](https://github.com/greatgc-flow/Engram/pull/199) for subsequent Windows results.
 
 The [clean install command](README.md#test-a-delivered-portable-zip) now binds channel comparison and installation to one ZIP. The actual 3.13.2 portable ZIP matched the published SHA-256 and all 127 listed files. Its sequence 3 still depends on ContentFlow twice, as does main at 167d18cb. The received [rescue kit](README.md#prepare-rescue-media-from-source) matched the reproducible export byte for byte. The supplied-kit staging test does not establish public delivery. Keep all five open rows NOT_RUN.
@@ -217,7 +223,7 @@ python -m pytest -q _sys/tests/unit/test_apps*.py _sys/tests/unit/test_pack*.py 
 (cd packs/contentflow && PYTHONPATH=.:.. python -m pytest -q tests -p no:cacheprovider)
 ```
 
-The first suite passed 437 with 33 skips and the second passed 126 with two skips. Run the additional cmd.exe bootstrap declarations on Windows.
+The first suite passed 443 with 33 skips and the second passed 126 with two skips on CPython 3.12.16. Both reported one third-party pytest deprecation warning. Run the additional cmd.exe bootstrap declarations on Windows.
 
 [Windows CI at 5e14ab5](https://github.com/greatgc-flow/Engram/actions/runs/52423633233) passed 3,353 tests with four skips, four warnings and 173 passing subtests. The restored AI Lite wheel and the native CPU probe generated local responses using a public model. Both exports passed the private inference checker on one Linux host. A different model digest failed. This does not establish private cross-host recovery. The [disconnected run](https://github.com/greatgc-flow/Engram/actions/runs/52431275849/job/162191106018) verified the pilot ZIP in both guests. The extraction digest matched the staged bytes, both Lite commands ran and the offline conversion passed.
 

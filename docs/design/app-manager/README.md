@@ -114,15 +114,15 @@ On a clean Windows x64 host, block the original repositories and retain network 
 python -I -B tools\feasibility\windows_pack_recovery.py --clean-install --candidate "D:\Review\portable.zip" --sha256 "%CANDIDATE_SHA256%" --updated "D:\Updated"
 ```
 
-Require `portable_manifest`, both channel checks, five staged downloads and `clean_install` with the same digest. The reviewed checker stages the downloads. The installer uses only that media in a second empty extraction. The temporary installation and downloads are discarded. The command cannot establish host cleanliness or enforce the external network block. Sequence 3 is ineligible.
+Require `portable_manifest`, both channel checks, five staged downloads and `clean_install` with the same digest. The reviewed checker stages the downloads. The installer uses only that media in a second empty extraction. The temporary installation is discarded. Downloads are discarded by default. To reuse the same verified inputs for the disconnected test, append `--stage-media "D:\Review\candidate-media"` to the clean installation command. Choose a new directory outside the reviewed trees. Require `media_retained` to be true and `clean_install` to pass before continuing. A staged directory alone proves no installation. The command cannot establish host cleanliness or enforce the external network block. Sequence 3 is ineligible.
 
-The default Docker run builds a disposable pilot ZIP. To test a delivered candidate, first [compare the installed and updated channels](DELIVERY.md#compare-the-delivered-channels) and [prepare the five matching inputs](DELIVERY.md#stage-independent-release-media). Use the reviewed commit, a trusted candidate digest obtained independently and a locally available Server Core image. Run from Command Prompt with `CANDIDATE_SHA256` set to the reviewed 64 hex digits.
+The default Docker run builds a disposable pilot ZIP. To test a delivered candidate, first [compare the installed and updated channels](DELIVERY.md#compare-the-delivered-channels) and [prepare the five matching inputs](DELIVERY.md#stage-independent-release-media). Skip the separate download step if the clean run retained those inputs. Use the reviewed commit, a trusted candidate digest obtained independently and a locally available Server Core image. Run from Command Prompt with `CANDIDATE_SHA256` set to the reviewed 64 hex digits.
 
 ```bat
 python -I -B tools\feasibility\windows_pack_recovery.py --disconnected --candidate "D:\Review\portable.zip" --sha256 "%CANDIDATE_SHA256%" --media "D:\Review\candidate-media"
 ```
 
-This mode uses existing media and skips the separate 3.13.2 downloads and pip rehearsal. Require the same `candidate_sha256` at staging and `fresh_portable_extraction`. Check both Lite commands and the converted sample after removing the copied media. Keep the logs with the release evidence.
+This mode uses existing media and skips the separate 3.13.2 downloads and pip rehearsal. Require the same `candidate_sha256` at staging and `fresh_portable_extraction`. Require two `offline_candidate` results marked `independent`, one per guest. Each guest compares the complete release manifest and the delivered launcher, pack policy and bootstrap files with the trusted kit before setup. Check both Lite commands and the converted sample after removing the copied media. Keep the logs with the release evidence.
 
 On a separate disconnected Windows PC, put the verified portable ZIP beside the extracted kit's `engram.cmd` as `candidate.zip`. Pass `-CandidateSha256` followed by the independently reviewed digest to **both** PowerShell commands above. The ordinary kit without a candidate only tests the committed files. Stop if the candidate hash is missing or different.
 
@@ -157,6 +157,8 @@ For either path, run the following command from the intended Engram folder if ma
 ```bat
 engram python install 3.12 --offline --cache-dir "D:\Review\pack-media\python" --yes
 ```
+
+If the command reports `MISSING_CACHE`, copy the named managed Python archive into the folder passed to `--cache-dir`. Keep the filename intact and retry the same offline command. The embedded Python ZIP is a separate input.
 
 With a pack launcher and compatible managed Python available, the following commands use separately supplied, reviewed ZIPs. The paths refer to [prepared local media](DELIVERY.md#prepare-the-unsigned-transition-offline) for the sequence 3 catalog. Choose only the packs you need. Use the signed catalog shipped with the client and keep the unsigned draft outside the installation.
 

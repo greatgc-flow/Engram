@@ -380,6 +380,13 @@ def test_T101_private_restore_requires_distinct_hosts_and_both_probes(tmp_path, 
         pending = review(packet, copy if role == "backup" else backup,
                          copy if role == "retrieval" else answer, inference=output)
         assert "restore" in pending["missing"] and "released_clients" in pending["missing"]
+        # A stale packet cannot turn the actual replacement into a private backup or query result.
+        doc = json.loads(packet.read_bytes())
+        doc["release_sha256"] = "d" * 64
+        packet.write_text(json.dumps(doc), encoding="utf-8")
+        stale = review(packet, copy if role == "backup" else backup, copy if role == "retrieval" else answer,
+                       release=replacement, inference=output)
+        assert "restore" in stale["missing"] and "released_clients" in stale["missing"]
     record("restore", **proof)
     backup.write_bytes(b"different copy")
     assert review(packet, backup, answer, release=replacement, inference=output)["missing"] == ["restore"]

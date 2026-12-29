@@ -118,11 +118,11 @@ def history_result(refs, count, advertised_refs):
     return result
 
 
-def file_matches(path, digest):
+def local_digest(path):
     if path is None or path.is_symlink() or not path.is_file() or not path.stat().st_size:
-        return False
+        return None
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def inference_matches(path, receipt):
@@ -140,7 +140,7 @@ def inference_matches(path, receipt):
             and isinstance(output.get("response"), str) and bool(output["response"].strip()))
 
 
-def private_restore(receipt, backup, retrieval, release_digest, inference):
+def private_restore(receipt, backup, retrieval, public_digests, inference):
     """Check the transferred bytes locally. Host labels are operator-assigned aliases."""
     source, target = (receipt.get(key) for key in ("source_host", "target_host"))
     digest = receipt.get("backup_sha256")
@@ -152,12 +152,12 @@ def private_restore(receipt, backup, retrieval, release_digest, inference):
         and receipt.get("verified_sha256") == digest
         and receipt.get("original_detached") is True
         and receipt.get("inference") == receipt.get("retrieval") == "PASS"
-        and release_digest not in (digest, expected)
-        and receipt.get("inference_sha256") not in (digest, expected, release_digest)
+        and all(value not in public_digests for value in (digest, expected, receipt.get("inference_sha256")))
+        and receipt.get("inference_sha256") not in (digest, expected)
         and inference_matches(inference, receipt)
         and expected != digest
-        and file_matches(retrieval, expected)
-        and file_matches(backup, digest)
+        and expected is not None and local_digest(retrieval) == expected
+        and local_digest(backup) == digest
     )
 
 
@@ -196,7 +196,9 @@ def release_matches(receipt, digest):
     return downstream(receipt)
 
 
-def verified_receipt(path, expected, identity, backup, retrieval, release_digest, inference):
+def verified_receipt(path, expected, identity, backup, retrieval, public_digests, inference):
+    declared, observed = public_digests
+    release_digest = observed if declared == observed else None
     if not expected or path.is_symlink() or not path.is_file():
         return None
     try:
@@ -211,7 +213,7 @@ def verified_receipt(path, expected, identity, backup, retrieval, release_digest
             and release_matches(receipt, release_digest)
             and (identity["gate"] != "restore"
                  or identity["source"].casefold() in ("contentflow", "portakit")
-                 or private_restore(receipt, backup, retrieval, release_digest, inference))
+                 or private_restore(receipt, backup, retrieval, public_digests, inference))
             and isinstance(receipt.get("reference"), str)
             and bool(receipt["reference"].strip())
         ):
@@ -230,13 +232,13 @@ def review(path, backup=None, retrieval=None, *, release=None, inference=None):
     # Compare the actual replacement once, before accepting any release-specific receipt.
     declared = doc.get("release_sha256")
     try:
-        digest = declared if file_matches(release, declared) else None
+        observed = local_digest(release)
     except OSError:
-        digest = None
-    # Even before delivery, exclude the declared public bytes from private restore evidence.
+        observed = None
+    # Exclude both public digests from private evidence, even when the packet is stale.
     receipts = {
         key: verified_receipt(path.parent / key, evidence.get(key), identity | {"gate": key},
-                              backup, retrieval, declared if key == "restore" else digest, inference)
+                              backup, retrieval, (declared, observed), inference)
         for key in GATES
     }
     # A caller omitted from both downstream fields still appears in the support review.

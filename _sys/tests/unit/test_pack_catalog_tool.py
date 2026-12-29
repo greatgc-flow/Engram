@@ -1033,7 +1033,8 @@ def test_T097_candidate_manifest_before_staging(tmp_path, damage):
         drill.verify_portable((payload, sha256(payload).hexdigest()))
 
 
-def test_T098_clean_install_uses_the_compared_zip(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retain", [False, True])
+def test_T098_clean_install_uses_the_compared_zip(tmp_path, monkeypatch, retain):
     from tools.feasibility import windows_pack_recovery as drill
 
     candidate = drill.build_fresh_candidate(tmp_path)
@@ -1055,7 +1056,9 @@ def test_T098_clean_install_uses_the_compared_zip(tmp_path, monkeypatch):
 
     monkeypatch.setattr(drill.subprocess, "run", compare)
     monkeypatch.setattr(drill, "rehearse_media", install)
-    drill.clean_install(tmp_path, updated, candidate)
+    destination = tmp_path / "transfer kit" if retain else None
+    drill.clean_install(tmp_path, updated, candidate, stage_media=destination)
+    assert (destination or tmp_path / "media").is_dir()
     assert len(seen) == 2 and seen[0] == seen[1] and seen[0]
 
 

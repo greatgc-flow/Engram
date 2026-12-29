@@ -363,18 +363,19 @@ def check_offline_candidate(reference, candidate, *, pilot):
     return candidate
 
 
-def clean_install(folder, updated, candidate):
+def clean_install(folder, updated, candidate, *, stage_media=None):
     """Run the trusted channel checker before executing anything from the ZIP."""
     candidate = verify_portable(candidate)
     fresh = folder / "channel"
-    media = folder / "media"
+    media = stage_media.resolve() if stage_media is not None else folder / "media"
     extract_fresh_candidate(fresh, candidate)
     # Only the existing staging command needs network access. Keep the install offline.
     subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/release/pack_catalog.py",
                     "check-channels", "--root", ROOT, "--fresh", fresh, "--updated", updated,
                     "--stage-media", media], check=True, timeout=900)
     rehearse_media(folder, media, candidate=candidate)
-    print(json.dumps({"clean_install": "PASS", "candidate_sha256": candidate[1]}))
+    print(json.dumps({"clean_install": "PASS", "candidate_sha256": candidate[1],
+                      "media_retained": stage_media is not None}))
 
 
 def extract_fresh_candidate(target, candidate=None):
@@ -753,8 +754,19 @@ def rehearse_media(folder, source_media, *, bridge=False, candidate=None):
     assert "separate folder" in command("engram.cmd", "open", code=1)
     assert not (root / "env/venv").exists() and not (root / "data/state/install.state.json").exists()
     print(json.dumps({"offline_pack_launcher": "PASS", "full_setup_blocked": True}))
-    command("engram.cmd", "python", "install", "3.12", "--offline",
-            "--cache-dir", media / "python", "--yes", "--json")
+    from core import python_registry
+
+    install = ("engram.cmd", "python", "install", "3.12", "--offline", "--cache-dir", media / "python", "--yes")
+    # Use the actual public CLI with the managed archive withheld from the copied kit.
+    withheld = runtime.rename(folder / runtime.name)
+    try:
+        failure = command(*install, code=1)
+        assert "MISSING_CACHE" in failure and runtime.name in failure and "--cache-dir" in failure, failure
+        assert not python_registry.registry_path(root).exists() and manifest.read_bytes() == identity
+    finally:
+        withheld.rename(runtime)
+    command(*install, "--json")
+    print(json.dumps({"offline_managed_retry": "PASS", "missing_archive": runtime.name}))
     # Only the original signed inputs are trusted. The draft stays outside the client.
     current = verify_shipped_catalog(root, now=datetime.now(timezone.utc))
     registry = root / "data/state/package-registry.json"
@@ -853,9 +865,11 @@ if __name__ == "__main__":
         parser.add_argument("--candidate", required=True, type=Path)
         parser.add_argument("--sha256", required=True)
         parser.add_argument("--updated", required=True, type=Path)
+        parser.add_argument("--stage-media", type=Path, help="keep the five verified inputs for disconnected setup")
         args = parser.parse_args(sys.argv[2:])
         with TemporaryDirectory(prefix="clean-") as temp:
-            clean_install(Path(temp).resolve(), args.updated, (args.candidate.read_bytes(), args.sha256.lower()))
+            clean_install(Path(temp).resolve(), args.updated, (args.candidate.read_bytes(), args.sha256.lower()),
+                          stage_media=args.stage_media)
         sys.exit(0)
     if sys.argv[1:2] == ["--disconnected"]:
         candidate = None
