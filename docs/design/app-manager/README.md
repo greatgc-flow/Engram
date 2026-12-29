@@ -7,7 +7,7 @@ Use this branch in a disposable Windows x64 Engram folder. Production releases a
 Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. Engram 3.13.2 accepts only the original host for online pack downloads. Keep its signed catalog intact. If the host is unavailable, use matching [local ZIPs](#recover-missing-zips-on-engram-3132) with the installed catalog or wait for a verified replacement distribution. Never edit download URLs by hand.
 
 1. **Save your work.** Close apps and stop background writers. Back up documents, custom tool roots, settings, kit files and application data outside both installations. For databases use a supported export and test restore. Keep secrets and private models local. Check space for both copies.
-2. **Install fresh.** Verify the new distribution, extract it to an empty folder and run its own launcher from that folder. For portable tools follow [Try the pilot](#try-the-pilot). For signed packs use full setup and check `engram pack list`. Do not copy runtime folders, virtual environments, registries or old executables. Leave system installers and manual pip/npm projects under their existing owners.
+2. **Install fresh.** Verify the new distribution, extract it to an empty folder and run its own launcher from that folder. For portable tools follow [Try the pilot](#try-the-pilot). For signed packs use [local pack media](#local-pack-media) or full setup and check `engram pack list`. Do not copy runtime folders, virtual environments, registries or old executables. Leave system installers and manual pip/npm projects under their existing owners.
 3. **Restore only what you need.** Pick tools again or [reuse a selection](#bring-an-existing-selection-into-engram). Preview settings before importing them. Restore data into the new application using its supported procedure. Keep the old copy unchanged. A fresh folder does not automatically inherit pack data.
 4. **Test and switch.** Start from the new folder with old tools and download locations unavailable. Check a real sample, settings after restart and the command paths used by shortcuts or jobs. Switch those references only after the checks pass. If a check fails, stop the new copy and return to the old launcher. Preserve any newer work separately before switching back. Never run both against the same writable data.
 
@@ -86,7 +86,7 @@ For the full rehearsal, omit `-VerifyOnly`. The extended kit runs a separate dis
 powershell.exe -NoProfile -NonInteractive -File .\tools\feasibility\offline_drill.ps1 -RequireDisconnected
 ```
 
-No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, removes the managed runtime and one pack from a temporary copy and truncates the copied Pandoc ZIP. It requires all three problems in one failed check before creating the installation. It restores the files, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. Look for `public_pack_commands` and `offline_conversion` with result `PASS`. The drill supplies a separate temporary launcher for the pack commands. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use the normal setup and the following pack procedure.
+No checkout, Git or preinstalled Python is needed on the test PC. The script verifies the embedded engine before starting it. The drill checks all five inputs, removes the managed runtime and one pack from a temporary copy and truncates the copied Pandoc ZIP. It requires all three problems in one failed check before creating the installation. It restores the files, installs the apps engine, Pandoc and both Lite packs, then moves the copied media away before launch and conversion. Look for `public_pack_commands` and `offline_conversion` with result `PASS`. Require `offline_pack_launcher` as well. The drill runs the same offline setup commands as a fresh user. The temporary installation is discarded. Preserve the exit status, console result and independent network observation locally. For a lasting installation use a separate empty folder and the following pack procedure.
 
 With an existing checkout and Python, use `python -I -B tools\feasibility\windows_pack_recovery.py --offline-media "D:\Review\pack-media"` to exercise just the inner rehearsal.
 
@@ -104,19 +104,33 @@ Use the following commands with this development branch. For 3.13.2 use the prec
 
 Once the independently signed release is available, [stage the five verified inputs](DELIVERY.md#stage-independent-release-media) on the preparation host. The current sequence 3 is ineligible.
 
-For a fresh installation of **both** Lite packs, check the copied media before installing either pack. Start in the reviewed development checkout with full setup available. Use the [media preparation steps](DELIVERY.md#prepare-the-unsigned-transition-offline) for the same revision. ContentFlow requires managed Python 3.12 and AI can share it.
+For a fresh installation of **both** Lite packs, check the copied media before installing either pack. Check the media on the preparation host in the reviewed development checkout. Use the [media preparation steps](DELIVERY.md#prepare-the-unsigned-transition-offline) for the same revision. ContentFlow requires managed Python 3.12 and AI can share it.
 
 ```bat
 python -I -B tools\release\pack_catalog.py check-media --root . --media "D:\Review\pack-media"
 ```
 
-Stop on any error. The check lists missing or damaged files together using paths relative to the kit. Replace each listed file from the reviewed source and repeat the check. Once it passes, run the following command from the intended new Engram folder if managed Python 3.12 is absent.
+Stop on any error. The check lists missing or damaged files together using paths relative to the kit. Replace each listed file from the reviewed source and repeat the check. After verification, use one of these paths on Windows x64.
+
+- **Existing full setup**. Skip the next block. Keep your installation ID and runtime.
+- **New offline apps and packs folder**. Extract the matching portable distribution into an empty folder. From that folder copy the one matching embedded ZIP from the verified kit. Adjust the path and version to the shipped Python declaration. Confirm the apps prompt and stop on any error.
+
+```bat
+if not exist "_sys\data\setup-files" mkdir "_sys\data\setup-files"
+copy /-Y "D:\Review\pack-media\python\python-3.15.3-embed-amd64.zip" "_sys\data\setup-files\"
+.\engram.cmd apps init --offline
+.\engram.cmd apps enable-packs --offline
+```
+
+`engram apps enable-packs --offline` checks the pinned ZIP again, creates a separate pack launcher and records a fresh installation ID. It leaves pip, npm, tools and system setup untouched. Repeating it preserves the ID. Use this folder for `apps`, `python` and `pack`. For a full development environment use another folder. Keep existing installations intact.
+
+For either path, run the following command from the intended Engram folder if managed Python 3.12 is absent.
 
 ```bat
 engram python install 3.12 --offline --cache-dir "D:\Review\pack-media\python" --yes
 ```
 
-With full setup and compatible managed Python already available, the following commands use separately supplied, reviewed ZIPs. The paths refer to [prepared local media](DELIVERY.md#prepare-the-unsigned-transition-offline) for the sequence 3 catalog. Choose only the packs you need. Use the signed catalog shipped with the client and keep the unsigned draft outside the installation.
+With a pack launcher and compatible managed Python available, the following commands use separately supplied, reviewed ZIPs. The paths refer to [prepared local media](DELIVERY.md#prepare-the-unsigned-transition-offline) for the sequence 3 catalog. Choose only the packs you need. Use the signed catalog shipped with the client and keep the unsigned draft outside the installation.
 
 ```bat
 engram pack install contentflow --offline --from "D:\Review\pack-media\releases\contentflow-v0.2.1\contentflow-0.2.1.zip"
@@ -130,7 +144,7 @@ See the [release decision and evidence](DELIVERY.md#reinstall-first-transition).
 
 Start with `engram apps --help`. Help works before setup. On a fresh Windows x64 folder run `engram apps init`. Read the scope and type `y` to prepare only the pinned embedded Python in `_sys/env/apps-python`. It uses the shipped Python declaration, checks the archive SHA-256 and tests the catalog before publishing. No pip packages, other apps, services or shell integration are installed. A full installation already provides a suitable engine and takes precedence.
 
-For disconnected setup place the matching `python-VERSION-embed-amd64.zip` from the shipped `_sys/defaults/runtimes.json` declaration under `_sys/data/setup-files` and use `engram apps init --offline`. If the ZIP is missing, copy it to the path shown and repeat the command. If the checksum differs, move the suspect ZIP aside first. Verify the replacement against the shipped SHA-256 before retrying. No app engine is activated on either failure or when you decline the prompt. This prepares the picker and file installer only. Existing owner commands such as `engram pack` and `engram python` still require full setup. Run plain `engram` separately if you want that tool set.
+For disconnected setup place the matching `python-VERSION-embed-amd64.zip` from the shipped `_sys/defaults/runtimes.json` declaration under `_sys/data/setup-files` and use `engram apps init --offline`. If the ZIP is missing, copy it to the path shown and repeat the command. If the checksum differs, move the suspect ZIP aside first. Verify the replacement against the shipped SHA-256 before retrying. No app engine is activated on either failure or when you decline the prompt. This prepares the picker and file installer only. For a fresh, limited pack installation follow [local pack media](#local-pack-media). For the full development environment run plain `engram` before opting into the limited pack installation.
 
 The following commands preview the catalog and dependencies.
 
