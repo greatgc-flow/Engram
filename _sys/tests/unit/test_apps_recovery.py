@@ -685,3 +685,22 @@ def test_T104_bad_supplied_kit_stops_before_preparation(tmp_path):
                              "--rescue-kit", broken], capture_output=True, timeout=30)
     assert result.returncode and b"rescue ZIP digest" in result.stderr
     assert broken.read_bytes() == b"not the reviewed kit"
+
+
+@pytest.mark.parametrize("damaged", [None, "portakit.py", "catalog.json", "Aegis-4.1.0-ps2.zip"])
+def test_T104_portakit_rescue_uses_engram_mirror(tmp_path, damaged):
+    from tools.feasibility import windows_pack_recovery as drill
+
+    kit = tmp_path / "rescue"
+    drill.stage_portakit(kit)
+    assert {p.name for p in kit.iterdir()} == {"portakit.py", "catalog.json", "Aegis-4.1.0-ps2.zip"}
+    if damaged:
+        (kit / damaged).write_bytes(b"interrupted transfer")
+        with pytest.raises(ValueError, match="PortaKit"):
+            drill.check_portakit(kit)
+        return
+    archive = drill.check_portakit(kit)
+    assert archive.read_bytes() == (ROOT / "packs/aegis" / archive.name).read_bytes()
+    catalog = json.loads((kit / "catalog.json").read_bytes())["tools"]
+    dependent = [t["id"] for t in catalog if "/greatgc-flow/portakit/" in t["url"].lower()]
+    assert dependent == ["aegis"]

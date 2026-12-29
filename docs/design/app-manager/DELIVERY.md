@@ -200,6 +200,20 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 | PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
+### Source decisions on December 29
+
+Review only dependencies of the source under consideration. Keep 99/104 (95.19/100) until actual field evidence changes the [acceptance matrix](acceptance.csv). Do not require unrelated feature work or a release of another source to preserve history. Check the latest ref and record comparison again before a decision.
+
+| Source | Decision | Remaining work for that source |
+|---|---|---|
+| ContentFlow | HOLD | Both signed URLs in 3.13.2 still target the original. Deliver the compatible signed replacement and prove clean installation. Verify rescue access for supported clients. |
+| PortaKit | HOLD | The one self-hosted tool in the snapshot is Aegis. Use the [local archive route](README.md#recover-aegis-with-the-original-portakit-installer). Identify affected shortcuts, plugins, jobs and installations, or obtain the owner's confirmation of none. Reconcile actual users of issues 25, 27 and 36. |
+| Operator-owned source | HOLD | Verify a separate durable recovery copy and account for actual callers and unique inputs privately. A Git restore alone cannot establish application or data recovery. |
+
+Keep T099 and T101 open for their respective field checks. An unrelated disconnected install or model migration need not delay a source that has no such dependency. Document the scope and communicate the replacement before any separate owner action.
+
+[Windows at 8f8ba550](https://github.com/greatgc-flow/Engram/actions/runs/52452185931) passed 3,370 tests with four skips, four warnings and 173 subtests. The [provider proof](https://github.com/greatgc-flow/Engram/actions/runs/52452185952) passed. The Engram-hosted Aegis archive matched the original pin and all seven files are available for offline recovery. The Windows pilot checks damaged media, a fresh install, the receipt, every installed byte and library version with the network disabled. See [PR 199](https://github.com/greatgc-flow/Engram/pull/199) for results.
+
 ### December 29 release review
 
 The [c74f317 offline job](https://github.com/greatgc-flow/Engram/actions/runs/52451552232/job/162258645061) compared the same 139-file pilot against the kit in both Windows guests. Both Lite commands, detached conversion, wheel replay and both 3.13.2 rescue orders passed. The [provider proof](https://github.com/greatgc-flow/Engram/actions/runs/52451552223) passed. For later results use [PR 199](https://github.com/greatgc-flow/Engram/pull/199).
@@ -223,7 +237,7 @@ python -m pytest -q _sys/tests/unit/test_apps*.py _sys/tests/unit/test_pack*.py 
 (cd packs/contentflow && PYTHONPATH=.:.. python -m pytest -q tests -p no:cacheprovider)
 ```
 
-The first suite passed 443 with 33 skips and the second passed 126 with two skips on CPython 3.12.16. Both reported one third-party pytest deprecation warning. Run the additional cmd.exe bootstrap declarations on Windows.
+The first suite passed 447 with 33 skips and the second passed 126 with two skips on CPython 3.12.16. Both reported one third-party pytest deprecation warning. Run the additional cmd.exe bootstrap declarations on Windows.
 
 [Windows CI at 5e14ab5](https://github.com/greatgc-flow/Engram/actions/runs/52423633233) passed 3,353 tests with four skips, four warnings and 173 passing subtests. The restored AI Lite wheel and the native CPU probe generated local responses using a public model. Both exports passed the private inference checker on one Linux host. A different model digest failed. This does not establish private cross-host recovery. The [disconnected run](https://github.com/greatgc-flow/Engram/actions/runs/52431275849/job/162191106018) verified the pilot ZIP in both guests. The extraction digest matched the staged bytes, both Lite commands ran and the offline conversion passed.
 

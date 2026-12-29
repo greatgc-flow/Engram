@@ -159,6 +159,68 @@ def stage_legacy_rescue(inputs, *, rescue_kit=None):
     return inputs
 
 
+_PORTAKIT_FILES = {
+    "portakit.py": "f5e794adf9c6dc287ed5141904fedce905e07c45ac9bc82cf49597e7c0cdc0a2",
+    "catalog.json": "6fb10a26e12622771e2411397b191d3440216f661590a7618f28c536e851c3d8",
+}
+
+
+def check_portakit(kit):
+    """Bind the original offline installer to the reviewed Engram mirror."""
+    for name, expected in _PORTAKIT_FILES.items():
+        if sha256((kit / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("PortaKit installer or catalog changed")
+    tools = json.loads((kit / "catalog.json").read_bytes())["tools"]
+    old = next(t for t in tools if t["id"] == "aegis")
+    current = apps_catalog.read(SYSTEM / "defaults/apps.json")["records"]
+    mirror = next(t for t in current if t["id"] == "aegis")
+    archive = kit / Path(old["url"]).name
+    if (mirror["pin"] != old["version"] or mirror["integrity"] != "sha256:" + old["sha256"]
+            or not mirror["origin"].startswith("https://raw.githubusercontent.com/greatgc-flow/Engram/")
+            or Path(mirror["origin"]).name != archive.name
+            or sha256(archive.read_bytes()).hexdigest() != old["sha256"]):
+        raise ValueError("PortaKit and Engram must agree on the exact Aegis archive")
+    return archive
+
+
+def stage_portakit(kit):
+    kit.mkdir()
+    with ZipFile(ROOT / "packs/recovery/portakit.zip") as snapshot:
+        for name in _PORTAKIT_FILES:
+            (kit / name).write_bytes(snapshot.read(name))
+    shutil.copyfile(ROOT / "packs/aegis/Aegis-4.1.0-ps2.zip", kit / "Aegis-4.1.0-ps2.zip")
+    check_portakit(kit)
+
+
+def rehearse_portakit(folder, kit):
+    """Use a clean root, no original download, and no interactive desktop actions."""
+    archive = check_portakit(kit)
+    target = folder / "new portable"
+    local = folder / archive.name
+    cmd = [sys.executable, "-I", "-B", kit / "portakit.py", "--archive", local,
+           "install", "aegis", "--root", target]
+    local.write_bytes(archive.read_bytes()[:-1])
+    failed = subprocess.run(cmd, cwd=folder, capture_output=True, timeout=60)
+    assert failed.returncode == 3 and b"SHA256 mismatch" in failed.stderr, failed
+    state = target / ".portakit-state.json"
+    assert not state.exists() and not (target / "aegis").exists()
+    shutil.copyfile(archive, local)
+    subprocess.run(cmd, cwd=folder, check=True, timeout=60)
+    local.rename(folder / "detached.zip")
+    receipt = json.loads(state.read_bytes())["aegis"]
+    assert receipt["sha256"] == sha256(archive.read_bytes()).hexdigest()
+    installed = target / "aegis"
+    with ZipFile(archive) as package:
+        for name in package.namelist():
+            assert (installed / Path(name).name).read_bytes() == package.read(name)
+    probe = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-Command", ". .\\Aegis.ps1 -Action Library; Get-AegisVersion"],
+                           cwd=installed, capture_output=True, check=True, timeout=60)
+    assert probe.stdout.strip().decode("ascii") == receipt["version"]
+    print(json.dumps({"portakit_offline_rescue": "PASS", "aegis": receipt["version"],
+                      "damaged_archive_blocked": True, "library_loaded": True}))
+
+
 def check_partial_rescue(registry, marker, original, *, installed):
     """Check the existing pack and the expected activation boundary in the disposable client."""
     entries = json.loads(registry.read_bytes())["entries"]
@@ -661,6 +723,7 @@ def standalone_drill(folder, media, *, disconnected=False, candidate=None, rescu
         if rescue:
             candidate = build_fresh_candidate(folder)
             stage_legacy_rescue(extracted / "legacy", rescue_kit=rescue_kit)
+            stage_portakit(extracted / "portakit")
         payload, digest = verify_candidate(candidate)
         with (extracted / "candidate.zip").open("xb") as stream:
             stream.write(payload)
@@ -911,6 +974,8 @@ if __name__ == "__main__":
         if args.candidate_sha256:
             candidate = check_offline_candidate(
                 SYSTEM, ((ROOT / "candidate.zip").read_bytes(), args.candidate_sha256.lower()), pilot=rescue)
+        if rescue:
+            check_portakit(ROOT / "portakit")
         extended = rescue or inputs.exists()
         if extended:
             bootstrap_pip.verify_offline(inputs)
@@ -928,6 +993,8 @@ if __name__ == "__main__":
             with TemporaryDirectory(prefix="wh-") as temp:
                 rehearse_bootstrap(Path(temp).resolve(), media, inputs)
         if rescue:
+            with TemporaryDirectory(prefix="pk-") as temp:
+                rehearse_portakit(Path(temp).resolve(), ROOT / "portakit")
             with TemporaryDirectory(prefix="rescue-") as temp:
                 rehearse_legacy_rescue(Path(temp).resolve(), media / "python", ROOT / "legacy", disconnected=True)
         sys.exit(0)

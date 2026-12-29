@@ -19,6 +19,22 @@ Point callers at the stable launcher, for example `"D:\Engram New\engram.cmd" ap
 
 If launch fails, pause the job, save new edits outside both roots and close all writers. Verify the saved copy. Restore the prior caller targets with their own data, then check the previous launcher on a copy. Keep the new edits and the failed installation for reconciliation. Do not open a newer database with an older program without a compatible export.
 
+### Recover Aegis with the original PortaKit installer
+
+The PortaKit snapshot at 3597bbc2 can install Aegis from a local archive. Save the [Engram copy](https://raw.githubusercontent.com/greatgc-flow/Engram/2df999bd95ceb51be400212e7624a6b80fa861e1/packs/aegis/Aegis-4.1.0-ps2.zip) without extracting it. In Command Prompt, from the folder containing the matching `portakit.py` and `catalog.json`, check the file.
+
+```bat
+certutil -hashfile "D:\Review\Aegis-4.1.0-ps2.zip" SHA256
+```
+
+Continue only if the digest is `26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc`. Use Python 3.11 or later and a new, empty destination.
+
+```bat
+python -I -B portakit.py --archive "D:\Review\Aegis-4.1.0-ps2.zip" install aegis --root "D:\New Portable"
+```
+
+Disconnect the media. Check `aegis\Start-Aegis.cmd` on the intended desktop before changing a shortcut. Preserve existing profiles and data separately. The isolated CI check loads the library without moving windows.
+
 ### Recover missing ZIPs on Engram 3.13.2
 
 Use this pilot route for **absent** Lite packs on a working Engram 3.13.2 installation with managed Python 3.12. Keep installed packs and user data intact. The kit does not install Python or replace Engram.
