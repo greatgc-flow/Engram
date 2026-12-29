@@ -1,10 +1,10 @@
 # App Manager pilot
 
-Use this branch in a disposable Windows x64 Engram folder. Production releases and retirement of source repositories are on hold. Track Windows host qualification in [draft PR 199](https://github.com/greatgc-flow/Engram/pull/199). The design score measures preparation for TDD only.
+Use this branch in a disposable Windows x64 Engram folder. See [source recovery decisions](DELIVERY.md#source-decisions-on-december-29). Production releases and repository actions still need separate approval. Track Windows host qualification in [draft PR 199](https://github.com/greatgc-flow/Engram/pull/199). The design score measures preparation for TDD only.
 
 ## Moving from a standalone installation
 
-Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. Engram 3.13.2 accepts only the original host for online pack downloads. Keep its signed catalog intact. If the host is unavailable, use the [Engram mirror](#get-the-3132-packs-without-a-local-kit) or matching [local ZIPs](#recover-missing-zips-on-engram-3132) with the installed catalog or wait for a verified replacement distribution. Never edit download URLs by hand.
+Proposed default for the first integrated release. Use a separate empty folder and keep the original installation intact. Today this is a disposable pilot only. **For 3.13.2, use manual ZIP installation for missing Lite packs.** A plain `pack install` without `--from` still contacts ContentFlow and will fail if the original assets disappear. Keep installed packs intact. Use the [Engram mirror](#get-the-3132-packs-without-a-local-kit) or matching [local ZIPs](#recover-missing-zips-on-engram-3132). Never edit the signed catalog, trust files or URLs.
 
 1. **Save your work.** Close apps and stop background writers. Back up documents, custom tool roots, settings, kit files and application data outside both installations. For databases use a supported export and test restore. Keep secrets and private models local. Check space for both copies.
 2. **Install fresh.** Verify the new distribution, extract it to an empty folder and run its own launcher from that folder. For portable tools follow [Try the pilot](#try-the-pilot). For signed packs use [local pack media](#local-pack-media) or full setup and check `engram pack list`. Do not copy runtime folders, virtual environments, registries or old executables. Leave system installers and manual pip/npm projects under their existing owners.
@@ -48,7 +48,7 @@ Disconnect the media. Check `aegis\Start-Aegis.cmd` on the intended desktop befo
 
 ### Get the 3.13.2 packs without a local kit
 
-If the original host is unavailable and you have no local pack ZIP, download the [pinned Engram archive](https://raw.githubusercontent.com/greatgc-flow/Engram/6340c7ba536a1854c27f138aa8050e37cd87fc0d/packs/recovery/releases.zip) on a connected computer. No checkout, builder or signing key is needed. The download is a public recovery copy. Keep the installed client's signed catalog and trust files unchanged.
+For an installed 3.13.2 client with managed Python 3.12 and no local pack ZIP, download the [pinned Engram archive](https://raw.githubusercontent.com/greatgc-flow/Engram/6340c7ba536a1854c27f138aa8050e37cd87fc0d/packs/recovery/releases.zip) on a connected computer. No checkout, builder or signing key is needed. The download is a public recovery copy. Keep the installed client's signed catalog and trust files unchanged.
 
 In PowerShell, choose a new folder outside Engram. Run the block together. Stop on any error.
 
@@ -65,7 +65,7 @@ if ($LASTEXITCODE -ne 0 -or (Get-FileHash $zip -Algorithm SHA256 -ErrorAction St
 Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $folder 'releases') -ErrorAction Stop
 ```
 
-If using another PC, copy the folder there and compare the outer digest again. Leave the pack ZIPs intact. This route already creates the `releases` folder and has no kit README. Continue at **Switch to the installed 3.13.2 folder** below. Use only ContentFlow 0.2.1 and AI 0.1.0 with the original sequence 3 catalog. Ignore older releases.
+The verified public backup also contains the same `releases.zip`. If transferring the ZIP to another computer, verify the digest again there before extracting it into the new `releases` folder. Leave the pack ZIPs intact. This route already creates the `releases` folder and has no kit README. Continue at **Switch to the installed 3.13.2 folder** below. Use only ContentFlow 0.2.1 and AI 0.1.0 with the original sequence 3 catalog. Ignore older releases.
 
 ### Recover missing ZIPs on Engram 3.13.2
 
@@ -412,7 +412,7 @@ The read-only comparison checks receipt versions, destinations and archive diges
 
 | Snapshot | Recovery evidence | Remaining dependency |
 |---|---|---|
-| ContentFlow | 213 files, 64 exact and four adapted active mappings at intake, plus 145 archived originals. All 20 release files matched. The four wheel probes passed. | Existing clients still use the signed upstream URLs. Prove independent reinstall or the compatible bridge before retirement. |
+| ContentFlow | 213 files, 64 exact and four adapted active mappings at intake, plus 145 archived originals. All 20 release files matched. The four wheel probes passed. | Manual ZIP recovery is verified for 3.13.2. Automatic downloads still need an independent signed distribution. |
 | PortaKit | 206 files including the full Aegis builder, 7-file runtime ZIP, legacy workflows, tests and research. The restored builder verified the original ZIP. | Complete functional adoption and confirm plugin and settings parity. |
 | Local operator inputs | `engram apps list --overlay PATH/stack.toml` projects a schema-1 service, primary/light model roles and manual framework requirements without exporting endpoints or credentials. Use the same overlay for plans. | Guide only. Keep private sources, history, models and locks separate. Check Node minimum, interpreter distribution and reviewed dependencies manually. |
 

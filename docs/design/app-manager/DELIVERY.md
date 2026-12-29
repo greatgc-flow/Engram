@@ -202,13 +202,17 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 
 ### Source decisions on December 29
 
+This decision covers source preservation and recovery for a single operator with no reported jobs that directly call the originals. The operator accepts manual ZIP installation only for missing 3.13.2 packs. Loss of the original host will break automatic 3.13.2 pack downloads. Reopen this decision if another caller, an automated install requirement or a new source revision appears. Archive, deletion and publication still require separate approval.
+
 Review only dependencies of the source under consideration. Keep 99/104 (95.19/100) until actual field evidence changes the [acceptance matrix](acceptance.csv). Do not require unrelated feature work or a release of another source to preserve history. Check the latest ref and record comparison again before a decision.
 
 | Source | Decision | Remaining work for that source |
 |---|---|---|
-| ContentFlow | HOLD | Both signed URLs in 3.13.2 still target the original. Deliver the compatible signed replacement and prove clean installation. The [manual mirror](README.md#get-the-3132-packs-without-a-local-kit) covers missing ZIPs. Confirm deployed caller coverage separately. |
+| ContentFlow | Source recovery ready for the reviewed scope | Retain the independent backup and [manual ZIP instructions](README.md#get-the-3132-packs-without-a-local-kit). The existing signed URLs remain unchanged. |
 | PortaKit | Source recovery ready for the reviewed scope | No reported direct downstream jobs. Retain the independent backup, [local archive route](README.md#recover-aegis-with-the-original-portakit-installer) and [issue dispositions](#portakit-selection-and-issue-review-on-2026-12-19). Recheck for changes before owner action. |
-| Operator-owned source | HOLD | Verify a separate durable recovery copy and account for actual callers and unique inputs privately. A Git restore alone cannot establish application or data recovery. |
+| Operator-owned source | Assessed separately | Keep the decision, source, history and recovery evidence private. A Git restore alone cannot establish application or data recovery. |
+
+ContentFlow 01bd1395 restored 132 commits and all 23 advertised refs including 18 PR heads. All 20 assets across four releases matched. The [isolated 3.13.2 rehearsal](https://github.com/greatgc-flow/Engram/actions/runs/52533440634/job/162532523345) used the Engram copy with no original download or prior rescue ZIP. Both orders passed. Keep the complete public export with its external digest, including the release archive, Git bundles and hosting records. Recheck all 174 refs and any updated discussions before acting. Earlier HOLD entries below document previous decisions.
 
 PortaKit 3597bbc2 restored 966 commits and all 151 advertised refs including 141 PR heads. The public kit preserves five issues, 116 comments, twelve submitted reviews and the MIT license. Issues 25, 27 and 36 remain open with 34, 20 and 10 comments. No standalone assets were attached to v0.3.0. The [delivered tag ZIP](https://github.com/greatgc-flow/portakit/archive/refs/tags/v0.3.0.zip) matched all 158 paths and file bodies recovered from the bundle. Compare extracted contents because ZIP container metadata may differ. All 19 released tool records remain unchanged in the snapshot. No released tool or plugin URL requires the source repository.
 
@@ -222,13 +226,13 @@ Keep T099 and T101 open for their respective field checks. An unrelated disconne
 
 The [9b930b3 Windows drill](https://github.com/greatgc-flow/Engram/actions/runs/52532652495/job/162529825719) fetched the pinned archive before isolation. With the network disabled and empty caches, each attempted original download failed cleanly. The surviving command ran in both partial states. After a truncated second ZIP was rejected, both installation orders succeeded and the commands ran after detachment. The signed policy stayed unchanged. The drill uses Python for extraction. The PowerShell example below the [download link](README.md#get-the-3132-packs-without-a-local-kit) is a manual alternative.
 
-Rechecked 225 Windows package rows. All 28 outside the provider matched. Among the previous 197 provider pins, 178 matched, eleven had newer candidates and eight OpenTelemetry stable replacements remain NOT_RUN. Resolving those eleven lower bounds against the other fixed pins retained all 197 names and advanced only FastAPI from 0.170.1 to 0.170.2. Its wheel and the unchanged fastavro 1.15.0 CPython 3.14 x64 wheel matched the non-yanked PyPI hashes and passed offline hash replay. See [PR 199](https://github.com/greatgc-flow/Engram/pull/199) for native validation of the refreshed lock.
+Rechecked 225 Windows package rows. All 28 outside the provider matched. Among the previous 197 provider pins, 178 matched, eleven had newer candidates and eight OpenTelemetry stable replacements remain NOT_RUN. Resolving those eleven lower bounds against the other fixed pins retained all 197 names and advanced only FastAPI from 0.170.1 to 0.170.2. Its wheel and the unchanged fastavro 1.15.0 CPython 3.14 x64 wheel matched the non-yanked PyPI hashes and passed offline hash replay. The [refreshed Windows proof](https://github.com/greatgc-flow/Engram/actions/runs/52533440593/job/162532523044) passed with 197 wheels, pip check and a fresh PostgreSQL and pgvector restore.
 
 The [pinned Engram download](README.md#get-the-3132-packs-without-a-local-kit) matched the public recovery kit's releases.zip and the reviewed checkout byte for byte. The outer SHA-256 is `e36457d0793c7fc0966b9b42f50f805317475d96af03ef73fb0641a5b120fa16`. The ordinary 3.13.2 reader still verifies each selected ZIP against sequence 3. An empty-cache recipient can use this route without relying on the original source or preparing a kit from Git.
 
 For the default disconnected drill require `rescue_kit` equal to `Engram mirror` in the preparation log. The host downloads the pinned archive to a fresh directory. The guest checks it again and opens it only after the original online install fails. Require both retained launch checks, both damaged second ZIP rejections, unchanged policy and both launches after media removal. The ordinary Windows job still exercises the generated kit. Explicit `--rescue-kit` exercises the received file separately. See [PR 199](https://github.com/greatgc-flow/Engram/pull/199) for results.
 
-This manual path does not change the default signed download URLs. It cannot qualify T097–T099 or complete the deployed support review for T104. Keep the original repository available.
+Only the source recovery decision uses this reduced support scope. The broader release checks T097–T099, private cross-host check T101 and full client transition T104 remain NOT_RUN. Neither the manual path nor the readiness decision changes the signed download URLs.
 
 ### December 29 release review
 
