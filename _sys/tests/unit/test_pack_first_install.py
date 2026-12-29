@@ -574,11 +574,12 @@ def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_relea
     _assert_shim_version(pack.shim, "1.2.3", update_root.parent)
 
 
+# Moving and copying both build a real Windows pack venv before and after relocation.
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize("recovery", [
     pytest.param(None, id="move"),
-    # Both copy paths reinstall a real venv after recovery and verify the original tree.
-    pytest.param("resume", id="copy-resume", marks=pytest.mark.timeout(120)),
-    pytest.param("rollback", id="copy-rollback", marks=pytest.mark.timeout(120)),
+    pytest.param("resume", id="copy-resume"),
+    pytest.param("rollback", id="copy-rollback"),
 ])
 def test_relocate_rebuilds_pack_venv_offline(update_root, make_release, provision, monkeypatch, recovery, capsys):
     pack = make_release()
