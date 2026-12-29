@@ -1,6 +1,6 @@
 # Execution sequence and migration decision
 
-**Pilot in progress. HOLD for publication, archive or deletion.** See the [implementation and remaining gates](README.md#traceability). The target quality score covers design readiness only.
+**Pilot in progress. No publication, archive or deletion authorized.** See [current source decisions](#source-decisions-on-december-29). See the [implementation and remaining gates](README.md#traceability). The target quality score covers design readiness only.
 
 ## 1. Work order
 
@@ -207,8 +207,12 @@ Review only dependencies of the source under consideration. Keep 99/104 (95.19/1
 | Source | Decision | Remaining work for that source |
 |---|---|---|
 | ContentFlow | HOLD | Both signed URLs in 3.13.2 still target the original. Deliver the compatible signed replacement and prove clean installation. Verify rescue access for supported clients. |
-| PortaKit | HOLD | The one self-hosted tool in the snapshot is Aegis. Use the [local archive route](README.md#recover-aegis-with-the-original-portakit-installer). Identify affected shortcuts, plugins, jobs and installations, or obtain the owner's confirmation of none. Reconcile actual users of issues 25, 27 and 36. |
+| PortaKit | Source recovery ready for the reviewed scope | No reported direct downstream jobs. Retain the independent backup, [local archive route](README.md#recover-aegis-with-the-original-portakit-installer) and [issue dispositions](#portakit-selection-and-issue-review-on-2026-12-19). Recheck for changes before owner action. |
 | Operator-owned source | HOLD | Verify a separate durable recovery copy and account for actual callers and unique inputs privately. A Git restore alone cannot establish application or data recovery. |
+
+PortaKit 3597bbc2 restored 966 commits and all 151 advertised refs including 141 PR heads. The public kit preserves five issues, 116 comments, twelve submitted reviews and the MIT license. Issues 25, 27 and 36 remain open with 34, 20 and 10 comments. No standalone assets were attached to v0.3.0. The [delivered tag ZIP](https://github.com/greatgc-flow/portakit/archive/refs/tags/v0.3.0.zip) matched all 158 paths and file bodies recovered from the bundle. Compare extracted contents because ZIP container metadata may differ. All 19 released tool records remain unchanged in the snapshot. No released tool or plugin URL requires the source repository.
+
+Only the later snapshot adds Aegis. Its SHA-256 matched the live Engram mirror, the recovered source and both catalogs. The [isolated Windows run](https://github.com/greatgc-flow/Engram/actions/runs/52457713312/job/162278864961) blocked a damaged ZIP, installed all seven verified files through the original client, detached the supplied copy and loaded version 4.1.0-ps2. Both 3.13.2 rescue orders and the missing Python retry passed. The [native provider](https://github.com/greatgc-flow/Engram/actions/runs/52457713307) passed with fastavro 1.15.0. Source recovery readiness does not certify interactive desktop behavior, a released Engram replacement, a complete T104 packet or authorization to retire a repository.
 
 Keep T099 and T101 open for their respective field checks. An unrelated disconnected install or model migration need not delay a source that has no such dependency. Document the scope and communicate the replacement before any separate owner action.
 

@@ -21,6 +21,17 @@ If launch fails, pause the job, save new edits outside both roots and close all 
 
 ### Recover Aegis with the original PortaKit installer
 
+To recover original sources without GitHub, verify the external recovery ZIP digest in the [delivery record](DELIVERY.md#december-29-release-review). Extract the public kit to a fresh directory and run the following there with Git and Python 3.11 or later. Stop on any error. Choose new destinations. Run only the archive command for the version you need.
+
+```bat
+python -I -B verify.py
+git clone --mirror portakit.bundle portakit-restored.git
+git -C portakit-restored.git archive --format=zip --prefix=portakit-0.3.0/ -o ../portakit-0.3.0.zip v0.3.0
+git -C portakit-restored.git archive --format=zip --prefix=portakit-3597bbc2/ -o ../portakit-3597bbc2.zip 3597bbc21ff354253712fcf4f8d6d70754400873
+```
+
+The released v0.3.0 catalog has 19 tools and does not include Aegis. The later snapshot includes the installer, catalog and the Aegis ZIP under `assets\aegis`. Keep settings, saved toolsets, plugins and any live installation separate.
+
 The PortaKit snapshot at 3597bbc2 can install Aegis from a local archive. Save the [Engram copy](https://raw.githubusercontent.com/greatgc-flow/Engram/2df999bd95ceb51be400212e7624a6b80fa861e1/packs/aegis/Aegis-4.1.0-ps2.zip) without extracting it. In Command Prompt, from the folder containing the matching `portakit.py` and `catalog.json`, check the file.
 
 ```bat
