@@ -735,17 +735,16 @@ def test_rollback_restores_directory_names_and_file_bytes(tmp_path, source):
 
 
 def test_continuity_workflow_selects_equal_stable_release():
-    import yaml
-
-    workflow = yaml.safe_load(
-        (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_bytes()
-    )
-    steps = workflow["jobs"]["upgrade-gate"]["steps"]
-    selector = next(step for step in steps if step.get("id") == "continuity-baseline")
-    assert "releases?per_page=100" in selector["run"]
-    assert "--paginate" in selector["run"]
-    assert "select-baseline" in selector["run"]
-    assert "sameVersionTag" not in selector["run"]
+    workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    selector = re.search(
+        r"(?ms)^      - name: Select and download the latest published stable portable baseline\n(.*?)(?=^      - |\Z)",
+        workflow,
+    ).group(1)
+    assert re.search(r"(?m)^        id: continuity-baseline$", selector)
+    assert "releases?per_page=100" in selector
+    assert "--paginate" in selector
+    assert "select-baseline" in selector
+    assert "sameVersionTag" not in selector
 
     release = {"tag_name": "v7.2.3", "draft": False, "prerelease": False,
                "published_at": "2026-01-03T00:00:00Z"}
@@ -757,16 +756,17 @@ def test_continuity_workflow_selects_equal_stable_release():
 
 
 def test_continuity_workflow_baseline_requires_gate_success():
-    import yaml
-
-    workflow = yaml.safe_load(
-        (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_bytes()
-    )
-    steps = workflow["jobs"]["upgrade-gate"]["steps"]
-    selector = next(step for step in steps if step.get("id") == "continuity-baseline")
-    receipt = next(step for step in steps if step.get("name") == "Ensure continuity receipt on failure")
-    assert selector["if"] == "${{ success() && github.ref_type != 'tag' }}"
-    assert receipt["if"] == "always() && github.ref_type != 'tag'"
+    workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    selector = re.search(
+        r"(?ms)^      - name: Select and download the latest published stable portable baseline\n(.*?)(?=^      - |\Z)",
+        workflow,
+    ).group(1)
+    receipt = re.search(
+        r"(?ms)^      - name: Ensure continuity receipt on failure\n(.*?)(?=^      - |\Z)",
+        workflow,
+    ).group(1)
+    assert re.search(r"(?m)^        if: \$\{\{ success\(\) && github\.ref_type != 'tag' \}\}$", selector)
+    assert re.search(r"(?m)^        if: always\(\) && github\.ref_type != 'tag'$", receipt)
 
 
 def test_continuity_baseline_ignores_noncanonical_tags():

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class WorkflowAttestationScope(unittest.TestCase):
-    def test_promotion_attestation_is_release_ref_only(self):
+    def test_promotion_attestation_skips_only_manual_non_release_refs(self):
         workflow = (ROOT / '.github/workflows/sandbox-gate.yml').read_text(encoding='utf-8')
         promotion = re.search(r'^  promotion:\n(.*?)(?=^  \w[\w-]*:|\Z)', workflow, re.M | re.S).group(1)
         attestation = re.search(
@@ -21,10 +21,8 @@ class WorkflowAttestationScope(unittest.TestCase):
             r'      - name: Publish verified tag assets\n(.*?)(?=      - |\Z)', promotion, re.S
         ).group(1)
         self.assertRegex(publish, r"(?m)^        if: startsWith\(github\.ref, 'refs/tags/v'\)$")
-        # If publish can run, the ref starts with refs/tags/v and therefore
-        # also starts with refs/tags/. That makes the attestation condition's
-        # second clause true for every event, including workflow_dispatch.
-        self.assertIn("startsWith(github.ref, 'refs/tags/')", attestation)
+        self.assertEqual(len(re.findall(r'(?m)^        if:', attestation)), 1)
+        self.assertNotRegex(attestation, r'continue-on-error:')
 
 
 if __name__ == '__main__':

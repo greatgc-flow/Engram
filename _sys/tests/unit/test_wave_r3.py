@@ -23,6 +23,7 @@ class WaveR3(unittest.TestCase):
         self.assertRegex(step.group(1), r'uses: actions/attest-build-provenance@[0-9a-f]{40} # v4\.2\.2')
         self.assertIn('subject-path: release/assets/*.zip', step.group(1))
         self.assertRegex(step.group(1), r"(?m)^        if: github\.event_name != 'workflow_dispatch' \|\| startsWith\(github\.ref, 'refs/tags/'\) \|\| github\.ref == format\('refs/heads/\{0\}', github\.event\.repository\.default_branch\)$")
+        self.assertEqual(len(re.findall(r'(?m)^        if:', step.group(1))), 1)
         self.assertNotRegex(step.group(1), r'continue-on-error:')
         self.assertLess(promotion.index('Verify before promotion or publish'), step.start())
         self.assertLess(step.start(), promotion.index('Publish verified tag assets'))

@@ -216,11 +216,11 @@ The score stays 99/104 (95.19). T097, T098, T099, T101 and T104 stay NOT_RUN and
 
 The updater accepts only a strictly newer release, and the gate skipped the case where the checked-in version equalled the latest release. No test covered the step from that latest release to this branch.
 The gate now uses the latest published release as baseline and a CI-built candidate with a test-only higher version. It checks a seeded installation, continuity assertions and exact-tree rollback.
-A manual run on a ref that is neither a tag nor the default branch is a rehearsal and writes no attestation; every other event retains attestation.
+A manual run on a ref that is neither a tag nor the default branch is a rehearsal and writes no attestation; every other run retains attestation.
 The defect test first failed because rollback left a candidate-only empty directory. The checkout helper now removes directories created by the update, deepest first, only when empty.
 An update starting from the installed release still rolls back through that release's own helper. Its remaining empty directories are listed in the receipt; every other tree difference fails.
 The local offline suite passed: 45 tests. The score remains 99/104; `acceptance.csv` is unchanged.
-Hosted run: NOT RUN at the time of this commit.
+The first hosted run failed in the unit tests on a module that the CI environment does not have (2 failed, 3,393 passed); the tests no longer need it; the hosted gate result follows with the next record.
 
 ### Source check on December 30
 
