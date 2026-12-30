@@ -140,18 +140,19 @@ param($Helper, $PlanPath)
 $global:payload = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
 function Copy-Item {
     param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
-    $source = if ($LiteralPath) { $LiteralPath } else { $Path }
-    if ([string]$source -like "$($global:payload.backup_dir)*") {
-        $status = (Get-Content $global:payload.journal_path -Raw | ConvertFrom-Json).status
+    [string]$source = if ($LiteralPath) { $LiteralPath } else { $Path }
+    if ($source.StartsWith($global:payload.backup_dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        $status = (Get-Content -LiteralPath $global:payload.journal_path -Raw | ConvertFrom-Json).status
         if ($status -ne 'ROLLBACK_IN_PROGRESS') { throw 'undo journal not in progress' }
-        Set-Content ($global:payload.journal_path + '.undo') $status
+        Set-Content -LiteralPath ($global:payload.journal_path + '.undo') $status -ErrorAction Stop
     }
     if ($LiteralPath) {
-        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force -Recurse:$Recurse
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
     } else {
-        Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse
+        Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
     }
-    if ([string]$source -like "$($global:payload.staged_dir)*") {
+    if ($source.StartsWith($global:payload.staged_dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        Set-Content -LiteralPath ($global:payload.journal_path + '.replaced') 'INJECTED_AFTER_REPLACEMENT' -ErrorAction Stop
         throw 'deterministic failure after replacement'
     }
 }
@@ -239,7 +240,7 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
         if continuity and isinstance(journal.get("reason"), str):
             detail += "\n" + journal["reason"]
         raise RuntimeError(detail)
-    if expected == "FAILED_ROLLED_BACK":
+    if expected == "FAILED_ROLLED_BACK" and not continuity:
         if Path(str(journal_path) + ".undo").read_text(encoding="utf-8-sig").strip() != "ROLLBACK_IN_PROGRESS":
             raise RuntimeError("rollback did not expose in-progress journal")
     if continuity:
@@ -810,10 +811,15 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
     if helper is None:
         raise ValueError("released helper absent from the update inventory")
     if terminal == "FAILED_ROLLED_BACK":
-        undo = scratch / "journal.json.undo"
-        if undo.read_text(encoding="utf-8-sig").strip() != "ROLLBACK_IN_PROGRESS":
-            raise ValueError("released helper undo marker differs")
-        expected[undo.name] = actual[undo.name]
+        markers = (
+            ("journal.json.replaced", "INJECTED_AFTER_REPLACEMENT",
+             "rollback did not reach the injected replacement failure"),
+            ("journal.json.undo", "ROLLBACK_IN_PROGRESS", "released helper undo marker differs"),
+        )
+        for name, status, error in markers:
+            if actual.get(name) is None or (scratch / name).read_text(encoding="utf-8-sig").strip() != status:
+                raise ValueError(error)
+            expected[name] = actual[name]
     dirs = inventory_directories(expected) | {"staged", "backup"}
     verify_inventory(expected | dict.fromkeys(dirs), actual, label="update scratch")
     for name, digest in expected.items():
@@ -898,12 +904,45 @@ def stage_continuity(base: Path, baseline_zip: Path, tag: str, baseline_sha: str
 _ABSOLUTE_PATH = r"(?:file:/+|[A-Za-z]:[\\/]|\\\\|(?<![\w:/])/(?![\s/]))"
 _QUOTED_PATH = re.compile(rf"""(?P<quote>["']){_ABSOLUTE_PATH}.*?(?P=quote)""", re.IGNORECASE)
 _BARE_PATH = re.compile(rf"""(?<![\w:/]){_ABSOLUTE_PATH}[^"'\r\n]*""", re.IGNORECASE)
-_DOWNLOAD_FAILURE = re.compile(
-    r"download failed|failed to download|urlopen error|(?:http error|http status) [45]\d\d|"
-    r"curl: \(\d+\)|connection (?:refused|reset|timed out)|temporary failure in name resolution|"
-    r"could not resolve host|could not fetch url",
+_TRANSFER_ERROR = re.compile(
+    r"(?:http error|http status) [45]\d\d|getaddrinfo failed|"
+    r"connection (?:refused|reset|timed out|broken)|temporary failure in name resolution|"
+    r"could not resolve host|could not fetch url|(?:connect|read)timeout|certificate verify failed",
     re.IGNORECASE,
 )
+_PIP_COMMAND = re.compile(r"-m['\"]?,?\s+['\"]?pip['\"]?,?\s+['\"]?install\b")
+_PYTHON_EXCEPTION = re.compile(r"^(?:[\w.]*Error|[\w.]*Exception): ")
+
+
+def setup_transfer_failed(output: str) -> bool:
+    """Use released bootstrap, provisioner and pip records in emission order."""
+    last_failure = pip_retry = pip_failure = False
+    for line in output.splitlines():
+        line = line.strip()
+        if line.startswith(("[Error] Operation 'provision.deploy' returned failure: [",
+                            "RuntimeError: operation 'provision.deploy' failed: [")):
+            # The dispatcher repeats the component failures in its final summary.
+            continue
+        if line == "[OK] Python is ready. Handing over to dispatcher...":
+            last_failure = False
+        if line.startswith((">>> ", "[i] ", "[OK] ", "Collecting ", "Installing collected packages",
+                            "Successfully installed")):
+            pip_retry = pip_failure = False
+        elif line.startswith("WARNING: Retrying"):
+            pip_retry |= bool(_TRANSFER_ERROR.search(line))
+        elif line.startswith("ERROR:"):
+            # pip can follow its exhausted network retries with a resolver error.
+            resolver_error = line.startswith(("ERROR: Could not find a version that satisfies",
+                                               "ERROR: No matching distribution found"))
+            pip_failure = bool(_TRANSFER_ERROR.search(line)) or (resolver_error and pip_retry)
+            pip_retry = pip_failure
+            last_failure = pip_failure
+        elif line.startswith(("[Fail] ", "[!] ", "[Error] ")) or _PYTHON_EXCEPTION.match(line):
+            last_failure = (line == "[Error] Failed to download Python."
+                            or bool(_TRANSFER_ERROR.search(line))
+                            or (bool(_PIP_COMMAND.search(line)) and (pip_failure or pip_retry)))
+            pip_retry = pip_failure = False
+    return last_failure
 
 
 def diagnostic_lines(output: str) -> list[str]:
@@ -922,7 +961,6 @@ class ContinuityDiagnostics:
         self.step = step
         self.category = category
         self.output: list[str] = []
-        self.download_failed = False
 
     def capture(self, stdout: str | bytes | None, stderr: str | bytes | None) -> None:
         for stream in (stdout, stderr):
@@ -930,12 +968,11 @@ class ContinuityDiagnostics:
                 stream = stream.decode("utf-8", errors="replace")
             if stream:
                 self.output = (self.output + diagnostic_lines(stream))[-6:]
-                self.download_failed |= bool(_DOWNLOAD_FAILURE.search(stream))
 
     def failure(self, exc: Exception) -> tuple[dict, str]:
         lines = diagnostic_lines(str(exc) or type(exc).__name__)
         category = self.category
-        if self.step == "released-setup" and (self.download_failed or _DOWNLOAD_FAILURE.search(str(exc))):
+        if self.step == "released-setup" and isinstance(exc, CommandFailure) and setup_transfer_failed(exc.stdout):
             category = "setup unavailable"
         failure = {"step": self.step, "category": category, "last_output": self.output or lines}
         return failure, f"{self.step} ({category}): " + "\n".join(lines)
@@ -960,10 +997,12 @@ class CommandFailure(ValueError):
         self.stdout = result.stdout
 
 
-def run_command(argv: list[str], cwd: Path, env: dict[str, str], timeout: int = 90) -> str:
+def run_command(argv: list[str], cwd: Path, env: dict[str, str], timeout: int = 90, *,
+                merge_output: bool = False) -> str:
     diagnostics = _diagnostics.get()
     try:
-        result = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+        result = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT if merge_output else subprocess.PIPE,
                                 encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         if diagnostics is not None:
@@ -977,11 +1016,11 @@ def run_command(argv: list[str], cwd: Path, env: dict[str, str], timeout: int = 
 
 
 def installed_command(script: Path, args: list[str], outside: Path, env: dict[str, str], *,
-                      timeout: int = 180) -> str:
+                      timeout: int = 180, merge_output: bool = False) -> str:
     argv = [str(script), *args]
     if script.suffix.lower() in {".cmd", ".bat"}:
         argv = ["cmd.exe", "/d", "/c", "call", *argv]
-    return run_command(argv, outside, env, timeout=timeout)
+    return run_command(argv, outside, env, timeout=timeout, merge_output=merge_output)
 
 
 def isolated_profile(profile: Path) -> dict[str, str]:
@@ -1144,7 +1183,7 @@ def setup_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
     outside.mkdir(parents=True)
     env = isolated_profile(work / "profile")
     env.pop("PIP_NO_INDEX")
-    env["CI"] = "1"
+    env.update(CI="1", PYTHONUNBUFFERED="1")
     provisioner._extract(baseline, root)
     sys_dir = root / "_sys"
     cache = sys_dir / "data/setup-files"
@@ -1153,7 +1192,8 @@ def setup_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
     shutil.copyfile(engine_zip, archive)
     archive.with_suffix(".zip.sha256").write_text(engine_sha + "\n", encoding="ascii")
     continuity_step("released-setup", "setup execution")
-    installed_command(sys_dir / "core/bootstrap.bat", list(_SETUP_FLAGS), outside, env, timeout=720)
+    installed_command(sys_dir / "core/bootstrap.bat", list(_SETUP_FLAGS), outside, env,
+                      timeout=720, merge_output=True)
     continuity_step("install-identity", "setup verification", keep_output=True)
     if digest_file(archive) != engine_sha:
         raise ValueError("released setup changed the pinned Python media")
@@ -1241,7 +1281,10 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
     baseline = inputs["baseline_version"]
     candidate = kit / inputs["candidate_zip"]
     version = inputs["candidate_version"]
-    verify_portable_zip(kit / "baseline.zip", baseline, inputs["baseline_sha256"])
+    baseline_zip = kit / "baseline.zip"
+    verify_portable_zip(baseline_zip, baseline, inputs["baseline_sha256"])
+    with zipfile.ZipFile(baseline_zip) as bundle:
+        released_files = {member.filename.casefold() for member in bundle.infolist() if not member.is_dir()}
     payload = verify_portable_zip(candidate, version, inputs["candidate_sha256"], manifest=True)
     with zipfile.ZipFile(candidate) as bundle:
         candidate_env = bundle.read("_sys/env.json")
@@ -1304,6 +1347,12 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
     original_env = (sys_dir / "env.json").read_bytes()
     declarations = baseline_declarations(root)
     before = tree_inventory(root)
+    installed_paths = windows_inventory(before)
+    collisions = sorted(path for path in payload if path.casefold() in installed_paths and (
+        path.casefold() not in released_files or installed_paths[path.casefold()][1] is None
+    ))
+    if collisions:
+        raise ValueError(f"candidate payload overlaps baseline-only path or directory: {collisions[:12]}")
     fault = outside / f"{name}.ps1"
     rollback = name == "rollback"
     if rollback:
@@ -1319,9 +1368,9 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
                                               verified, lambda: write_json(out, receipt))
     write_json(out, receipt)
     helper_error = None
+    stage_dirs = inventory_directories(payload)
     if rollback:
         continuity_step("helper-undo-inventory", "rollback verification", keep_output=True)
-        stage_dirs = inventory_directories(payload)
         try:
             leftovers = verify_rollback_tree(handoff, live, stage_dirs)
         except ValueError as exc:
@@ -1340,13 +1389,13 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
     if rollback:
         continuity_step("pre-update-rollback-inventory", "rollback verification", keep_output=True)
         try:
-            verify_rollback_tree(before | bookkeeping, live, stage_dirs | expected_dirs)
+            leftovers = verify_rollback_tree(before | bookkeeping, live, stage_dirs | expected_dirs)
         except ValueError as exc:
             scenario.update(pre_update_inventory="HOLD",
                             pre_update_inventory_error=" ".join(diagnostic_lines(str(exc))))
             raise
         else:
-            scenario["pre_update_inventory"] = "PASS"
+            scenario.update(pre_update_inventory="PASS", pre_update_leftover_empty_directories=leftovers)
         if helper_error is not None:
             continuity_step("helper-undo-inventory", "rollback verification", keep_output=True)
             raise ValueError(helper_error)
@@ -1362,7 +1411,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
             released_residue[path] = digest
         try:
             verify_inventory(before | payload | bookkeeping | released_residue, live,
-                             expected_dirs | inventory_directories(payload), label="installed candidate tree")
+                             expected_dirs | stage_dirs, label="installed candidate tree")
         except InventoryMismatch as exc:
             if exc.unexpected:
                 scenario["unexpected_paths"] = exc.unexpected
@@ -1463,6 +1512,8 @@ def main(argv: list[str] | None = None) -> int:
         start = time.monotonic()
         receipt = {
             "status": "HOLD", "pack": "NOT_RUN",
+            "scenario": "setup" if args.command == "continuity-setup" else args.scenario,
+            "commit": os.getenv("GITHUB_SHA"),
             "run_id": os.getenv("GITHUB_RUN_ID"), "run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
         }
         diagnostics = ContinuityDiagnostics("guest-start", "guest execution")

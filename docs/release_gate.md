@@ -364,9 +364,10 @@ runs the release's `_sys/core/bootstrap.bat --skip-update --skip-ai --skip-vscod
 with input closed. The receipt names the skipped AI CLIs and VS Code. Before
 freezing the guest, the gate checks the install identity, core venv and
 snapshot, and checks both the released install state and doctor for omissions
-beyond those flags. Failed downloads and unavailable guest infrastructure
-produce a `setup unavailable` HOLD. A released setup command failure or failed
-health check produces a HOLD in its own category. The workflow commits the
+beyond those flags. The last failed operation in the released setup output
+determines whether setup ended on a failed transfer. Failed transfers and
+unavailable guest infrastructure produce a `setup unavailable` HOLD. Other
+setup command failures produce a `setup execution` HOLD. The workflow commits the
 stopped setup guest to a local image and starts fresh guests from it with
 `--network none`. Each guest checks for outbound interfaces before and after
 the rehearsal.
@@ -383,7 +384,10 @@ The harness observes the updater's result and verifies the released helper at
 handoff. A per-invocation identifier binds the transported proposal path to the
 update, and the helper plan supplies both versions.
 
-The success inventory checks the candidate overlay and all pre-update paths.
+The gate rejects candidate files that collide with installed paths absent from
+the verified released package. The success inventory checks the candidate
+overlay and all pre-update paths, with separate checks for the released
+updater's bookkeeping and launcher backup.
 The gate verifies the exact proposal and receipt records, declaration backup
 bytes from the actual pre-update source, empty diffs, and unchanged JSON values
 in both proposed and live declarations. This accounts for declaration creation
@@ -396,16 +400,20 @@ Rollback independently compares the restored tree with the helper-handoff
 inventory and the pre-update inventory. The latter accounts for the verified
 released bookkeeping at its exact paths. Each comparison allows an empty staged
 directory only if the path was absent from that comparison's starting
-inventory under Windows path identity. User data lost before helper handoff
+inventory under Windows path identity. The receipt records accepted directory
+paths for each comparison. User data lost before helper handoff
 fails the pre-update comparison even when helper undo succeeds.
 
 The gate checks the active update directory against the released plan and
 pinned candidate. On rollback, each overlapping file's backup must match the
-handoff digest. The receipt retains the relative paths and SHA-256 digests of
+handoff digest. The rollback receipt requires evidence of both a successful
+staged copy immediately before the injected failure and the subsequent undo.
+The receipt retains the relative paths and SHA-256 digests of
 verified backups and bookkeeping even when a later check puts the scenario on
 HOLD. Failure entries include the step, category and bounded output with
-absolute paths removed. Each guest receipt is copied out before cleanup. The
-continuity step has a 40-minute budget within the 70-minute upgrade job.
+absolute paths removed. Each phase writes a separate receipt. The workflow
+checks the guest receipt's scenario, run ID, attempt and commit before using it.
+The continuity step has a 40-minute budget within the 70-minute upgrade job.
 
 Doctor treats an empty legacy venv directory as absent when the installation
 record has no venv evidence. If the record shows a venv existed, a missing

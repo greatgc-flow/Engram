@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import subprocess
+import textwrap
 import zipfile
 import urllib.error
 from io import BytesIO
@@ -782,6 +783,64 @@ def test_continuity_workflow_freezes_connected_setup_before_offline_guests():
     assert all(name in workflow[freeze:offline] for name in ("customised", "unmodified", "rollback"))
 
 
+@pytest.mark.parametrize("wrong_field", [None, "scenario", "run_id", "run_attempt", "commit", "matching"])
+def test_continuity_workflow_rejects_inherited_or_mismatched_receipt(tmp_path, wrong_field):
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("workflow requires PowerShell 7")
+    workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    diagnostics = textwrap.dedent(workflow.split("&continuity_diagnostics |\n")[1].split("\n        run: |", 1)[0])
+    guest_start = workflow.index("          function ", workflow.index("          $guestPaths ="))
+    guest = textwrap.dedent(workflow[guest_start:].split(
+        "          $setup = $null", 1)[0])
+    aggregate = textwrap.dedent(workflow.split("CONTINUITY_OUTCOME: ${{ steps.continuity.outcome }}\n")[1].split(
+        "        run: |\n", 1)[1].split("\n      - name:", 1)[0])
+    base = tmp_path / "continuity-123-2"
+    base.mkdir()
+    setup = {"status": "PASS", "scenario": "setup", "run_id": "123", "run_attempt": "2", "commit": "abc"}
+    (base / "setup.json").write_text(json.dumps(setup), encoding="utf-8")
+    if wrong_field:
+        guest_receipt = setup | {"scenario": "rollback"}
+        if wrong_field != "matching":
+            guest_receipt[wrong_field] = "wrong"
+        (base / "guest.json").write_text(json.dumps(guest_receipt), encoding="utf-8")
+    script = tmp_path / "workflow.ps1"
+    script.write_text(diagnostics + guest + r"""
+$ErrorActionPreference = 'Stop'
+$base = Join-Path $env:RUNNER_TEMP 'continuity-123-2'
+function Invoke-ContinuityCommand($program, [string[]]$arguments, [switch]$AllowFailure) {
+    if ($arguments[0] -eq 'start') {
+        $script:commandExit = if ($env:TEST_WRONG_FIELD) { 0 } else { 125 }
+        $script:lastOutput = @('fixture guest startup')
+        return
+    }
+    if ($arguments[0] -ne 'cp') { throw 'unexpected command' }
+    $source = switch ($arguments[1]) {
+        'fixture:C:\continuity.json' { 'setup.json' }
+        'fixture:C:\continuity-rollback.json' { 'guest.json' }
+        default { throw 'unexpected guest receipt path' }
+    }
+    Copy-Item -LiteralPath (Join-Path $base $source) -Destination $arguments[2]
+}
+try { Invoke-ContinuityGuest 'rollback' 'fixture' 'guest infrastructure' }
+catch { Save-ContinuityFailure 'rollback' $_.Exception.Message }
+""" + aggregate, encoding="utf-8")
+    result = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                            env=dict(os.environ, RUNNER_TEMP=str(tmp_path), GITHUB_RUN_ID="123",
+                                     GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="abc", CONTINUITY_OUTCOME="failure",
+                                     TEST_WRONG_FIELD=wrong_field or ""),
+                            capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads((base / "receipt.json").read_text(encoding="utf-8-sig"))
+    assert receipt["setup"]["status"] == "PASS"
+    if wrong_field == "matching":
+        assert receipt["rollback"]["status"] == "PASS"
+    else:
+        assert not (base / "rollback.json").exists()
+        assert receipt["rollback"]["status"] == "HOLD", receipt["rollback"]
+        assert receipt["rollback"]["classification"] == "guest infrastructure"
+
+
 def copy_embeddable_engine(engine, *, enable_site):
     interpreter = Path(getattr(sys, "_base_executable", sys.executable))
     path_files = list(interpreter.parent.glob("python3*._pth"))
@@ -936,7 +995,8 @@ def freeze_fixture(kit, work):
     upgrade_harness.write_json(work / "setup.json", inputs | {"status": "PASS", "doctor": "PASS"})
 
 
-@pytest.mark.parametrize("problem", [None, "download", "execution", "deferred", "missing", "identity"])
+@pytest.mark.parametrize("problem", [None, "download", "pip dns", "warning then product failure",
+                                     "execution", "deferred", "missing", "identity"])
 def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, monkeypatch,
                                                                   continuity_guest, problem):
     kit, _, _ = continuity_guest
@@ -954,8 +1014,29 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
             assert env["CI"] == "1" and "PIP_NO_INDEX" not in env
             archive = sys_dir / "data/setup-files/python-3.99.1-embed-amd64.zip"
             assert archive.with_suffix(".zip.sha256").read_text().strip() == upgrade_harness.digest_file(archive)
-            if problem == "download":
-                raise ValueError("fixture download failed")
+            if problem in {"download", "pip dns", "warning then product failure"}:
+                pip_warning = ("WARNING: Retrying after connection broken by "
+                               "NewConnectionError: [Errno 11001] getaddrinfo failed")
+                wrapper = "[FATAL] Setup failed."
+                stdout, stderr = {
+                    "download": ("[Error] Failed to download Python.", "curl: (6) Could not resolve host"),
+                    "pip dns": ("  [Fail] venv creation failed: Command "
+                                "'['python.exe', '-m', 'pip', 'install', 'virtualenv']' "
+                                "returned non-zero exit status 1.\n"
+                                "  [Error] Operation 'provision.deploy' returned failure: [{'component': 'venv'}]\n"
+                                "RuntimeError: operation 'provision.deploy' failed: [{'component': 'venv'}]\n"
+                                + wrapper,
+                                pip_warning + "\nERROR: No matching distribution found for virtualenv"),
+                    "warning then product failure": ("[OK] Python is ready. Handing over to dispatcher...\n"
+                                                     "[Error] Operation 'commit' returned failure: bad state\n"
+                                                     + wrapper, "WARNING: could not fetch URL"),
+                }[problem]
+                # Emit child diagnostics before the batch or dispatcher reports the outcome.
+                return upgrade_harness.run_command(
+                    [sys.executable, "-u", "-B", "-c", "import sys; print('>>> Python venv'); "
+                     f"print({stderr!r}, file=sys.stderr); print({stdout!r}); sys.exit(1)"], outside, env,
+                    merge_output=kwargs.get("merge_output", False),
+                )
             if problem == "execution":
                 return upgrade_harness.run_command(
                     [sys.executable, "-B", "-c",
@@ -989,12 +1070,15 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
     monkeypatch.setattr(upgrade_harness.venv_manager, "latest_snapshot", lambda *_: {})
     result = upgrade_harness.main(["continuity-setup", str(kit), str(work), str(out)])
     receipt = json.loads(out.read_bytes())
+    assert receipt["scenario"] == "setup"
     assert receipt["setup_omissions"] == ["AI CLIs", "VS Code"]
     assert receipt["skipped_ai_cli_ids"] == ["fixture-ai"]
     if problem:
         assert result == 1 and receipt["status"] == "HOLD"
         expected = {
-            "download": ("released-setup", "setup unavailable", "fixture download failed"),
+            "download": ("released-setup", "setup unavailable", "exited 1"),
+            "pip dns": ("released-setup", "setup unavailable", "exited 1"),
+            "warning then product failure": ("released-setup", "setup execution", "exited 1"),
             "execution": ("released-setup", "setup execution", "exited 9"),
             "identity": ("install-identity", "setup verification", "install identity"),
             "deferred": ("install-state", "setup verification", "git"),
@@ -1032,14 +1116,18 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
     ("missing proposal", "invalid core update proposal"),
     ("declaration change", "invalid core update live declaration"),
     ("proposed declaration change", "invalid core update proposal artifact"),
+    ("candidate collision", "candidate payload overlaps baseline-only path"),
     ("pre-handoff loss", "rollback tree differs"),
     ("loss on both sides of handoff", "rollback tree differs"),
     ("pre-handoff file replaced by directory", "rollback tree differs"),
     ("pre-handoff file replaced with different case", "rollback tree differs"),
     ("scratch sibling", "unexpected.txt"),
     ("rollback backup changed", "core update backup bytes differ"),
+    ("rollback before replacement", "rollback did not reach the injected replacement failure"),
     ("smoke mutation", "user-file.txt"),
     ("rollback", None),
+    ("pre-handoff directory", None),
+    ("pre-handoff directory with helper loss", "rollback tree differs"),
     ("untouched setup", None),
     ("late smoke failure", "fixture smoke failure"),
 ])
@@ -1057,10 +1145,19 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
     launcher = b"baseline launcher"
     collision = {"pre-handoff file replaced by directory": "_sys/new",
                  "pre-handoff file replaced with different case": "_sys/NEW"}.get(fault_kind)
+    if fault_kind == "candidate collision":
+        local_backup = "_sys/tool-catalog.v1.json.bak-fixture"
+        payload[local_backup] = b"newly shipped file"
+        with zipfile.ZipFile(kit / "candidate.zip", "a") as bundle:
+            bundle.writestr(local_backup, payload[local_backup])
+        inputs["candidate_sha256"] = upgrade_harness.digest_file(kit / "candidate.zip")
+        upgrade_harness.write_json(inputs_path, inputs)
 
     def seed_declarations(root, *, custom):
         assert custom
         (root / "user-file.txt").write_bytes(b"user data")
+        if fault_kind == "candidate collision":
+            (root / next(reversed(payload))).write_bytes(b"local declaration backup")
         if collision:
             (root / collision).write_bytes(b"protected file")
         engine_sha = upgrade_harness.digest_file(kit / "media/engine.zip")
@@ -1123,20 +1220,34 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         shutil.copyfile(sys_dir / "core/core_update_helper.ps1", scratch / "core_update_helper.ps1")
         upgrade_harness.provisioner._extract(kit / "candidate.zip", scratch / "staged")
         upgrade_harness.write_json(scratch / "updater-artifact.json", {"artifact_dir": applied["artifact_dir"]})
-        (backup / "_sys").mkdir(parents=True)
-        shutil.copyfile(sys_dir / "env.json", backup / "_sys/env.json")
-        upgrade_harness.write_json(journal, {"status": expected, "created_files": [r"_sys\new\payload.txt"]})
+        created = []
+        for path in payload:
+            if (root / path).is_file():
+                (backup / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / path, backup / path)
+            else:
+                created.append(path.replace("/", "\\"))
+        upgrade_harness.write_json(journal, {"status": expected, "created_files": created})
         if expected == "FAILED_ROLLED_BACK":
+            pre_handoff_dir = fault_kind in {"pre-handoff directory", "pre-handoff directory with helper loss"}
+            if pre_handoff_dir:
+                (sys_dir / "new").mkdir()
+            if fault_kind == "pre-handoff directory with helper loss":
+                (root / "pre-handoff-only.txt").touch()
             if fault_kind in {"pre-handoff loss", "loss on both sides of handoff"}:
                 (root / "user-file.txt").unlink()
             if collision:
                 (root / collision).unlink()
             handoff = upgrade_harness.tree_inventory(root, scratch)
             fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
+            if fault_kind == "pre-handoff directory with helper loss":
+                (root / "pre-handoff-only.txt").unlink()
             if fault_kind == "loss on both sides of handoff":
                 (sys_dir / "defaults/runtimes.json").unlink()
-            (sys_dir / "new").mkdir()
+            (sys_dir / "new").mkdir(exist_ok=True)
             (scratch / "journal.json.undo").write_text("ROLLBACK_IN_PROGRESS\n", encoding="utf-8")
+            if fault_kind != "rollback before replacement":
+                (scratch / "journal.json.replaced").write_bytes(b"INJECTED_AFTER_REPLACEMENT\n")
             if fault_kind == "scratch sibling":
                 (scratch / "unexpected.txt").touch()
             if fault_kind == "rollback backup changed":
@@ -1184,6 +1295,8 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
     scenario = {"pre-handoff loss": "rollback", "pre-handoff file replaced by directory": "rollback",
                 "pre-handoff file replaced with different case": "rollback",
                 "loss on both sides of handoff": "rollback",
+                "rollback before replacement": "rollback", "pre-handoff directory": "rollback",
+                "pre-handoff directory with helper loss": "rollback",
                 "scratch sibling": "rollback", "rollback backup changed": "rollback", "rollback": "rollback",
                 "untouched setup": "unmodified"}.get(fault_kind, "customised")
     result = upgrade_harness.main(["continuity-run", str(kit), str(work), str(out), scenario])
@@ -1203,6 +1316,8 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             evidence = receipt["rollback"]
             assert "defaults/runtimes.json" in evidence["helper_undo"]["error"]
             assert "user-file.txt" in evidence["pre_update_inventory_error"]
+        if fault_kind == "pre-handoff directory with helper loss":
+            assert "_sys/new" in receipt["rollback"]["pre_update_leftover_empty_directories"]
         if fault_kind == "scratch sibling":
             backup = "_sys/data/temp/core-update/7.2.4/backup/_sys/env.json"
             assert receipt["rollback"]["verified_files"][backup] == hashlib.sha256(b"baseline").hexdigest()
@@ -1219,9 +1334,16 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         assert receipt["status"] == "PASS"
         if scenario == "rollback":
             assert receipt[scenario]["pre_update_inventory"] == "PASS"
-            assert receipt[scenario]["helper_undo"]["leftover_empty_directories"] == ["_sys/new"]
+            if fault_kind == "pre-handoff directory":
+                assert receipt[scenario]["helper_undo"]["leftover_empty_directories"] == []
+                assert "_sys/new" in receipt[scenario]["pre_update_leftover_empty_directories"]
+            else:
+                assert receipt[scenario]["helper_undo"]["leftover_empty_directories"] == ["_sys/new"]
             backup = "_sys/data/temp/core-update/7.2.4/backup/_sys/env.json"
             assert receipt[scenario]["verified_files"][backup] == hashlib.sha256(b"baseline").hexdigest()
+            marker = "_sys/data/temp/core-update/7.2.4/journal.json.replaced"
+            assert receipt[scenario]["verified_files"][marker] == hashlib.sha256(
+                b"INJECTED_AFTER_REPLACEMENT\n").hexdigest()
         if scenario == "unmodified":
             assert receipt["pack"] == "NOT_RUN"
             assert receipt[scenario]["lite"] is None

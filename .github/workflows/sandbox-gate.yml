@@ -393,22 +393,35 @@ jobs:
           $image = 'mcr.microsoft.com/windows/servercore:ltsc2022'
           $frozen = "engram-continuity:$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           $kit = Join-Path $base 'kit'
-          $runEnv = @('--env', "GITHUB_RUN_ID=$env:GITHUB_RUN_ID", '--env', "GITHUB_RUN_ATTEMPT=$env:GITHUB_RUN_ATTEMPT")
+          $runEnv = @('--env', "GITHUB_RUN_ID=$env:GITHUB_RUN_ID", '--env', "GITHUB_RUN_ATTEMPT=$env:GITHUB_RUN_ATTEMPT",
+            '--env', "GITHUB_SHA=$env:GITHUB_SHA")
           $guest = @('C:\kit\engine\python.exe', '-B', '-X', 'utf8', 'C:\kit\tools\release_gate\upgrade_harness.py')
-          $guestPaths = @('C:\kit', 'C:\rehearsal', 'C:\continuity.json')
+          $guestPaths = @('C:\kit', 'C:\rehearsal')
+          function Get-ContinuityGuestReceiptPath($phase) { "C:\continuity-$phase.json" }
           function Invoke-ContinuityGuest($phase, $container, $infrastructureCategory) {
             Start-ContinuityStep 'run-guest' $infrastructureCategory
             Invoke-ContinuityCommand docker @('start', '--attach', $container) -AllowFailure | Out-Null
             $guestExit = $script:commandExit
             $guestOutput = $script:lastOutput
             Start-ContinuityStep 'copy-guest-receipt' $infrastructureCategory
+            $incoming = Join-Path $base "$phase.incoming.json"
             try {
-              Invoke-ContinuityCommand docker @('cp', "${container}:C:\continuity.json", (Join-Path $base "$phase.json")) | Out-Null
+              $guestReceipt = Get-ContinuityGuestReceiptPath $phase
+              Invoke-ContinuityCommand docker @('cp', "${container}:$guestReceipt", $incoming) | Out-Null
+              $receipt = Get-Content -LiteralPath $incoming -Raw | ConvertFrom-Json -AsHashtable
+              if ($receipt.scenario -cne $phase -or $receipt.run_id -cne $env:GITHUB_RUN_ID -or
+                  $receipt.run_attempt -cne $env:GITHUB_RUN_ATTEMPT -or $receipt.commit -cne $env:GITHUB_SHA -or
+                  $receipt.status -cnotin @('PASS', 'HOLD')) {
+                throw 'guest receipt identity or status mismatch'
+              }
+              Move-Item -LiteralPath $incoming -Destination (Join-Path $base "$phase.json")
             } catch {
               Save-ContinuityFailure $phase $_.Exception.Message
               Start-ContinuityStep 'run-guest' $infrastructureCategory
               $script:lastOutput = $guestOutput
-              throw "guest exit $guestExit with no receipt"
+              throw "guest exit $guestExit with no valid receipt"
+            } finally {
+              if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming }
             }
             if ($guestExit) {
               Start-ContinuityStep 'run-guest' 'guest execution'
@@ -425,7 +438,7 @@ jobs:
             if ($service.Status -ne 'Running') { Start-Service docker }
             $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
             Start-ContinuityStep 'create-connected-guest' 'setup unavailable'
-            $setup = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'nat') + $runEnv + @($image) + $guest + @('continuity-setup') + $guestPaths)
+            $setup = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'nat') + $runEnv + @($image) + $guest + @('continuity-setup') + $guestPaths + @(Get-ContinuityGuestReceiptPath 'setup'))
             Start-ContinuityStep 'transfer-kit' 'setup unavailable'
             Invoke-ContinuityCommand docker @('cp', $kit, "${setup}:C:\kit") | Out-Null
             Invoke-ContinuityGuest 'setup' $setup 'setup unavailable'
@@ -452,7 +465,7 @@ jobs:
               $container = $null
               try {
                 Start-ContinuityStep 'create-disconnected-guest' 'guest infrastructure'
-                $container = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'none') + $runEnv + @($frozen) + $guest + @('continuity-run') + $guestPaths + @($scenario))
+                $container = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'none') + $runEnv + @($frozen) + $guest + @('continuity-run') + $guestPaths + @((Get-ContinuityGuestReceiptPath $scenario), $scenario))
                 Invoke-ContinuityGuest $scenario $container 'guest infrastructure'
               } catch {
                 Save-ContinuityFailure $scenario $_.Exception.Message
@@ -515,7 +528,7 @@ jobs:
             ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json -AsHashtable })
           foreach ($phase in @('setup', 'customised', 'unmodified', 'rollback')) {
             $hostFailure = $evidence.host_failures | Where-Object { $_.phase -eq $phase } | Select-Object -First 1
-            if ($evidence[$phase].status -eq 'NOT_RUN' -and $hostFailure) {
+            if ($hostFailure -and $evidence[$phase].status -ne 'HOLD') {
               $evidence[$phase].status = 'HOLD'
               $evidence[$phase].classification = $hostFailure.category
               $evidence[$phase].failure = $hostFailure
