@@ -610,8 +610,10 @@ def windows_inventory(tree: Mapping[str, InventoryValue]) -> dict[str, tuple[str
 
 
 class InventoryMismatch(ValueError):
-    def __init__(self, label: str, changed: list[str], unexpected: list[str]) -> None:
-        super().__init__(f"{label} differs at {len(changed)} paths: {changed[:12]}")
+    def __init__(self, label: str, changed: list[str], unexpected: list[str],
+                 found: list[str]) -> None:
+        super().__init__(f"{label} differs at {len(changed)} paths: {changed[:12]}; "
+                         f"expected and found: {'; '.join(found[:3])}")
         self.unexpected = unexpected
 
 
@@ -626,7 +628,8 @@ def verify_inventory(before: Mapping[str, InventoryValue], after: Mapping[str, I
     changed = sorted((expected.get(key) or actual[key])[0] for key in expected.keys() | actual.keys()
                      if expected.get(key) != actual.get(key))
     if changed:
-        raise InventoryMismatch(label, changed, sorted(actual[key][0] for key in actual.keys() - expected.keys()))
+        found = [f"{expected.get(key, 'absent')} -> {actual.get(key, 'absent')}" for key in map(str.casefold, changed)]
+        raise InventoryMismatch(label, changed, sorted(actual[key][0] for key in actual.keys() - expected.keys()), found)
     return leftovers
 
 
