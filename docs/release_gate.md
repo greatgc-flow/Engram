@@ -361,17 +361,24 @@ candidate version and preserve seeded user data. Promotion requires both
 The branch continuity rehearsal pins the published 3.13.2 portable ZIP and
 checks its SHA-256 and the pinned Python media. A connected Windows guest
 runs the release's `_sys/core/bootstrap.bat --skip-update --skip-ai --skip-vscode`
-with input closed. The setup receipt records that AI CLIs and VS Code were
-omitted, and records the released doctor's checks, install identity, core venv
-and venv snapshot before the guest is frozen. A failed setup produces
-`setup unavailable` and a HOLD. The workflow commits the stopped setup guest to
-a local image and starts fresh guests from it with `--network none`. Each guest
-checks for outbound interfaces before and after the rehearsal.
+with input closed. The receipt names the skipped AI CLIs and VS Code. Before
+freezing the guest, the gate checks the install identity, core venv and
+snapshot, and checks both the released install state and doctor for omissions
+beyond those flags. Failed downloads and unavailable guest infrastructure
+produce a `setup unavailable` HOLD. A released setup command failure or failed
+health check produces a HOLD in its own category. The workflow commits the
+stopped setup guest to a local image and starts fresh guests from it with
+`--network none`. Each guest checks for outbound interfaces before and after
+the rehearsal.
 
 The unmodified scenario uses the installed tree produced by setup. The
 customised and rollback scenarios add user fixtures, differently formatted
-declarations and the Lite pack using the verified offline media. The staged
-media is detached before invoking released `engram.cmd update --only core --yes`.
+declarations and the Lite pack using the verified offline media. The customised
+tool declaration overrides a known Apps catalog entry, which the candidate's
+Apps list must still show. The launcher probe checks Git's portable config when
+present and checks that its presence and path stay consistent across the
+update. The staged media is detached before invoking released
+`engram.cmd update --only core --yes`.
 The harness observes the updater's result and verifies the released helper at
 handoff. A per-invocation identifier binds the transported proposal path to the
 update, and the helper plan supplies both versions.
@@ -381,16 +388,24 @@ The gate verifies the exact proposal and receipt records, declaration backup
 bytes from the actual pre-update source, empty diffs, and unchanged JSON values
 in both proposed and live declarations. This accounts for declaration creation
 from shipped defaults and reserialization. The released success handoff must
-leave `Engram.exe.old` with the original launcher digest. The gate writes each
-accepted file and SHA-256 into the scenario receipt as it verifies the file,
-including the original environment backup. Later HOLDs retain that evidence.
+leave `Engram.exe.old` with the original launcher digest. Once all launcher,
+doctor, Lite and migration smoke commands finish, the gate compares the entire
+tree with the verified post-helper inventory.
 
 Rollback independently compares the restored tree with the helper-handoff
 inventory and the pre-update inventory. The latter accounts for the verified
-released bookkeeping at its exact paths and the helper's empty directories.
-User data lost before helper handoff fails the pre-update comparison even when
-helper undo succeeds. Each guest's receipt is copied out before guest cleanup.
-The continuity step has a 40-minute budget within the 70-minute upgrade job.
+released bookkeeping at its exact paths. Each comparison allows an empty staged
+directory only if the path was absent from that comparison's starting
+inventory under Windows path identity. User data lost before helper handoff
+fails the pre-update comparison even when helper undo succeeds.
+
+The gate checks the active update directory against the released plan and
+pinned candidate. On rollback, each overlapping file's backup must match the
+handoff digest. The receipt retains the relative paths and SHA-256 digests of
+verified backups and bookkeeping even when a later check puts the scenario on
+HOLD. Failure entries include the step, category and bounded output with
+absolute paths removed. Each guest receipt is copied out before cleanup. The
+continuity step has a 40-minute budget within the 70-minute upgrade job.
 
 Doctor treats an empty legacy venv directory as absent when the installation
 record has no venv evidence. If the record shows a venv existed, a missing

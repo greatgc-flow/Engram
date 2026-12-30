@@ -746,7 +746,7 @@ def test_continuity_workflow_selects_equal_stable_release():
     assert "releases?per_page=100" in selector
     assert "--paginate" in selector
     assert "select-baseline" in selector
-    assert "--required-tag v3.13.2" in selector
+    assert "'--required-tag', 'v3.13.2'" in selector
     assert "sameVersionTag" not in selector
 
     release = {"tag_name": "v7.2.3", "draft": False, "prerelease": False,
@@ -774,9 +774,9 @@ def test_continuity_workflow_baseline_requires_gate_success():
 
 def test_continuity_workflow_freezes_connected_setup_before_offline_guests():
     workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
-    setup = workflow.index("--network nat")
-    freeze = workflow.index("docker commit", setup)
-    offline = workflow.index("--network none", freeze)
+    setup = workflow.index("'--network', 'nat'")
+    freeze = workflow.index("docker @('commit'", setup)
+    offline = workflow.index("'--network', 'none'", freeze)
     assert "continuity-setup" in workflow[setup:freeze]
     assert "setup unavailable" in workflow[setup:freeze]
     assert all(name in workflow[freeze:offline] for name in ("customised", "unmodified", "rollback"))
@@ -926,7 +926,6 @@ def continuity_guest(tmp_path, monkeypatch):
     monkeypatch.setattr(upgrade_harness, "installed_command", lambda *args: json.dumps([pack]))
     monkeypatch.setattr(upgrade_harness, "require_idle_install", lambda *args: None)
     monkeypatch.setattr(upgrade_harness, "launcher_probe", lambda *args, **kwargs: {})
-    monkeypatch.setattr(upgrade_harness, "continuity_smoke", lambda *args: None)
     return kit, archive, payload
 
 
@@ -937,9 +936,9 @@ def freeze_fixture(kit, work):
     upgrade_harness.write_json(work / "setup.json", inputs | {"status": "PASS", "doctor": "PASS"})
 
 
-@pytest.mark.parametrize("download_fails", [False, True])
+@pytest.mark.parametrize("problem", [None, "download", "execution", "deferred", "missing", "identity"])
 def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, monkeypatch,
-                                                                  continuity_guest, download_fails):
+                                                                  continuity_guest, problem):
     kit, _, _ = continuity_guest
     work = tmp_path / "work"
     out = tmp_path / "receipt.json"
@@ -955,20 +954,35 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
             assert env["CI"] == "1" and "PIP_NO_INDEX" not in env
             archive = sys_dir / "data/setup-files/python-3.99.1-embed-amd64.zip"
             assert archive.with_suffix(".zip.sha256").read_text().strip() == upgrade_harness.digest_file(archive)
-            if download_fails:
+            if problem == "download":
                 raise ValueError("fixture download failed")
+            if problem == "execution":
+                return upgrade_harness.run_command(
+                    [sys.executable, "-B", "-c",
+                     "import sys; print('earlier line'); "
+                     "print('failure under C:/invented host/private.txt', file=sys.stderr); sys.exit(9)"],
+                    outside, env,
+                )
             venv = sys_dir / "env/venv"
             (venv / "Scripts").mkdir(parents=True)
             (venv / "Scripts/python.exe").touch()
             (venv / "pyvenv.cfg").write_text("version = 3.99.1\n", encoding="utf-8")
             state = sys_dir / "data/state"
-            assert env_manifest.commit_install({"sys_dir": sys_dir, "base_dir": root,
-                                                "paths": {"state": state}})["status"] == "success"
-            (state / "install.state.json").write_text("{}", encoding="utf-8")
+            if problem != "identity":
+                assert env_manifest.commit_install({"sys_dir": sys_dir, "base_dir": root,
+                                                    "paths": {"state": state}})["status"] == "success"
+            upgrade_harness.write_json(state / "install.state.json", {
+                "base_dir": str(root), "timestamp": "2026-01-01T00:00:00", "installed": ["python", "venv"],
+                "failed": [], "deferred": [
+                    {"component": "git", "status": "in_use_deferred", "detail": "fixture lock"}
+                ] if problem == "deferred" else [],
+            })
             return ""
         assert args == ["doctor", "--json"]
         return json.dumps({"status": "success", "checks": [
             {"name": "venv_interpreter", "ok": True, "level": "ok"},
+            {"name": "components", "ok": True, "level": "warning",
+             "missing": ["runtime/vscode", "tool/fixture-ai"] + (["runtime/git"] if problem == "missing" else [])},
         ]})
 
     monkeypatch.setattr(upgrade_harness, "installed_command", installed_command)
@@ -977,10 +991,22 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
     receipt = json.loads(out.read_bytes())
     assert receipt["setup_omissions"] == ["AI CLIs", "VS Code"]
     assert receipt["skipped_ai_cli_ids"] == ["fixture-ai"]
-    if download_fails:
+    if problem:
         assert result == 1 and receipt["status"] == "HOLD"
-        assert receipt["error"] == "setup unavailable: fixture download failed"
-        assert calls == ["bootstrap.bat"]
+        expected = {
+            "download": ("released-setup", "setup unavailable", "fixture download failed"),
+            "execution": ("released-setup", "setup execution", "exited 9"),
+            "identity": ("install-identity", "setup verification", "install identity"),
+            "deferred": ("install-state", "setup verification", "git"),
+            "missing": ("baseline-doctor", "setup verification", "runtime/git"),
+        }
+        step, category, detail = expected[problem]
+        assert (receipt["failure"]["step"], receipt["failure"]["category"]) == (step, category)
+        assert detail in receipt["error"]
+        assert "fixture lock" not in receipt["error"]
+        if problem == "execution":
+            assert receipt["failure"]["last_output"] == ["earlier line", "failure under <path>"]
+            assert "private.txt" not in out.read_text(encoding="utf-8")
         assert not (work / "setup.json").exists()
     else:
         assert result == 0, receipt
@@ -1007,6 +1033,12 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
     ("declaration change", "invalid core update live declaration"),
     ("proposed declaration change", "invalid core update proposal artifact"),
     ("pre-handoff loss", "rollback tree differs"),
+    ("loss on both sides of handoff", "rollback tree differs"),
+    ("pre-handoff file replaced by directory", "rollback tree differs"),
+    ("pre-handoff file replaced with different case", "rollback tree differs"),
+    ("scratch sibling", "unexpected.txt"),
+    ("rollback backup changed", "core update backup bytes differ"),
+    ("smoke mutation", "user-file.txt"),
     ("rollback", None),
     ("untouched setup", None),
     ("late smoke failure", "fixture smoke failure"),
@@ -1023,10 +1055,14 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         inputs["candidate_version"] = "3.13.3"
         upgrade_harness.write_json(inputs_path, inputs)
     launcher = b"baseline launcher"
+    collision = {"pre-handoff file replaced by directory": "_sys/new",
+                 "pre-handoff file replaced with different case": "_sys/NEW"}.get(fault_kind)
 
     def seed_declarations(root, *, custom):
         assert custom
         (root / "user-file.txt").write_bytes(b"user data")
+        if collision:
+            (root / collision).write_bytes(b"protected file")
         engine_sha = upgrade_harness.digest_file(kit / "media/engine.zip")
         (root / "_sys/runtimes.json").write_bytes(json.dumps(
             {"runtimes": {"python": {"sha256": engine_sha}}}, separators=(",", ":"),
@@ -1043,7 +1079,8 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         backup = scratch / "backup"
         journal = scratch / "journal.json"
         plan = {"current_version": inputs["baseline_version"], "target_version": version,
-                "backup_dir": str(backup), "journal_path": str(journal)}
+                "backup_dir": str(backup), "journal_path": str(journal), "target_dir": str(root),
+                "staged_dir": str(scratch / "staged"), "parent_pid": os.getpid(), "sys_dir_name": "_sys"}
         if fault_kind == "wrong baseline":
             plan["current_version"] = "7.1.0"
         if fault_kind == "wrong candidate":
@@ -1082,17 +1119,29 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             upgrade_harness.write_json(sys_dir / "tool-catalog.v1.json", {"tools": [{"tool_id": "changed"}]})
         if fault_kind == "proposed declaration change":
             upgrade_harness.write_json(artifact / "tool-catalog.proposed.json", {"tools": [{"tool_id": "changed"}]})
-        if expected == "FAILED_ROLLED_BACK":
-            if fault_kind == "pre-handoff loss":
-                (root / "user-file.txt").unlink()
-            handoff = upgrade_harness.tree_inventory(root, scratch)
-            fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
-            (scratch / "staged/new").mkdir(parents=True)
-            (root / "new").mkdir()
-            return applied["artifact_dir"]
+        shutil.copyfile(kit / "candidate.zip", scratch / "update.zip")
+        shutil.copyfile(sys_dir / "core/core_update_helper.ps1", scratch / "core_update_helper.ps1")
+        upgrade_harness.provisioner._extract(kit / "candidate.zip", scratch / "staged")
+        upgrade_harness.write_json(scratch / "updater-artifact.json", {"artifact_dir": applied["artifact_dir"]})
         (backup / "_sys").mkdir(parents=True)
         shutil.copyfile(sys_dir / "env.json", backup / "_sys/env.json")
-        upgrade_harness.write_json(journal, {"status": "COMPLETED"})
+        upgrade_harness.write_json(journal, {"status": expected, "created_files": [r"_sys\new\payload.txt"]})
+        if expected == "FAILED_ROLLED_BACK":
+            if fault_kind in {"pre-handoff loss", "loss on both sides of handoff"}:
+                (root / "user-file.txt").unlink()
+            if collision:
+                (root / collision).unlink()
+            handoff = upgrade_harness.tree_inventory(root, scratch)
+            fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
+            if fault_kind == "loss on both sides of handoff":
+                (sys_dir / "defaults/runtimes.json").unlink()
+            (sys_dir / "new").mkdir()
+            (scratch / "journal.json.undo").write_text("ROLLBACK_IN_PROGRESS\n", encoding="utf-8")
+            if fault_kind == "scratch sibling":
+                (scratch / "unexpected.txt").touch()
+            if fault_kind == "rollback backup changed":
+                (backup / "_sys/env.json").write_bytes(b"changed by helper")
+            return applied["artifact_dir"]
         for path, content in payload.items():
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1105,10 +1154,37 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         def fail_smoke(*args, **kwargs):
             raise ValueError("fixture smoke failure")
         monkeypatch.setattr(upgrade_harness, "continuity_smoke", fail_smoke)
+    elif fault_kind == "smoke mutation":
+        original_command = upgrade_harness.installed_command
+
+        def smoke_command(script, args, outside, env):
+            match args:
+                case ["version"]:
+                    return inputs["candidate_version"]
+                case ["doctor", "--json"]:
+                    (outside.parent / "installed/user-file.txt").unlink()
+                    return '{"status":"success","checks":[{"name":"root_path","ok":true,"level":"ok"}]}'
+                case ["apps", "list", "--json"]:
+                    return '[{"variants":[{"aliases":["fixture-tool"]}]}]'
+                case ["brief", "preview", "--json"]:
+                    return '{"disclosure":"TEST_ONLY"}'
+                case ["migrate-layout", "--dry-run"]:
+                    return "Layout Migration Summary [DRY RUN]"
+                case []:
+                    return "continuity-fixture"
+                case _:
+                    return original_command(script, args, outside, env)
+
+        monkeypatch.setattr(upgrade_harness, "installed_command", smoke_command)
+    else:
+        monkeypatch.setattr(upgrade_harness, "continuity_smoke", lambda *args: None)
     out = tmp_path / "receipt.json"
     work = tmp_path / "work"
     freeze_fixture(kit, work)
-    scenario = {"pre-handoff loss": "rollback", "rollback": "rollback",
+    scenario = {"pre-handoff loss": "rollback", "pre-handoff file replaced by directory": "rollback",
+                "pre-handoff file replaced with different case": "rollback",
+                "loss on both sides of handoff": "rollback",
+                "scratch sibling": "rollback", "rollback backup changed": "rollback", "rollback": "rollback",
                 "untouched setup": "unmodified"}.get(fault_kind, "customised")
     result = upgrade_harness.main(["continuity-run", str(kit), str(work), str(out), scenario])
     receipt = json.loads(out.read_bytes())
@@ -1118,11 +1194,20 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         assert diagnostic in receipt["error"], receipt
         if fault_kind == "late smoke failure":
             verified = receipt["customised"]["verified_files"]
-            assert len(verified) == 12
+            assert len(verified) == 19
             assert verified["Engram.exe.old"] == hashlib.sha256(launcher).hexdigest()
             assert all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in verified.values())
         if fault_kind == "pre-handoff loss":
             assert receipt["rollback"]["helper_undo"]["status"] == "PASS"
+        if fault_kind == "loss on both sides of handoff":
+            evidence = receipt["rollback"]
+            assert "defaults/runtimes.json" in evidence["helper_undo"]["error"]
+            assert "user-file.txt" in evidence["pre_update_inventory_error"]
+        if fault_kind == "scratch sibling":
+            backup = "_sys/data/temp/core-update/7.2.4/backup/_sys/env.json"
+            assert receipt["rollback"]["verified_files"][backup] == hashlib.sha256(b"baseline").hexdigest()
+        if fault_kind == "smoke mutation":
+            assert receipt["failure"]["step"] == "post-smoke-inventory"
         extra_name = {"neighbor": "unexpected.txt", "directory": "unexpected-directory",
                       "another old file": "another.exe.old",
                       "old launcher": "Engram.exe.old"}.get(fault_kind)
@@ -1134,7 +1219,9 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         assert receipt["status"] == "PASS"
         if scenario == "rollback":
             assert receipt[scenario]["pre_update_inventory"] == "PASS"
-            assert receipt[scenario]["helper_undo"]["leftover_empty_directories"] == ["new"]
+            assert receipt[scenario]["helper_undo"]["leftover_empty_directories"] == ["_sys/new"]
+            backup = "_sys/data/temp/core-update/7.2.4/backup/_sys/env.json"
+            assert receipt[scenario]["verified_files"][backup] == hashlib.sha256(b"baseline").hexdigest()
         if scenario == "unmodified":
             assert receipt["pack"] == "NOT_RUN"
             assert receipt[scenario]["lite"] is None
@@ -1156,7 +1243,10 @@ def test_continuity_verifies_managed_python_before_provisioning(tmp_path, monkey
     assert upgrade_harness.main(["continuity-run", str(kit), str(work), str(out), "customised"]) == 1
     receipt = json.loads(out.read_bytes())
     assert receipt["pack"] == "NOT_RUN"
-    assert receipt["error"] == f"reviewed managed Python digest mismatch inside guest: {archive.name}"
+    assert receipt["failure"] == {
+        "step": "released-updater-inputs", "category": "input verification",
+        "last_output": [f"reviewed managed Python digest mismatch inside guest: {archive.name}"],
+    }
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the public release command is a Windows batch file")
@@ -1287,10 +1377,11 @@ def test_continuity_seed_and_receipt(tmp_path, custom):
     assert root.joinpath(".peerhub").is_dir()
     assert root.joinpath(".engram/codex/sessions/fixture.jsonl").is_file()
     assert (seeded_env != stock_env) == custom
-    assert json.loads((sys_dir / "tool-catalog.v1.json").read_bytes())["tools"][-1]["tool_id"] == "fixture-tool"
+    tools = json.loads((sys_dir / "tool-catalog.v1.json").read_bytes())["tools"]
+    tool, = [tool for tool in tools if "fixture-tool" in tool["aliases"]]
     assert (sys_dir / "tool-catalog.v1.json.bak-fixture").read_bytes() == (
         sys_dir / "tool-catalog.v1.json").read_bytes()
-    assert (sys_dir / "tools/fixture-tool/.install_manifest.json").is_file()
+    assert (sys_dir / "tools" / tool["tool_id"] / ".install_manifest.json").is_file()
     assert (sys_dir / "local.config.bat").is_file() == custom
 
     for filename in ("runtimes.json", "tool-catalog.v1.json"):
@@ -1323,6 +1414,19 @@ def test_continuity_seed_and_receipt(tmp_path, custom):
         upgrade_harness.verify_env_backup(root, scratch, seeded_env, stock_env)
 
 
+def test_continuity_custom_catalog_is_visible_to_apps(tmp_path):
+    from core import apps_catalog
+
+    sys_dir = tmp_path / "_sys"
+    shutil.copytree(_SYS_DIR / "defaults", sys_dir / "defaults")
+    shutil.copyfile(_SYS_DIR / "env.json", sys_dir / "env.json")
+    upgrade_harness.seed_continuity_root(tmp_path, custom=True)
+    inventory = apps_catalog.load(sys_dir)
+    tool = inventory["aliases"]["fixture-tool"]
+    assert tool in inventory["overrides"]
+    assert "fixture-tool" in inventory["items"][tool]["variants"][0]["aliases"]
+
+
 def test_continuity_rejects_mutated_seeded_user_file(tmp_path):
     user_file = tmp_path / ".engram/codex/sessions/fixture.jsonl"
     user_file.parent.mkdir(parents=True)
@@ -1331,6 +1435,21 @@ def test_continuity_rejects_mutated_seeded_user_file(tmp_path):
     user_file.write_bytes(b"after")
     with pytest.raises(ValueError, match="fixture.jsonl"):
         upgrade_harness.verify_rollback_tree(before, upgrade_harness.tree_inventory(tmp_path), set())
+
+
+@pytest.mark.parametrize("git_config", [False, True])
+def test_continuity_real_launcher_probe(tmp_path, git_config):
+    root = tmp_path / "installed"
+    upgrade_harness.stage_continuity_code(_SYS_DIR.parent, root)
+    shutil.copyfile(_SYS_DIR / "env.json", root / "_sys/env.json")
+    (root / "workspace").mkdir()
+    if git_config:
+        config = root / ".engram/git/.gitconfig"
+        config.parent.mkdir(parents=True)
+        config.write_text("[user]\n    name = Fixture\n", encoding="utf-8")
+    env = upgrade_harness.isolated_profile(tmp_path / "profile")
+    result = upgrade_harness.launcher_probe(root, tmp_path, env, custom=False)
+    assert result.get("GIT_CONFIG_GLOBAL") == (".engram/git/.gitconfig" if git_config else None)
 
 
 def test_continuity_rollback_receipt_lists_only_expected_empty_directories(tmp_path):

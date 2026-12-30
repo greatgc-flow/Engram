@@ -303,102 +303,179 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          CONTINUITY_DIAGNOSTICS: &continuity_diagnostics |
+            function Start-ContinuityStep($name, $kind) {
+              $script:failureStep = $name
+              $script:failureCategory = $kind
+              $script:lastOutput = @()
+            }
+            function Invoke-ContinuityCommand($program, [string[]]$arguments, [switch]$AllowFailure) {
+              $output = @(& $program @arguments 2>&1)
+              $script:commandExit = $LASTEXITCODE
+              $script:lastOutput = @($output | ForEach-Object { ([string]$_) -split '\r?\n' } |
+                Where-Object { $_.Trim() } | Select-Object -Last 6)
+              if ($script:commandExit -and -not $AllowFailure) {
+                throw "$program exited $script:commandExit"
+              }
+              $output | Where-Object { $_ -is [string] }
+            }
+            function Save-ContinuityFailure($phase, $message) {
+              $lines = @($script:lastOutput)
+              if ($message) { $lines += [string]$message }
+              $lines = @($lines | Select-Object -Last 6 | ForEach-Object {
+                $line = $_ -replace '(?i)(?:file:/+|[a-z]:[\\/]|\\\\|(?<![\w:/])/(?![\s/]))[^\r\n]*', '<path>'
+                if ($line.Length -gt 180) { $line = $line.Substring(0, 180) }
+                $line.Trim()
+              })
+              @{
+                phase = $phase; step = $script:failureStep
+                category = $script:failureCategory; last_output = $lines
+              } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (
+                Join-Path $base "failure-$phase-$script:failureStep.json"
+              ) -Encoding utf8
+            }
         run: |
           $base = Join-Path $env:RUNNER_TEMP "continuity-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $base | Out-Null
           "CONTINUITY_DIR=$base" >> $env:GITHUB_ENV
-          $pages = Join-Path $base 'releases.json'
-          gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" > $pages
-          if ($LASTEXITCODE) { throw 'HOLD: cannot list published baselines' }
-          $selection = python -B tools/release_gate/upgrade_harness.py select-baseline $pages --required-tag v3.13.2
-          if ($LASTEXITCODE) { throw 'HOLD: no verified portable baseline selection' }
-          $baseline = $selection | ConvertFrom-Json
-          "CONTINUITY_TAG=$($baseline.tag)" >> $env:GITHUB_ENV
-          "CONTINUITY_BASELINE_SHA=$($baseline.sha256)" >> $env:GITHUB_ENV
-          $baselineZip = Join-Path $base 'baseline.zip'
-          gh release download $baseline.tag --pattern $baseline.asset --output $baselineZip
-          if ($LASTEXITCODE) { throw 'HOLD: cannot download selected portable asset' }
-          if ((Get-FileHash -LiteralPath $baselineZip -Algorithm SHA256).Hash -ne $baseline.sha256) {
-            throw 'HOLD: published baseline digest mismatch'
+          . ([scriptblock]::Create($env:CONTINUITY_DIAGNOSTICS))
+          $PSNativeCommandUseErrorActionPreference = $false
+          try {
+            Start-ContinuityStep 'list-baselines' 'setup unavailable'
+            $pages = Join-Path $base 'releases.json'
+            Invoke-ContinuityCommand gh @('api', '--paginate', '--slurp', "repos/$env:GITHUB_REPOSITORY/releases?per_page=100") > $pages
+            Start-ContinuityStep 'select-baseline' 'input verification'
+            $selection = Invoke-ContinuityCommand python @('-B', 'tools/release_gate/upgrade_harness.py', 'select-baseline', $pages, '--required-tag', 'v3.13.2')
+            $baseline = $selection | ConvertFrom-Json
+            "CONTINUITY_TAG=$($baseline.tag)" >> $env:GITHUB_ENV
+            "CONTINUITY_BASELINE_SHA=$($baseline.sha256)" >> $env:GITHUB_ENV
+            Start-ContinuityStep 'download-baseline' 'setup unavailable'
+            $baselineZip = Join-Path $base 'baseline.zip'
+            Invoke-ContinuityCommand gh @('release', 'download', $baseline.tag, '--pattern', $baseline.asset, '--output', $baselineZip) | Out-Null
+            Start-ContinuityStep 'verify-baseline' 'input verification'
+            if ((Get-FileHash -LiteralPath $baselineZip -Algorithm SHA256).Hash -ne $baseline.sha256) {
+              throw 'published baseline digest mismatch'
+            }
+          } catch {
+            Save-ContinuityFailure 'baseline' $_.Exception.Message
+            throw "HOLD: $script:failureStep ($script:failureCategory)"
           }
       - name: Build and stage the branch rehearsal
         id: continuity-stage
         if: ${{ !cancelled() && steps.continuity-baseline.outcome == 'success' }}
         shell: pwsh
+        env:
+          CONTINUITY_DIAGNOSTICS: *continuity_diagnostics
         run: |
-          $baseline = Join-Path $env:CONTINUITY_DIR 'baseline.zip'
-          python -B tools/release_gate/upgrade_harness.py continuity-stage $env:CONTINUITY_DIR $baseline $env:CONTINUITY_TAG $env:CONTINUITY_BASELINE_SHA
-          if ($LASTEXITCODE) { throw 'HOLD: could not stage reviewed continuity inputs' }
+          $base = $env:CONTINUITY_DIR
+          . ([scriptblock]::Create($env:CONTINUITY_DIAGNOSTICS))
+          $PSNativeCommandUseErrorActionPreference = $false
+          Start-ContinuityStep 'stage-inputs' 'input staging'
+          try {
+            $baseline = Join-Path $base 'baseline.zip'
+            Invoke-ContinuityCommand python @('-B', 'tools/release_gate/upgrade_harness.py', 'continuity-stage', $base, $baseline, $env:CONTINUITY_TAG, $env:CONTINUITY_BASELINE_SHA) | Out-Null
+          } catch {
+            Save-ContinuityFailure 'staging' $_.Exception.Message
+            throw "HOLD: $script:failureStep ($script:failureCategory)"
+          }
       - name: Freeze released setup and rehearse continuity in disconnected guests
         id: continuity
         if: ${{ !cancelled() && steps.continuity-stage.outcome == 'success' }}
         timeout-minutes: 40
         shell: pwsh
+        env:
+          CONTINUITY_DIAGNOSTICS: *continuity_diagnostics
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $service = Get-Service docker
-          if ($service.Status -ne 'Running') { Start-Service docker }
-          $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
+          $base = $env:CONTINUITY_DIR
+          . ([scriptblock]::Create($env:CONTINUITY_DIAGNOSTICS))
           $image = 'mcr.microsoft.com/windows/servercore:ltsc2022'
           $frozen = "engram-continuity:$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $kit = Join-Path $env:CONTINUITY_DIR 'kit'
+          $kit = Join-Path $base 'kit'
           $runEnv = @('--env', "GITHUB_RUN_ID=$env:GITHUB_RUN_ID", '--env', "GITHUB_RUN_ATTEMPT=$env:GITHUB_RUN_ATTEMPT")
           $guest = @('C:\kit\engine\python.exe', '-B', '-X', 'utf8', 'C:\kit\tools\release_gate\upgrade_harness.py')
           $guestPaths = @('C:\kit', 'C:\rehearsal', 'C:\continuity.json')
-          $setup = docker create --isolation process --network nat @runEnv $image @guest continuity-setup @guestPaths
-          if ($LASTEXITCODE) { throw 'HOLD: setup unavailable (cannot create connected guest)' }
+          function Invoke-ContinuityGuest($phase, $container, $infrastructureCategory) {
+            Start-ContinuityStep 'run-guest' $infrastructureCategory
+            Invoke-ContinuityCommand docker @('start', '--attach', $container) -AllowFailure | Out-Null
+            $guestExit = $script:commandExit
+            $guestOutput = $script:lastOutput
+            Start-ContinuityStep 'copy-guest-receipt' $infrastructureCategory
+            try {
+              Invoke-ContinuityCommand docker @('cp', "${container}:C:\continuity.json", (Join-Path $base "$phase.json")) | Out-Null
+            } catch {
+              Save-ContinuityFailure $phase $_.Exception.Message
+              Start-ContinuityStep 'run-guest' $infrastructureCategory
+              $script:lastOutput = $guestOutput
+              throw "guest exit $guestExit with no receipt"
+            }
+            if ($guestExit) {
+              Start-ContinuityStep 'run-guest' 'guest execution'
+              $script:lastOutput = $guestOutput
+              throw "guest exit $guestExit"
+            }
+          }
+          $setup = $null
           $committed = $false
           $failed = $false
           try {
-            docker cp $kit "${setup}:C:\kit"
-            if ($LASTEXITCODE) { throw 'HOLD: setup unavailable (cannot transfer verified kit)' }
-            docker start --attach $setup
-            $setupExit = $LASTEXITCODE
-            docker cp "${setup}:C:\continuity.json" (Join-Path $env:CONTINUITY_DIR 'setup.json')
-            $copyExit = $LASTEXITCODE
-            if ($setupExit -or $copyExit) { throw "HOLD: setup unavailable (guest $setupExit, receipt $copyExit)" }
+            Start-ContinuityStep 'start-container-service' 'setup unavailable'
+            $service = Get-Service docker
+            if ($service.Status -ne 'Running') { Start-Service docker }
+            $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
+            Start-ContinuityStep 'create-connected-guest' 'setup unavailable'
+            $setup = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'nat') + $runEnv + @($image) + $guest + @('continuity-setup') + $guestPaths)
+            Start-ContinuityStep 'transfer-kit' 'setup unavailable'
+            Invoke-ContinuityCommand docker @('cp', $kit, "${setup}:C:\kit") | Out-Null
+            Invoke-ContinuityGuest 'setup' $setup 'setup unavailable'
             # The setup command has exited. Commit the stopped container with its installed root at the same path.
-            docker commit $setup $frozen
-            if ($LASTEXITCODE) { throw 'HOLD: setup unavailable (cannot freeze installed guest)' }
+            Start-ContinuityStep 'freeze-installed-guest' 'setup unavailable'
+            Invoke-ContinuityCommand docker @('commit', $setup, $frozen) | Out-Null
             $committed = $true
+          } catch {
+            Save-ContinuityFailure 'setup' $_.Exception.Message
+            throw "HOLD: $script:failureStep ($script:failureCategory)"
           } finally {
-            docker rm $setup
-            if ($LASTEXITCODE) {
-              Write-Warning 'Could not remove continuity setup guest'
-              $failed = $true
+            if ($setup) {
+              Start-ContinuityStep 'remove-setup-guest' 'guest cleanup'
+              try {
+                Invoke-ContinuityCommand docker @('rm', $setup) | Out-Null
+              } catch {
+                Save-ContinuityFailure 'setup' $_.Exception.Message
+                $failed = $true
+              }
             }
           }
           try {
             foreach ($scenario in @('customised', 'unmodified', 'rollback')) {
-              $container = docker create --isolation process --network none @runEnv $frozen @guest continuity-run @guestPaths $scenario
-              if ($LASTEXITCODE) {
-                Write-Warning "Cannot create disconnected guest for $scenario"
-                $failed = $true
-                continue
-              }
+              $container = $null
               try {
-                docker start --attach $container
-                $guestExit = $LASTEXITCODE
-                docker cp "${container}:C:\continuity.json" (Join-Path $env:CONTINUITY_DIR "$scenario.json")
-                $copyExit = $LASTEXITCODE
-                if ($guestExit -or $copyExit) {
-                  Write-Warning "Continuity $scenario held (guest $guestExit, receipt $copyExit)"
-                  $failed = $true
-                }
+                Start-ContinuityStep 'create-disconnected-guest' 'guest infrastructure'
+                $container = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'none') + $runEnv + @($frozen) + $guest + @('continuity-run') + $guestPaths + @($scenario))
+                Invoke-ContinuityGuest $scenario $container 'guest infrastructure'
+              } catch {
+                Save-ContinuityFailure $scenario $_.Exception.Message
+                $failed = $true
               } finally {
-                docker rm $container
-                if ($LASTEXITCODE) {
-                  Write-Warning "Could not remove disconnected guest for $scenario"
-                  $failed = $true
+                if ($container) {
+                  Start-ContinuityStep 'remove-scenario-guest' 'guest cleanup'
+                  try {
+                    Invoke-ContinuityCommand docker @('rm', $container) | Out-Null
+                  } catch {
+                    Save-ContinuityFailure $scenario $_.Exception.Message
+                    $failed = $true
+                  }
                 }
               }
             }
           } finally {
             if ($committed) {
-              docker image rm $frozen
-              if ($LASTEXITCODE) {
-                Write-Warning 'Could not remove frozen continuity image'
+              Start-ContinuityStep 'remove-frozen-image' 'guest cleanup'
+              try {
+                Invoke-ContinuityCommand docker @('image', 'rm', $frozen) | Out-Null
+              } catch {
+                Save-ContinuityFailure 'rehearsal' $_.Exception.Message
                 $failed = $true
               }
             }
@@ -434,13 +511,20 @@ jobs:
               $evidence[$phase] = @{ status = 'NOT_RUN'; receipt = 'unavailable' }
             }
           }
+          $evidence.host_failures = @(Get-ChildItem -LiteralPath $base -Filter 'failure-*.json' -File |
+            ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json -AsHashtable })
+          foreach ($phase in @('setup', 'customised', 'unmodified', 'rollback')) {
+            $hostFailure = $evidence.host_failures | Where-Object { $_.phase -eq $phase } | Select-Object -First 1
+            if ($evidence[$phase].status -eq 'NOT_RUN' -and $hostFailure) {
+              $evidence[$phase].status = 'HOLD'
+              $evidence[$phase].classification = $hostFailure.category
+              $evidence[$phase].failure = $hostFailure
+            }
+          }
           if ($env:CONTINUITY_OUTCOME -eq 'success' -and $evidence.setup.status -eq 'PASS' -and
               $evidence.customised.status -eq 'PASS' -and $evidence.unmodified.status -eq 'PASS' -and
               $evidence.rollback.status -eq 'PASS') {
             $evidence.status = 'PASS'
-          } elseif ($env:STAGE_OUTCOME -eq 'success' -and $evidence.setup.status -ne 'PASS') {
-            $evidence.setup.status = 'HOLD'
-            $evidence.setup.classification = 'setup unavailable'
           }
           $evidence | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $base 'receipt.json') -Encoding utf8
           if ($env:CONTINUITY_OUTCOME -eq 'success' -and $evidence.status -ne 'PASS') {
