@@ -261,6 +261,56 @@ def test_rebuild_undo_quarantines_crash(tmp_path):
     assert not (venv_dir / "test2.txt").exists()
     assert (Path(paths["venv_failed_backup"]) / backups.PAYLOAD / "test2.txt").exists()
 
+@pytest.mark.parametrize("failure", ["copy", "retire"])
+def test_failed_cross_volume_quarantine_keeps_original(tmp_path, monkeypatch, failure):
+    import errno
+    from core import backups, env_ops
+
+    sys_dir = tmp_path / "_sys"
+    venv = sys_dir / "env/venv"
+    venv.mkdir(parents=True)
+    (venv / "user.txt").write_text("original")
+    root = backups.backups_root(sys_dir) / "venv"
+    create = backups.create
+    copytree = backups.shutil.copytree
+    rename = Path.rename
+
+    def cross_volume(*args):
+        raise OSError(errno.EXDEV, "different device")
+
+    def create_backup(*args, **kwargs):
+        if kwargs["label"] == "broken-venv":
+            kwargs["rename"] = cross_volume
+        return create(*args, **kwargs)
+
+    def partial_copy(src, dst, **kwargs):
+        if failure == "copy" and Path(src) == venv:
+            Path(dst).mkdir()
+            raise OSError("copy failed")
+        return copytree(src, dst, **kwargs)
+
+    def retire_source(src, dst):
+        if failure == "retire" and src == venv:
+            raise OSError("source is locked")
+        return rename(src, dst)
+
+    monkeypatch.setattr(backups, "create", create_backup)
+    monkeypatch.setattr(backups.shutil, "copytree", partial_copy)
+    monkeypatch.setattr(Path, "rename", retire_source)
+    steps = plan_venv_repair(sys_dir, [{"name": "venv_interpreter", "level": "error"}])
+    result = env_ops.execute(sys_dir, "repair", steps, paths={
+        "venv_backup": root / "original", "venv_failed_backup": root / "failed",
+    })
+    assert result["phase"] == "ROLLED_BACK"
+    assert (venv / "user.txt").read_text() == "original"
+    payload = root / "original" / backups.PAYLOAD
+    if failure == "copy":
+        assert not payload.exists()
+    else:
+        assert (payload / "user.txt").read_text() == "original"
+    assert not (root / "failed").exists()
+
+
 def test_refresh_foreign_files(tmp_path):
     sys_dir = tmp_path / "_sys"
     sys_dir.mkdir()
@@ -504,6 +554,38 @@ def test_refresh_undo_restores_original_interpreter_files(tmp_path, linked):
         assert executable.readlink() == Path("../../python.exe")
 
 
+def test_refresh_undo_restores_dangling_links_and_absence(tmp_path):
+    from core import env_ops
+
+    def failing(argv, timeout):
+        dangling.unlink()
+        dangling.symlink_to("wrong.dll")
+        extra.symlink_to("also-missing.dll")
+        activation.unlink()
+        new_dir.mkdir()
+        (new_dir / "_virtualenv.pth").write_text("new")
+        return 1, "partial refresh"
+
+    sys_dir, scripts, by_name, ctx = _patch_skew_ctx(tmp_path, failing)
+    dangling = scripts / "python3.dll"
+    extra = scripts / "python313.dll"
+    activation = scripts / "activate.bat"
+    activation.write_text("original")
+    new_dir = scripts.parent / "Lib"
+    try:
+        dangling.symlink_to("missing.dll")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("account cannot create symlinks")
+    result = env_ops.execute(sys_dir, "repair", list(by_name.values()), paths=ctx.paths)
+    assert result["phase"] == "ROLLED_BACK"
+    assert dangling.readlink() == Path("missing.dll")
+    assert not os.path.lexists(extra)
+    assert activation.read_text() == "original"
+    assert not new_dir.exists()
+
+
 def test_refresh_undo_fails_loudly_without_backup(tmp_path):
     sys_dir, scripts, by_name, ctx = _patch_skew_ctx(tmp_path, FakeRunner())
     with pytest.raises(RuntimeError, match="backup not found"):
@@ -531,15 +613,13 @@ def test_regen_failure_raises_and_does_not_commit_backups(tmp_path):
 
 
 def test_refresh_undo_fails_on_unreadable_payload(tmp_path, monkeypatch):
+    from core import backups
+
     sys_dir, scripts, by_name, ctx = _patch_skew_ctx(tmp_path, FakeRunner())
     by_name["backup-interpreter-files"].do(ctx)
-    real_walk = os.walk
-
-    def bad_walk(top, topdown=True, onerror=None, followlinks=False):
-        if onerror:
-            onerror(OSError("denied"))
-        return real_walk(top, topdown, onerror, followlinks)
-    monkeypatch.setattr(os, "walk", bad_walk)
+    def bad_fingerprint(path):
+        raise OSError("denied")
+    monkeypatch.setattr(backups, "_tree_fingerprint", bad_fingerprint)
     with pytest.raises(OSError):
         by_name["refresh-interpreter"].undo(ctx)
 

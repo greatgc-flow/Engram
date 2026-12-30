@@ -5,7 +5,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 # Windows Container Isolation file/directory storage tags (Windows SDK winnt.h).
@@ -17,6 +17,7 @@ class ReparseEntry(TypedDict):
     tag: str
     target: str | None
     directory: bool
+    interpreter: NotRequired[dict[str, int | str]]
 
 
 InventoryValue = str | None | ReparseEntry
@@ -63,14 +64,31 @@ def _reparse_entry(path: Path, metadata: os.stat_result) -> ReparseEntry | None:
     }
 
 
+def interpreter_identity(path: Path) -> dict[str, int | str]:
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("recorded external interpreter is not a regular file")
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    after = path.lstat()
+    if not os.path.samestat(before, info) or not os.path.samestat(info, after) or (
+        before.st_size, before.st_mtime_ns
+    ) != (after.st_size, after.st_mtime_ns):
+        raise ValueError("recorded external interpreter changed while reading")
+    return {"device": info.st_dev, "file": info.st_ino, "sha256": digest}
+
+
 def tree_inventory(root: Path, exclude: Path | None = None, *,
                    interpreter: Path | None = None,
                    observed: dict[str, ReparseEntry] | None = None) -> dict[str, InventoryValue]:
     root = root.absolute()
     exclude = exclude.absolute() if exclude is not None else None
     tree: dict[str, InventoryValue] = {}
+    external_identity: dict[str, int | str] | None = None
 
     def visit(path: Path, metadata: os.stat_result) -> None:
+        nonlocal external_identity
         name = path.relative_to(root).as_posix()
         entry = _reparse_entry(path, metadata)
         if entry is not None:
@@ -87,10 +105,12 @@ def tree_inventory(root: Path, exclude: Path | None = None, *,
             if entry["kind"] == "unknown" or (path == root and target is not None):
                 raise ReparseError("unexpected reparse point", name, receipt_entry)
             if destination is not None:
-                if not destination.is_relative_to(root) and (
-                    entry["kind"] != "symlink" or entry["directory"] or destination != interpreter
-                ):
-                    raise ReparseError("link leaves installation", name, receipt_entry)
+                if not destination.is_relative_to(root):
+                    if entry["kind"] != "symlink" or entry["directory"] or destination != interpreter:
+                        raise ReparseError("link leaves installation", name, receipt_entry)
+                    if external_identity is None:
+                        external_identity = interpreter_identity(destination)
+                    entry["interpreter"] = external_identity
                 tree[name] = entry
                 return
         if stat.S_ISDIR(metadata.st_mode):

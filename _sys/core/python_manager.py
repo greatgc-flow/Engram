@@ -487,6 +487,8 @@ def plan_python_update(
         ref = backup_ref(ctx, key, kind)
         if ref is not None:
             if (ref.path / backups.PAYLOAD).is_dir():
+                if backups.original_in_place(ref):
+                    raise RuntimeError(f"backup move did not complete: {ref.path}")
                 return
             if ref.meta.get("state") == "restored":
                 raise RuntimeError(f"backup was already restored: {ref.path}")
@@ -510,12 +512,15 @@ def plan_python_update(
 
     def restore_directory(ctx, source, key, kind, *, failed_key=None):
         ref = backup_ref(ctx, key, kind)
-        payload = ref.path / backups.PAYLOAD if ref is not None else None
 
-        if payload is not None and payload.is_dir():
+        if ref is not None and backups.original_in_place(ref):
+            return
+        if ref is not None and (ref.path / backups.PAYLOAD).is_dir():
             if Path(ref.meta.get("source_path", "")) != source:
                 raise RuntimeError(f"unexpected restore target in {ref.path}")
             if source.exists():
+                if "source_identity" not in ref.meta:
+                    raise RuntimeError(f"could not verify which directory is in place: {source}")
                 preserve_dir(
                     ctx,
                     source,
@@ -526,6 +531,8 @@ def plan_python_update(
             backups.restore(ref, rename=robust_rename, sleep=sleep)
             return
 
+        if ref is not None and (ref.meta.get("state") != "restored" or not source.is_dir()):
+            raise RuntimeError(f"original directory could not be verified: {source}")
         # No payload means either the forward move never happened, or an undo
         # already restored it. Neither case authorizes touching the live tree.
         # Only an explicit pre-mutation absence receipt permits removing a new

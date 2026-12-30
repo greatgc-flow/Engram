@@ -530,6 +530,41 @@ class UpgradeGateTests(unittest.TestCase):
             self.assertEqual(evidence["updater_source"], "candidate")
             self.assertEqual(evidence["scenarios"]["rollback"], "PASS")
 
+    def test_standalone_holds_when_success_replaces_link(self):
+        from unittest.mock import patch
+
+        target, candidate, identity = self.fixture(self.root)
+        real_update = upgrade_harness.public_update
+        venv = target / "_sys/env/venv"
+        venv.mkdir(parents=True)
+        (venv / "base.exe").write_bytes(b"interpreter")
+        link = venv / "python.exe"
+        make_test_link(link, "base.exe")
+
+        def replace_link(root, *args, **kwargs):
+            result = real_update(root, *args, **kwargs)
+            if root == target:
+                link.unlink()
+                link.write_bytes(b"interpreter")
+            return result
+
+        with patch.object(upgrade_harness, "public_update", replace_link):
+            with pytest.raises(ValueError, match="python.exe"):
+                upgrade_harness.run_upgrade_gate(target, candidate, identity, "v1.0.0")
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows junction")
+    def test_standalone_holds_before_cloning_a_junction(self):
+        import _winapi
+        from unittest.mock import patch
+
+        target, candidate, identity = self.fixture(self.root)
+        (target / "data").mkdir()
+        _winapi.CreateJunction(str(target / "data"), str(target / "data-link"))
+        with patch.object(upgrade_harness, "public_update") as update:
+            with pytest.raises(ValueError, match="data-link"):
+                upgrade_harness.run_upgrade_gate(target, candidate, identity, "v1.0.0")
+        update.assert_not_called()
+
     def test_candidate_version_equal_previous_stable_holds(self):
         with self.temporary_directory() as temp:
             target, candidate, identity = self.fixture(
@@ -1015,6 +1050,8 @@ def freeze_fixture(kit, work):
     ("[WinError 10054] An existing connection was forcibly closed by the remote host", "", True),
     ("[Errno 28] No space left on device", "", False),
     ("<urlopen error timed out>", "\n[!] bat failed: Canary failed: bad version", False),
+    ("<urlopen error timed out>", "\n[!] bat failed: Canary failed: connection reset", False),
+    ("<urlopen error timed out>", "\n[!] bat failed: checksum error: connection reset", False),
 ])
 def test_setup_classifies_terminal_native_download_failure(detail, later_failure, transfer):
     output = (
@@ -1186,11 +1223,24 @@ def test_inventory_allows_only_the_recorded_external_interpreter(tmp_path):
     root = tmp_path / "installed"
     root.mkdir()
     interpreter = tmp_path / "python.exe"
+    interpreter.write_bytes(b"original")
     make_test_link(root / "python.exe", "../python.exe")
     before = upgrade_harness.tree_inventory(root, interpreter=interpreter)
     assert before["python.exe"]["target"] == "../python.exe"
     with pytest.raises(ValueError, match="link leaves installation"):
         upgrade_harness.tree_inventory(root, interpreter=tmp_path / "other.exe")
+    interpreter.write_bytes(b"modified")
+    with pytest.raises(ValueError, match="python.exe"):
+        upgrade_harness.verify_inventory(
+            before, upgrade_harness.tree_inventory(root, interpreter=interpreter), label="installed tree",
+        )
+    replacement = tmp_path / "replacement.exe"
+    replacement.write_bytes(b"original")
+    os.replace(replacement, interpreter)
+    with pytest.raises(ValueError, match="python.exe"):
+        upgrade_harness.verify_inventory(
+            before, upgrade_harness.tree_inventory(root, interpreter=interpreter), label="installed tree",
+        )
 
 
 @pytest.mark.parametrize("tag", [0x80000018, 0x90001018, 0x8000FFFF])
@@ -1433,6 +1483,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             setup = work / "setup.json"
             upgrade_harness.write_json(setup, json.loads(setup.read_bytes()) | {
                 "base_executable": str(interpreter),
+                "base_executable_identity": upgrade_harness.interpreter_identity(interpreter),
             })
     scenario = {"pre-handoff loss": "rollback", "pre-handoff file replaced by directory": "rollback",
                 "pre-handoff file replaced with different case": "rollback",

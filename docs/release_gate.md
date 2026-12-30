@@ -351,11 +351,13 @@ v3.8.0 first shipped the seam; v3.8.1 first enforced previous-updater-only
 evidence (#20). No staging implementation is copied into the harness.
 
 A separate clone exercises deterministic failure after replacement through a
-PowerShell filesystem boundary wrapper. Undo must expose `ROLLBACK_IN_PROGRESS`,
-end in `FAILED_ROLLED_BACK`, and preserve the full file inventory captured at
-handoff, excluding only `_sys/data/temp` helper artifacts. Public updater
-bookkeeping before handoff remains in that inventory. Success must install the
-candidate version and preserve seeded user data. Promotion requires both
+PowerShell filesystem boundary wrapper. The standalone gate compares the clone
+against its source before invoking the updater. It preserves symlinks with their
+raw targets and holds for junctions or links the clone cannot preserve safely.
+Undo must expose `ROLLBACK_IN_PROGRESS` and end in `FAILED_ROLLED_BACK`. The
+gate compares the whole tree at handoff and after undo, checks the update scratch
+inventory, and verifies the success overlay against the candidate files, preserved
+entries and named updater records. Promotion requires both
 `scenarios: {upgrade: PASS, rollback: PASS}` and the recorded updater source.
 
 The branch continuity rehearsal pins the published 3.13.2 portable ZIP and
@@ -373,13 +375,15 @@ The connected guest then runs the release's
 closed. Released native canaries still run. The receipt names the skipped AI
 CLIs and VS Code. Before freezing the guest, the gate checks the install
 identity, core venv and snapshot, and checks both the released install state and doctor for omissions
-beyond those flags. The last failed operation in the released setup output
-determines whether setup ended on a failed transfer. Failed transfers and
+beyond those flags. The gate classifies transfer failures using the released
+bootstrap, download and pip records. Failed transfers and
 unavailable guest infrastructure produce a `setup unavailable` HOLD. Other
 setup command failures produce a `setup execution` HOLD. The workflow commits the
 stopped setup guest to a local image and starts fresh guests from it with
 `--network none`. Each guest checks for outbound interfaces before and after
-the rehearsal.
+the rehearsal. If virtualenv records an external base executable, setup freezes
+that file's identity and SHA-256. The guest validates them against setup, and
+link inventories compare the raw link and the interpreter file independently.
 
 The unmodified scenario uses the installed tree produced by setup. The
 customised and rollback scenarios add user fixtures, differently formatted
@@ -392,6 +396,27 @@ update. The staged media is detached before invoking released
 The harness observes the updater's result and verifies the released helper at
 handoff. A per-invocation identifier binds the transported proposal path to the
 update, and the helper plan supplies both versions.
+
+The 3.13.2 → 3.13.3 rehearsal uses the revised gate and classifier during
+setup and update verification. The installed 3.13.2 updater, provisioner and
+helper execute the update itself. Candidate backup publication and undo,
+patch-refresh rollback, loader diagnostics and helper path protections apply
+when the corresponding installed 3.13.3 code runs on a later operation.
+Patch refresh saves a verified copy of the venv because virtualenv can also
+change activation scripts and site-packages support files. Undo checks that
+snapshot before restoring it, including dangling links and entries absent
+before the refresh.
+The loader canary runs before replacing the active tool. Its Windows loader
+status `0xC0000135` supplies the DLL diagnostic and permits working app-local
+dependencies.
+
+The update ships the new `_sys/defaults/runtimes.json`. A live
+`_sys/runtimes.json` still takes precedence and can omit the new DLL metadata.
+The explicit `_sys\core\dispatch.bat migrate-layout` merges upstream
+declarations where the live component still matches the stored defaults base.
+When the old defaults base is missing or a component is retained as a local edit, copy the desired
+`windows_runtime_dlls` fields into the live entries while preserving the other
+settings. The 3.13.3 canary diagnostic also works with an older declaration.
 
 The gate rejects candidate files that collide with installed paths absent from
 the verified released package. The success inventory checks the candidate

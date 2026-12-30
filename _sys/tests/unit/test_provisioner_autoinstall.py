@@ -88,18 +88,34 @@ def _make_deploy_ctx(tmp_path: Path, runtimes: dict) -> tuple[Path, dict]:
 
 
 class TestDeployOutcomeTruthfulness:
-    def test_missing_windows_runtime_stops_deploy_before_download(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize("returncode", [0, 0xC0000135, -1073741515])
+    def test_windows_canary_diagnoses_missing_runtime(self, monkeypatch, tmp_path, returncode):
+        monkeypatch.setattr(pv.sys, "platform", "win32")
+        monkeypatch.setattr(pv.subprocess, "run", lambda *args, **kwargs:
+                            pv.subprocess.CompletedProcess(args, returncode, b"", b""))
+        ok, detail = pv._run_canary(tmp_path, {"argv": ["fixture.exe"]})
+        assert ok is (returncode == 0)
+        if returncode:
+            assert "Microsoft Visual C++ v14 Redistributable (x64)" in detail
+            assert "0xC0000135" in detail
+
+    def test_scoped_current_tool_does_not_require_system_dlls(self, monkeypatch, tmp_path):
         sys_dir, ctx = _make_deploy_ctx(tmp_path, {})
-        config = sys_dir / "runtimes.json"
-        config.write_text(json.dumps({
-            "runtimes": {"nodejs": {"version": "1", "url": "https://example/node.zip"}},
-            "tools": {"fixture": {"windows_runtime_dlls": ["vcruntime140_1.dll"]}},
+        (sys_dir / "runtimes.json").write_text(json.dumps({
+            "runtimes": {}, "tools": {"fixture": {
+                "version": "1", "windows_runtime_dlls": ["vcruntime140_1.dll"],
+            }},
         }), encoding="utf-8")
+        dest = sys_dir / "tools/fixture"
+        dest.mkdir(parents=True)
+        (dest / "fixture.exe").touch()
+        (dest / "vcruntime140_1.dll").touch()
+        ctx["only"] = ["fixture"]
         monkeypatch.setattr(pv.sys, "platform", "win32")
         monkeypatch.setenv("SystemRoot", str(tmp_path))
-        monkeypatch.setattr(pv, "ensure_runtime", lambda *a, **kw: pytest.fail("started runtime install"))
-        with pytest.raises(RuntimeError, match=r"Visual C\+\+.*x64.*vcruntime140_1\.dll"):
-            pv.deploy(ctx)
+        monkeypatch.setattr(pv, "_already_current", lambda *args: True)
+        monkeypatch.setattr(pv, "_install_atomic", lambda *args, **kwargs: pytest.fail("started install"))
+        assert pv.deploy(ctx)["status"] == "success"
 
     def test_success_result_with_missing_postcondition_fails_deploy(self, monkeypatch, tmp_path):
         sys_dir, ctx = _make_deploy_ctx(tmp_path, {

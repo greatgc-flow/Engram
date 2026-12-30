@@ -84,7 +84,7 @@ def interpreter_file_set(venv_dir: Path) -> list[Path]:
     candidates = [venv_dir / "pyvenv.cfg", scripts / "python.exe", scripts / "pythonw.exe"]
     if scripts.exists():
         for f in scripts.iterdir():
-            if not f.is_file():
+            if not (f.is_file() or f.is_symlink()):
                 continue
             name = f.name.lower()
             if (name.startswith("python3") and name.endswith(".dll")) or \
@@ -94,7 +94,7 @@ def interpreter_file_set(venv_dir: Path) -> list[Path]:
                 if f not in candidates:
                     candidates.append(f)
     
-    res = [f.relative_to(venv_dir) for f in candidates if f.exists()]
+    res = [f.relative_to(venv_dir) for f in candidates if os.path.lexists(f)]
     return sorted(res)
 
 

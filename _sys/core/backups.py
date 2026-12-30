@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -139,9 +140,9 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _tree_fingerprint(path: Path) -> dict[str, tuple[int, str] | tuple[str, bool, str]]:
+def _tree_fingerprint(path: Path) -> dict[str, None | tuple[int, str] | tuple[str, bool, str]]:
     """Fingerprint file bytes and verify symlink type and target without dereferencing."""
-    out: dict[str, tuple[int, str] | tuple[str, bool, str]] = {}
+    out: dict[str, None | tuple[int, str] | tuple[str, bool, str]] = {}
     pending = [path]
     while pending:
         with os.scandir(pending.pop()) as entries:
@@ -155,6 +156,7 @@ def _tree_fingerprint(path: Path) -> dict[str, tuple[int, str] | tuple[str, bool
                 elif attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
                     raise BackupVerificationError(f"cross-volume copy cannot preserve reparse point: {name}")
                 elif stat.S_ISDIR(info.st_mode):
+                    out[name] = None
                     pending.append(full)
                 else:
                     with full.open("rb") as stream:
@@ -170,31 +172,68 @@ def _rmtree(path: Path) -> None:
     shutil.rmtree(path, onerror=_on_error)
 
 
+def _identity(path: Path) -> list[int] | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return [info.st_dev, info.st_ino]
+
+
+def original_in_place(ref: BackupRef) -> bool:
+    identity = ref.meta.get("source_identity")
+    return identity is not None and _identity(Path(ref.meta["source_path"])) == identity
+
+
+def _fingerprint_digest(fingerprint: dict) -> str:
+    return hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()
+
+
+def verify_snapshot(ref: BackupRef) -> None:
+    payload = ref.path / PAYLOAD
+    if not payload.is_dir() or _is_reparse_point(payload) or "snapshot_digest" not in ref.meta:
+        raise BackupVerificationError(f"complete directory snapshot backup not found at {ref.path}")
+    if _fingerprint_digest(_tree_fingerprint(payload)) != ref.meta["snapshot_digest"]:
+        raise BackupVerificationError(f"directory snapshot did not verify: {ref.path}")
+
+
+def _copy_dir(src: Path, dst: Path) -> str:
+    before = _tree_fingerprint(src)
+    with tempfile.TemporaryDirectory(prefix=".copy-", dir=dst.parent) as temp:
+        staged = Path(temp) / dst.name
+        shutil.copytree(src, staged, symlinks=True)
+        if _tree_fingerprint(staged) != before or _tree_fingerprint(src) != before:
+            raise BackupVerificationError(f"copy of {src} did not verify; source left in place")
+        staged.rename(dst)
+    return _fingerprint_digest(before)
+
+
 def _move_dir(src: Path, dst: Path, *, rename: Rename, sleep: Callable[[float], None]) -> None:
     """Rename with bounded retry; cross-volume falls back to verified copy -> delete source.
 
     The source is only deleted after the copy verifies file bytes and symlink targets.
     """
+    identity = _identity(src)
     for attempt in range(_RENAME_ATTEMPTS):
         try:
             rename(str(src), str(dst))
-            return
         except OSError as exc:
             if exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == _ERROR_NOT_SAME_DEVICE:
                 break
             if attempt == _RENAME_ATTEMPTS - 1:
                 raise
             sleep(_RENAME_BACKOFF_S * (2 ** attempt))
-    # cross-volume fallback
-    before = _tree_fingerprint(src)
-    shutil.copytree(src, dst, symlinks=True)
-    try:
-        if _tree_fingerprint(dst) != before:
-            raise BackupVerificationError(f"copy of {src} did not verify; source left in place")
-    except (BackupVerificationError, OSError):
-        _rmtree(dst)
-        raise
-    _rmtree(src)
+        else:
+            if identity is None or _identity(dst) != identity or _identity(src) is not None:
+                raise BackupVerificationError(f"rename of {src} did not verify")
+            return
+    _copy_dir(src, dst)
+    # A failed retirement leaves the entire original in place. Delete only
+    # after the name has been detached, so a cleanup error cannot expose half a tree.
+    with tempfile.TemporaryDirectory(prefix=".moved-", dir=src.parent) as temp:
+        retired = Path(temp) / src.name
+        src.rename(retired)
+        _rmtree(retired)
 
 
 # ---- marker I/O ---------------------------------------------------------------------------------
@@ -240,6 +279,7 @@ def create(
     rename: Rename = os.rename,
     sleep: Callable[[float], None] = time.sleep,
     dest: Optional[Path] = None,
+    copy: bool = False,
 ) -> BackupRef:
     """Preserve ``source`` (a directory) in the registry. State starts as ``pending``.
 
@@ -284,6 +324,7 @@ def create(
         "engram_version": engram_version,
         "op_id": op_id,
         "source_path": str(source),
+        "source_identity": _identity(source),
         "reason": reason,
         "size_bytes": _dir_size(source),
         "ttl_days": ttl_days,
@@ -293,7 +334,11 @@ def create(
                          if kind in _ENGINE_ONLY_KINDS else f"engram snapshots restore {dest.name}"),
     }
     _write_meta(dest, meta)                       # write-ahead: marker first
-    _move_dir(source, dest / PAYLOAD, rename=rename, sleep=sleep)
+    if copy:
+        meta["snapshot_digest"] = _copy_dir(source, dest / PAYLOAD)
+        _write_meta(dest, meta)
+    else:
+        _move_dir(source, dest / PAYLOAD, rename=rename, sleep=sleep)
     return BackupRef(kind, dest, meta)
 
 
@@ -460,9 +505,9 @@ def restore(ref: BackupRef, *, rename: Rename = os.rename, sleep: Callable[[floa
         raise ValueError(f"backup {ref.path.name} holds a file snapshot, not a restorable directory")
     target = Path(ref.meta["source_path"])
     payload = ref.path / PAYLOAD
-    if target.exists():
+    if os.path.lexists(target):
         raise FileExistsError(f"restore target already exists: {target}")
-    if not payload.is_dir():
+    if not payload.is_dir() or _is_reparse_point(payload):
         raise FileNotFoundError(f"backup has no payload: {ref.path}")
     target.parent.mkdir(parents=True, exist_ok=True)
     _move_dir(payload, target, rename=rename, sleep=sleep)
