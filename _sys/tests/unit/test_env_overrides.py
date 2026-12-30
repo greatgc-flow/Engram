@@ -12,6 +12,7 @@ from zipfile import ZipFile
 import pytest
 
 from core import dispatcher, launcher, layout, layout_migration, updater, version_resolver
+from core.env_overrides import PathSpec, load_override
 from tools.winget import build_package
 
 FIXTURES = Path(__file__).with_name("fixtures") / "env_overrides"
@@ -59,9 +60,9 @@ def test_both_consumers_keep_local_path(tmp_path, monkeypatch, alias):
     monkeypatch.setenv("PATH", os.pathsep.join(inherited))
     dispatcher._resolve_paths(tmp_path, sys_dir)
     assert os.environ["PATH"].split(os.pathsep) == expected
-    from core.env_overrides import load_effective
-
-    assert len(load_effective(tmp_path).path_entries) == 4
+    effective = load_override(tmp_path, sys_dir)
+    assert effective is not None
+    assert len(effective.path_entries) == 4
     assert not (tmp_path / "bin").exists()
     _json(override, {"schema": 1, "path_entries": []})
     monkeypatch.setenv("PATH", "custom-tail")
@@ -126,8 +127,6 @@ def test_without_override_preserves_legacy_settings(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("with_override", [False, True], ids=["legacy", "strict"])
 def test_malformed_shipped_settings(tmp_path, monkeypatch, with_override):
-    from core.env_overrides import load_effective
-
     sys_dir, override = _tree(tmp_path)
     (sys_dir / "env.json").write_text("{", encoding="utf-8")
     monkeypatch.setenv("PATH", "custom-tail")
@@ -138,7 +137,7 @@ def test_malformed_shipped_settings(tmp_path, monkeypatch, with_override):
             dispatcher._resolve_paths(tmp_path, sys_dir)
         assert os.environ["DEMO_DISPATCH"] == "parent"
         with pytest.raises(ValueError, match="^INVALID_SCHEMA$"):
-            load_effective(tmp_path)
+            load_override(tmp_path, sys_dir)
         with pytest.raises(ValueError, match="^INVALID_SCHEMA$"):
             launcher.build_env(tmp_path, sys_dir)
         assert not (sys_dir / "data/temp").exists()
@@ -147,22 +146,11 @@ def test_malformed_shipped_settings(tmp_path, monkeypatch, with_override):
         assert os.environ["DEMO_DISPATCH"] == "loaded"
         assert os.environ["PATH"] == "custom-tail"
         assert launcher.build_env(tmp_path, sys_dir)["PATH"] == ";custom-tail"
-        assert load_effective(tmp_path).path_entries == ()
-
-
-def test_load_effective_refuses_competing_sys_directories(tmp_path):
-    from core.env_overrides import load_effective
-
-    _tree(tmp_path)
-    _tree(tmp_path, "mapped-system")
-    with pytest.raises(ValueError, match="^UNSAFE_SETTING$"):
-        load_effective(tmp_path)
+        assert load_override(tmp_path, sys_dir) is None
 
 
 @pytest.mark.parametrize("tombstone_map", ["env_vars", "tool_env_vars"])
 def test_delete_tombstone_does_not_cross_maps(tmp_path, tombstone_map):
-    from core.env_overrides import PathSpec, load_effective
-
     sys_dir, override = _tree(tmp_path)
     if tombstone_map == "env_vars":
         shipped_map, value, expected = "tool_env_vars", _spec("tools", "demo"), PathSpec("tools", "demo")
@@ -170,7 +158,8 @@ def test_delete_tombstone_does_not_cross_maps(tmp_path, tombstone_map):
         shipped_map, value, expected = "env_vars", "shipped", "shipped"
     _json(sys_dir / "env.json", {shipped_map: {"DEMO_MOVED": value}})
     _json(override, {"schema": 1, tombstone_map: {"demo_moved": {"op": "delete"}}})
-    effective = load_effective(tmp_path)
+    effective = load_override(tmp_path, sys_dir)
+    assert effective is not None
     assert getattr(effective, shipped_map) == {"DEMO_MOVED": expected}
     assert getattr(effective, tombstone_map) == {}
 
@@ -221,11 +210,11 @@ def test_schema_and_removed_key(tmp_path, monkeypatch, document, code):
 
 
 def test_dormant_replace_key(tmp_path):
-    from core.env_overrides import load_effective
-
-    _, override = _tree(tmp_path)
+    sys_dir, override = _tree(tmp_path)
     _json(override, {"schema": 1, "env_vars": {"DEMO_DORMANT": {"op": "replace", "value": "saved"}}})
-    assert "DEMO_DORMANT" not in load_effective(tmp_path).env_vars
+    effective = load_override(tmp_path, sys_dir)
+    assert effective is not None
+    assert "DEMO_DORMANT" not in effective.env_vars
 
 
 def _digest(path):

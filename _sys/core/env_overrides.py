@@ -298,35 +298,6 @@ def legacy_path_entries(document: dict, root: Path, sys_dir: Path) -> list[str]:
     return entries
 
 
-def load_effective(root: Path) -> EffectiveEnv:
-    """Read the portable root's managed settings without mutating the environment."""
-    sys_dir = root / "_sys"
-    try:
-        aliases = [
-            child for child in root.iterdir()
-            if child.is_dir() and (child / "core/dispatch.bat").is_file()
-        ]
-        if len(aliases) > 1:
-            raise SettingsError("UNSAFE_SETTING")
-        if aliases:
-            sys_dir = aliases[0]
-    except OSError:
-        raise SettingsError("INPUT_UNREADABLE") from None
-    effective = load_override(root, sys_dir)
-    if effective is not None:
-        return effective
-    document = read_legacy_defaults(sys_dir)
-    try:
-        return EffectiveEnv(
-            {key: str(value) for key, value in document.get("env_vars", {}).items()},
-            {key: PathSpec(spec["base"], spec["sub"])
-             for key, spec in document.get("tool_env_vars", {}).items()},
-            _legacy_path_specs(document),
-        )
-    except (AttributeError, KeyError, TypeError):
-        raise SettingsError("INVALID_SCHEMA") from None
-
-
 def prepend_path(
     entries: tuple[PathSpec, ...], inherited: str, root: Path, sys_dir: Path, separator: str,
 ) -> str:
