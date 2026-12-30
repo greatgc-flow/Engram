@@ -6,6 +6,10 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ## [3.13.3] - Unreleased
 
+### Added
+
+- `engram apps inventory` reports installed components, environment package counts, ownership evidence and coverage limits in text or JSON. It can scan multiple installations and save an explicitly requested local report.
+
 ### Changed
 
 - Local pre-release candidate for guarded in-place core update verification. The read-only preflight checks the target and seals a plan for recheck. The offline continuity gate verifies the candidate using its declared version.

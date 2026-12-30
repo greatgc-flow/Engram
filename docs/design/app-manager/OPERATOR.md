@@ -2,6 +2,12 @@
 
 The screens below describe the target. See [the current pilot](README.md#try-the-pilot) for implemented commands. Manual examples below are guidance only. Do not paste them into an unreviewed environment. No automation in this package launches them.
 
+## Inventory an installation
+
+Run `engram apps inventory` for the current installation. To compare two installations and save a private JSON report to a new file in an existing folder, run `engram apps inventory --root ExampleA --root ExampleB --json --write-report components.json`.
+
+Review the environment table for package counts and each component's evidence, owner, and available actions. Check coverage limits before relying on a candidate. The scan skips linked targets and private folders, and leaves package-manager storage, recovery copies, and provisioner npm peers with their owners. Inventory runs offline and performs no installs or updates.
+
 ## First-move decisions
 
 Follow the [four-step guide](README.md#moving-from-a-standalone-installation). Reuse the existing screens. No wizard is required.

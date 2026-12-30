@@ -1,9 +1,155 @@
+import json
+import os
 from pathlib import Path
 
 import pytest
 from core import apps_catalog as catalog
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def put(root, path, content=""):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return target
+
+
+def inventory(root, *args):
+    from core import apps_cli
+
+    return apps_cli.run({"sys_dir": root / "_sys", "args": ["inventory", *args]})
+
+
+def test_lists_all_roles_and_environment_counts_with_action_reasons(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "installation"
+    files = {
+        "_sys/core/version.json": '{}',
+        "_sys/env/python/python.exe": '',
+        "_sys/tools/example/example.exe": '',
+        "_sys/tools/example/.install_manifest.json": '{"tool":"example","declared_version":"1"}',
+        "packs/example/example.zip": '',
+        "project/skills/example/SKILL.md": '',
+        "project/plugins/addon.dll": '',
+        "models/example.gguf": '',
+        "bin/example.cmd": '',
+        "services/example.service": '',
+        "project/.venv/pyvenv.cfg": '',
+        "project/.venv/Lib/site-packages/sample-1.dist-info/METADATA": 'Name: sample\nVersion: 1\n',
+        "_sys/env/venv/pyvenv.cfg": '',
+        "_sys/env/venv/Lib/site-packages/sample-1.dist-info/METADATA": 'Name: sample\nVersion: 1\n',
+        "backup/backups/env/pyvenv.cfg": '',
+        "cache/env/pyvenv.cfg": '',
+        "tmp/env/pyvenv.cfg": '',
+        "project/node/pnpm-lock.yaml": '',
+        "project/node/node_modules/.pnpm/sample@1/node_modules/sample/package.json": '{"name":"sample","version":"1"}',
+        "project/declared/package-lock.json": '{}',
+        "denied/unreadable.exe": '',
+        "long/unreadable.exe": '',
+        "unknown/mystery.exe": '',
+    }
+    for path, value in files.items():
+        put(root, path, value)
+    outside = put(tmp_path, "outside/hidden.exe").parent
+    linked = root / "linked"
+    try:
+        linked.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import subprocess
+
+        subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(linked), str(outside)],
+                       check=True, capture_output=True)
+    scandir = os.scandir
+
+    def scan(path):
+        if Path(path).name == "denied":
+            raise PermissionError(13, "denied")
+        if Path(path).name == "long":
+            raise OSError(36, "too long")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scan)
+    assert inventory(root, "--json")["exit_code"] == 0
+    report = json.loads(capsys.readouterr().out)["installations"][0]
+    assert {row["role"] for row in report["components"]} >= {
+        "core", "runtime", "portable", "pack", "skill", "plugin", "model",
+        "launcher", "service", "package", "unknown",
+    }
+    environments = {row["path"]: row for row in report["environments"]}
+    assert environments["_sys/env/venv"]["package_count"] == 1
+    assert environments["_sys/env/venv"]["eligibility"] == "first"
+    assert environments["project/.venv"]["package_count"] == 1
+    assert environments["project/.venv"]["eligibility"] == "held"
+    assert environments["project/node"]["package_count"] == 1
+    assert environments["project/node"]["manager"] == "pnpm"
+    assert "project/declared" not in environments
+    assert {row["placement"] for row in environments.values()} >= {"backup", "cache", "staged"}
+    assert {row["path"] for row in report["limits"]} >= {"denied", "linked", "long"}
+    assert "hidden.exe" not in json.dumps(report)
+    assert all(row["reason"] and "actions" in row for row in report["components"] + report["environments"])
+    assert inventory(root)["exit_code"] == 0
+    assert "project/.venv" in capsys.readouterr().out
+
+
+def test_inventory_starts_no_program_resolves_nothing_and_writes_only_report(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    from core import apps_plan
+
+    root = tmp_path / "installation"
+    put(root, "_sys/env/venv/pyvenv.cfg", "home = never-read")
+    put(root, "project/package.json", '{"name":"sample","version":"1","token":"never-export"}')
+    put(root, "project/.npmrc", "never-read")
+    put(root, "_sys/env/venv/Lib/site-packages/demo-1.dist-info/METADATA", "Name: demo\nVersion: 1\n")
+    put(root, "_sys/env/venv/Lib/site-packages/demo-1.dist-info/direct_url.json", "never-read")
+    before = sorted(root.rglob("*"))
+    output = tmp_path / "report.json"
+    original_open = Path.open
+
+    def prohibited(*args, **kwargs):
+        pytest.fail("Inventory executed a program or resolver")
+
+    def guarded_open(path, mode="r", *args, **kwargs):
+        if any(flag in mode for flag in "wax+"):
+            assert Path(str(path).removeprefix("\\\\?\\")) == output
+        assert path.name not in {".npmrc", "pyvenv.cfg", "direct_url.json"}
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", prohibited)
+    monkeypatch.setattr(os, "system", prohibited)
+    monkeypatch.setattr(apps_plan, "resolve", prohibited)
+    monkeypatch.setattr(Path, "open", guarded_open)
+    assert inventory(root, "--json", "--write-report", str(output))["exit_code"] == 0
+    assert capsys.readouterr().out == ""
+    assert sorted(root.rglob("*")) == before
+    assert "never-export" not in output.read_text(encoding="utf-8")
+    assert inventory(root, "--json", "--write-report", str(output))["exit_code"] != 0
+
+
+def test_user_npm_prefix_lists_provisioner_peers_under_current_owner(tmp_path, capsys):
+    root = tmp_path / "installation"
+    prefix = "_sys/env/nodejs/npm-global"
+    for name in ("@example/peer", "@example/unverified", "user-tool"):
+        put(root, f"{prefix}/node_modules/{name}/package.json", json.dumps({"name": name, "version": "1"}))
+    put(root, "_sys/defaults/tool-catalog.v1.json", json.dumps({"tools": [
+        {"tool_id": tool, "install": {"mechanism": "npm_peer"},
+         "source": {"discovery_id": f"@example/{tool}"}}
+        for tool in ("peer", "unverified")
+    ]}))
+    put(root, "_sys/tools/peer/.install_manifest.json", json.dumps({
+        "tool": "peer", "url": "npm:@example/peer", "declared_version": "1",
+    }))
+    assert inventory(root, "--json")["exit_code"] == 0
+    report = json.loads(capsys.readouterr().out)["installations"][0]
+    user_prefix = next(row for row in report["environments"] if row["path"] == prefix)
+    assert (user_prefix["eligibility"], user_prefix["package_count"]) == ("first", 3)
+    packages = {row["name"]: row for row in report["components"] if row["role"] == "package"}
+    assert packages["@example/peer"]["owner"] == "provisioner:peer"
+    assert packages["@example/unverified"]["owner"] == "unknown"
+    assert packages["user-tool"]["owner"] == "user npm"
+    assert packages["@example/peer"]["reason"] != packages["user-tool"]["reason"]
 
 
 def test_T001_shared_payload():

@@ -16,6 +16,7 @@ def _parser():
         nargs="?",
         choices=[
             "list",
+            "inventory",
             "enable-packs",
             "import",
             "compare",
@@ -43,6 +44,8 @@ def _parser():
     source.add_argument("--from", dest="source")
     source.add_argument("--exit-code", type=int)
     p.add_argument("--lock")
+    p.add_argument("--root", dest="inventory_roots", action="append", type=Path)
+    p.add_argument("--write-report", type=Path)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--include-plugins", action="store_true")
     mode = p.add_mutually_exclusive_group()
@@ -343,6 +346,31 @@ def _main(root, args):
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
+    if a.action == "inventory":
+        from core import apps_environments
+
+        allowed = {"action", "inventory_roots", "write_report", "json"}
+        if any(value for key, value in vars(a).items() if key not in allowed):
+            parser.error("Use inventory [--root DIR] [--json] [--write-report FILE]")
+        report = apps_store.observe(root, inventory_roots=a.inventory_roots or [root.parent])
+        lines = apps_environments.text_lines(report)
+        if a.write_report:
+            path = apps_environments.plain_absolute(a.write_report)
+            with path.open("x", encoding="utf-8", newline="\n") as output:
+                if a.json:
+                    json.dump(report, output, ensure_ascii=True, indent=2)
+                    output.write("\n")
+                else:
+                    for line in lines:
+                        output.write(line + "\n")
+        elif a.json:
+            print(json.dumps(report))
+        else:
+            for line in lines:
+                print(line)
+        return 0
+    if a.inventory_roots or a.write_report:
+        parser.error("--root and --write-report require inventory")
     if a.action == "enable-packs":
         if args != ["enable-packs", "--offline"]:
             parser.error("Use engram apps enable-packs --offline")

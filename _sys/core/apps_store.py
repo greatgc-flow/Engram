@@ -136,7 +136,16 @@ def managed_rows(root):
     return {**rows, **rows.get(EDITOR, {}).get("addons", {})}
 
 
-def observe(root, c):
+def observe(root, c=None, *, inventory_roots=None):
+    if inventory_roots is not None:
+        from core import apps_environments
+
+        return {
+            "schema_version": 1,
+            "installations": [
+                apps_environments.inspect_environments(path, STATE) for path in inventory_roots
+            ],
+        }
     registry = _state(root)
     installed, cached, prior = {}, [], {}
     for key, row in registry.items():

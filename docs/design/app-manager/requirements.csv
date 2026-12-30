@@ -21,3 +21,4 @@ R19,W7,Install from a verified independent distribution without legacy roots or 
 R20,W7,Restore only chosen settings and data through their owners and keep private recovery separate,T100 T101
 R21,W7,Switch callers after validation and preserve work through update and fallback,T102 T103
 R22,W7,Qualify each released replacement and rescue route before ending source support,T104
+R23,Slice A,"Inventory installed components and their ownership, per-environment package counts, and action eligibility from static local evidence. Report coverage limits and write only an explicitly requested report.",test_apps_inventory.py
