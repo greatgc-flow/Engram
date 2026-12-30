@@ -244,12 +244,21 @@ jobs:
           if ($LASTEXITCODE) { throw 'HOLD: failed to download previous release zip' }
           $prevZip = @(Get-ChildItem $prevDir -Filter *.zip)
           if ($prevZip.Count -ne 1) { throw 'HOLD: expected exactly one zip in previous release' }
+          $assets = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$prevTag" | ConvertFrom-Json
+          $asset = @($assets.assets | Where-Object { $_.name -ceq $prevZip[0].Name })
+          if ($LASTEXITCODE -or $asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:([0-9a-f]{64})$') {
+            throw 'HOLD: missing published previous release zip digest'
+          }
+          "PREV_SHA256=$($asset[0].digest.Substring(7))" >> $env:GITHUB_ENV
           "PREV_ZIP=$($prevZip[0].FullName)" >> $env:GITHUB_ENV
       - name: Extract previous release to isolated root
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP "isolated-upgrade-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if (Test-Path -LiteralPath $root) { throw 'HOLD: isolated root already exists' }
+          if ((Get-FileHash -LiteralPath $env:PREV_ZIP -Algorithm SHA256).Hash -ne $env:PREV_SHA256) {
+            throw 'HOLD: previous release zip digest mismatch'
+          }
           Expand-Archive -LiteralPath $env:PREV_ZIP -DestinationPath $root
           "ISOLATED_ROOT=$root" >> $env:GITHUB_ENV
       - name: Seed user data
@@ -268,6 +277,8 @@ jobs:
             --candidate-zip $candZip[0].FullName `
             --candidate-json release/candidate.json `
             --prev-tag $env:PREV_TAG `
+            --baseline-zip $env:PREV_ZIP `
+            --baseline-sha256 $env:PREV_SHA256 `
             --out release/upgrade_evidence.json
           if ($LASTEXITCODE) { throw 'HOLD: upgrade harness failed' }
       - name: Ensure upgrade evidence on failure

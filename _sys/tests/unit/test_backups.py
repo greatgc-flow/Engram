@@ -244,6 +244,7 @@ def test_restore_moves_payload_back_to_the_original_path(sys_dir, tmp_path):
     backups.commit(ref, now=NOW)
     restored = backups.restore(ref)
     assert restored == src and (src / "a.txt").exists()
+    assert backups.restore(ref) == src
     assert not (ref.path / backups.PAYLOAD).exists()
 
 
@@ -255,46 +256,37 @@ def test_restore_refuses_to_overwrite(sys_dir, tmp_path):
         backups.restore(ref)
 
 
-# ---- cross-volume fallback ---------------------------------------------------------------------------
+# ---- cross-volume refusal ---------------------------------------------------------------------------
+
+def test_directory_backup_refuses_different_volumes_before_creating_marker(sys_dir, tmp_path, monkeypatch):
+    source = _src(tmp_path)
+    stat_path = Path.stat
+
+    def other_volume(path, **kwargs):
+        info = stat_path(path, **kwargs)
+        if path == sys_dir / "data":
+            values = list(info)
+            values[2] = info.st_dev + 1
+            return os.stat_result(values)
+        return info
+
+    monkeypatch.setattr(Path, "stat", other_volume)
+    with pytest.raises(OSError, match="cross-volume"):
+        backups.create(sys_dir, "venv", source, reason="r", op_id="o", label="l", now=NOW)
+    assert source.is_dir()
+    assert not backups.backups_root(sys_dir).exists()
+
 
 def _exdev(a, b):
     raise OSError(errno.EXDEV, "cross-device link")
 
 
-def test_cross_volume_falls_back_to_verified_copy_then_delete(sys_dir, tmp_path):
-    src = _src(tmp_path, files=("a.txt", "sub/b.txt")) if False else _src(tmp_path)
-    (src / "sub").mkdir()
-    (src / "sub" / "b.txt").write_text("bbb", encoding="utf-8")
-    ref = backups.create(sys_dir, "venv", src, reason="r", op_id="o", label="l", now=NOW, rename=_exdev)
-    assert not src.exists()
-    assert (ref.path / backups.PAYLOAD / "sub" / "b.txt").read_text(encoding="utf-8") == "bbb"
-
-
-@pytest.mark.parametrize("replace_link", [False, True])
-def test_cross_volume_copy_verification_failure_keeps_the_source(sys_dir, tmp_path, monkeypatch, replace_link):
+def test_unexpected_exdev_leaves_original_and_no_payload(sys_dir, tmp_path):
     src = _src(tmp_path)
-    if replace_link:
-        try:
-            (src / "link").symlink_to("a.txt")
-        except OSError as exc:
-            if getattr(exc, "winerror", None) != 1314:
-                raise
-            pytest.skip("account cannot create symlinks")
-    real_copy = shutil.copytree
-
-    def corrupting_copy(s, d, **kw):
-        out = real_copy(s, d, **kw)
-        if replace_link:
-            (Path(d) / "link").unlink()
-            shutil.copyfile(Path(d) / "a.txt", Path(d) / "link")
-        else:
-            (Path(d) / "a.txt").write_text("tampered", encoding="utf-8")
-        return out
-
-    monkeypatch.setattr(backups.shutil, "copytree", corrupting_copy)
-    with pytest.raises(backups.BackupVerificationError):
+    with pytest.raises(OSError, match="cross-volume"):
         backups.create(sys_dir, "venv", src, reason="r", op_id="o", label="l", now=NOW, rename=_exdev)
-    assert (src / "a.txt").read_text(encoding="utf-8") == "content of a.txt"   # never deleted unverified
+    assert (src / "a.txt").read_text(encoding="utf-8") == "content of a.txt"
+    assert not list(backups.backups_root(sys_dir).rglob(backups.PAYLOAD))
 
 
 # ---- retention ---------------------------------------------------------------------------------------------
@@ -479,6 +471,56 @@ def test_adopt_legacy_ignores_non_old_dirs(sys_dir):
 
 
 # ---- deterministic destination (write-ahead paths allocated by the engine) ----------------------------
+
+def test_same_label_creates_reserve_distinct_directories(sys_dir, tmp_path, monkeypatch):
+    first, second = _src(tmp_path, "first"), _src(tmp_path, "second")
+    base = backups.backups_root(sys_dir) / "venv" / "20261010T000000Z-old"
+    mkdir = Path.mkdir
+    competing = []
+
+    def interleave(path, *args, **kwargs):
+        if path == base and not competing:
+            monkeypatch.setattr(Path, "mkdir", mkdir)
+            competing.append(backups.create(sys_dir, "venv", second, reason="r", op_id="second",
+                                            label="old", now=NOW))
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", interleave)
+    ref = backups.create(sys_dir, "venv", first, reason="r", op_id="first", label="old", now=NOW)
+    assert competing[0].path == base
+    assert ref.path == base.with_name(base.name + "-2")
+    assert {backups.restore(entry) for entry in backups.scan(sys_dir).valid} == {first, second}
+
+
+def test_backup_reservation_reports_an_obstructed_kind_directory(sys_dir, tmp_path, monkeypatch):
+    kind_dir = backups.backups_root(sys_dir) / "venv"
+    kind_dir.parent.mkdir(parents=True)
+    kind_dir.write_text("obstruction", encoding="utf-8")
+    source = _src(tmp_path)
+    mkdir = Path.mkdir
+
+    def reject_retry(path, *args, **kwargs):
+        if path.parent == kind_dir and path.name.endswith("-2"):
+            pytest.fail("retried a parent-directory error as a name collision")
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", reject_retry)
+    with pytest.raises(OSError):
+        backups.create(sys_dir, "venv", source, reason="r", op_id="o", label="old", now=NOW)
+    assert source.is_dir()
+
+
+def test_preallocated_destination_without_verified_ownership_is_refused(sys_dir, tmp_path):
+    dest = backups.backups_root(sys_dir) / "venv" / "planned"
+    dest.mkdir(parents=True)
+    foreign = dest / "note.txt"
+    foreign.write_text("unrelated", encoding="utf-8")
+    source = _src(tmp_path)
+    with pytest.raises(backups.BackupVerificationError):
+        backups.create(sys_dir, "venv", source, reason="r", op_id="o", label="planned", now=NOW, dest=dest)
+    assert source.is_dir()
+    assert list(dest.iterdir()) == [foreign]
+
 
 def test_create_into_a_preallocated_destination(sys_dir, tmp_path):
     dest = backups.backups_root(sys_dir) / "venv" / "20261010T000000Z-planned"

@@ -88,18 +88,34 @@ def _make_deploy_ctx(tmp_path: Path, runtimes: dict) -> tuple[Path, dict]:
 
 
 class TestDeployOutcomeTruthfulness:
-    def test_missing_windows_runtime_stops_deploy_before_download(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize("returncode", [0, 0xC0000135, -1073741515])
+    def test_windows_canary_diagnoses_missing_runtime(self, monkeypatch, tmp_path, returncode):
+        monkeypatch.setattr(pv.sys, "platform", "win32")
+        monkeypatch.setattr(pv.subprocess, "run", lambda *args, **kwargs:
+                            pv.subprocess.CompletedProcess(args, returncode, b"", b""))
+        ok, detail = pv._run_canary(tmp_path, {"argv": ["fixture.exe"]})
+        assert ok is (returncode == 0)
+        if returncode:
+            assert "Microsoft Visual C++ v14 Redistributable (x64)" in detail
+            assert "0xC0000135" in detail
+
+    def test_scoped_current_tool_does_not_require_system_dlls(self, monkeypatch, tmp_path):
         sys_dir, ctx = _make_deploy_ctx(tmp_path, {})
-        config = sys_dir / "runtimes.json"
-        config.write_text(json.dumps({
-            "runtimes": {"nodejs": {"version": "1", "url": "https://example/node.zip"}},
-            "tools": {"fixture": {"windows_runtime_dlls": ["vcruntime140_1.dll"]}},
+        (sys_dir / "runtimes.json").write_text(json.dumps({
+            "runtimes": {}, "tools": {"fixture": {
+                "version": "1", "windows_runtime_dlls": ["vcruntime140_1.dll"],
+            }},
         }), encoding="utf-8")
+        dest = sys_dir / "tools/fixture"
+        dest.mkdir(parents=True)
+        (dest / "fixture.exe").touch()
+        (dest / "vcruntime140_1.dll").touch()
+        ctx["only"] = ["fixture"]
         monkeypatch.setattr(pv.sys, "platform", "win32")
         monkeypatch.setenv("SystemRoot", str(tmp_path))
-        monkeypatch.setattr(pv, "ensure_runtime", lambda *a, **kw: pytest.fail("started runtime install"))
-        with pytest.raises(RuntimeError, match=r"Visual C\+\+.*x64.*vcruntime140_1\.dll"):
-            pv.deploy(ctx)
+        monkeypatch.setattr(pv, "_already_current", lambda *args: True)
+        monkeypatch.setattr(pv, "_install_atomic", lambda *args, **kwargs: pytest.fail("started install"))
+        assert pv.deploy(ctx)["status"] == "success"
 
     def test_success_result_with_missing_postcondition_fails_deploy(self, monkeypatch, tmp_path):
         sys_dir, ctx = _make_deploy_ctx(tmp_path, {
@@ -637,6 +653,59 @@ class TestEnsureRuntime:
 
 
 class TestPreservePathsMigration:
+    @pytest.mark.parametrize("fault", ["identity", "restore-marker", "commit-marker", "rollback-locked"])
+    def test_tool_update_keeps_settings_after_backup_error(self, monkeypatch, tmp_path, fault):
+        from core import backups
+
+        sys_dir = _make_sys_dir(tmp_path, {"demo": {
+            "version": "2", "url": "https://example.invalid/demo.exe",
+            "install_mechanism": "exe_tool", "preserve_paths": ["data"],
+        }})
+        active = sys_dir / "tools" / "demo"
+        settings = active / "data" / "settings.txt"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("original settings", encoding="utf-8")
+        (active / "demo.exe").write_bytes(b"old")
+        monkeypatch.setattr(pv, "_secure_download", lambda url, path: path.write_bytes(b"new"))
+        identity = backups._identity
+        write_meta = backups._write_meta
+        rename = pv._safe_rename
+        failed = []
+
+        def read_identity(path):
+            if fault != "commit-marker" and path.name == backups.PAYLOAD and path.is_dir() and not failed:
+                failed.append("identity")
+                raise PermissionError("post-move identity read")
+            return identity(path)
+
+        def write_marker(path, meta, **kwargs):
+            if (fault, meta["state"]) in {("restore-marker", "restored"), ("commit-marker", "committed")}:
+                failed.append("marker")
+                raise PermissionError("post-move marker write")
+            return write_meta(path, meta, **kwargs)
+
+        def rename_tool(source, target):
+            if fault == "rollback-locked" and source.name == backups.PAYLOAD and target == active:
+                failed.append("rollback")
+                raise PermissionError("post-move rollback locked")
+            return rename(source, target)
+
+        with monkeypatch.context() as inject:
+            inject.setattr(backups, "_identity", read_identity)
+            inject.setattr(backups, "_write_meta", write_marker)
+            inject.setattr(pv, "_safe_rename", rename_tool)
+            result = pv.ensure_tool("demo", sys_dir=sys_dir, isolated=True)
+        assert failed == {
+            "identity": ["identity"], "restore-marker": ["identity", "marker"], "commit-marker": ["marker"],
+            "rollback-locked": ["identity", "rollback"],
+        }[fault]
+        assert "post-move" in result["detail"]
+        assert (result["status"] == "success") == (fault == "rollback-locked")
+        assert settings.read_text(encoding="utf-8") == "original settings"
+        assert pv.ensure_tool("demo", sys_dir=sys_dir, isolated=True)["status"] in {"success", "already_current"}
+        assert (active / "demo.exe").read_bytes() == b"new"
+        assert settings.read_text(encoding="utf-8") == "original settings"
+
     def test_nodejs_update_preserves_npm_global(self, monkeypatch, tmp_path):
         """The critical D11 fix: a routine nodejs version bump must not
         destroy npm-global (where claude/codex actually live)."""

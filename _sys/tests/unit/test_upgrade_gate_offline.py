@@ -73,9 +73,12 @@ def test_v31113_updater_accepts_pack_free_candidate_and_preserves_installed_pack
                       "_sys/dispatch.json", "_sys/env.json", "_sys/extensions", "_sys/git-config",
                       "_sys/limitations.json", "_sys/local.config.bat.template", "_sys/start.bat")
     target, source = tmp_path / "portable baseline", tmp_path / "candidate source"
+    baseline = tmp_path / "baseline.zip"
     for root, revision in ((target, historical), (source, "HEAD")):
         archive = subprocess.check_output(["git", "archive", "--format=zip", revision, "--", *portable_paths],
                                           cwd=_SYS_DIR.parent, timeout=45)
+        if root == target:
+            baseline.write_bytes(archive)
         with zipfile.ZipFile(BytesIO(archive)) as tracked:
             tracked.extractall(root)
     version_path = source / "_sys/core/version.json"
@@ -103,7 +106,9 @@ def test_v31113_updater_accepts_pack_free_candidate_and_preserves_installed_pack
     identity.write_text(json.dumps({"tag": "fixture-3.11.14",
                                    "candidate_sha256s": {candidate.name: digest}}), encoding="utf-8")
     before = {name: hashlib.sha256((target / name).read_bytes()).hexdigest() for name in markers}
-    receipt = upgrade_harness.run_upgrade_gate(target, candidate, identity, "v3.11.13")
+    receipt = upgrade_harness.run_upgrade_gate(
+        target, candidate, identity, "v3.11.13", baseline_zip=baseline,
+        baseline_sha=hashlib.sha256(baseline.read_bytes()).hexdigest())
     assert receipt["updater_source"] == "previous"
     assert receipt["scenarios"] == {"upgrade": "PASS", "rollback": "PASS"}
     after = {name: hashlib.sha256((target / name).read_bytes()).hexdigest() for name in markers}
@@ -497,6 +502,11 @@ class UpgradeGateTests(unittest.TestCase):
         (target / "README.md").write_bytes(b"OLD README")
         (target / "_sys/core/version.json").write_text(json.dumps({"version": prev_version}), encoding="utf-8")
         upgrade_harness.seed_user_data(target / ".engram")
+        baseline = root / "baseline.zip"
+        with zipfile.ZipFile(baseline, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in target.rglob("*"):
+                if path.is_file() and ".engram" not in path.parts:
+                    archive.write(path, path.relative_to(target).as_posix())
         candidate = root / "candidate.zip"
         with zipfile.ZipFile(candidate, "w", zipfile.ZIP_DEFLATED) as archive:
             for path in target.rglob("*"):
@@ -516,19 +526,82 @@ class UpgradeGateTests(unittest.TestCase):
             candidate.name: hashlib.sha256(candidate.read_bytes()).hexdigest()}}), encoding="utf-8")
         return target, candidate, identity
 
+    def run_gate(self, target, candidate, identity, previous):
+        baseline = candidate.with_name("baseline.zip")
+        return upgrade_harness.run_upgrade_gate(
+            target, candidate, identity, previous, baseline_zip=baseline,
+            baseline_sha=hashlib.sha256(baseline.read_bytes()).hexdigest())
+
     def test_upgrade_gate_offline_success(self):
         with self.temporary_directory() as temp:
             target, candidate, identity = self.fixture(Path(temp))
-            evidence = upgrade_harness.run_upgrade_gate(target, candidate, identity, "v1.0.0")
+            evidence = self.run_gate(target, candidate, identity, "v1.0.0")
             self.assertEqual(evidence["updater_source"], "previous")
             self.assertEqual(evidence["scenarios"], {"upgrade": "PASS", "rollback": "PASS"})
 
     def test_upgrade_gate_offline_failure_rollback(self):
         with self.temporary_directory() as temp:
             target, candidate, identity = self.fixture(Path(temp), previous_seam=False)
-            evidence = upgrade_harness.run_upgrade_gate(target, candidate, identity, "v1.0.0")
+            evidence = self.run_gate(target, candidate, identity, "v1.0.0")
             self.assertEqual(evidence["updater_source"], "candidate")
             self.assertEqual(evidence["scenarios"]["rollback"], "PASS")
+
+    def test_standalone_holds_when_success_replaces_link(self):
+        from unittest.mock import patch
+
+        target, candidate, identity = self.fixture(self.root)
+        real_update = upgrade_harness.public_update
+        venv = target / "_sys/env/venv"
+        venv.mkdir(parents=True)
+        (venv / "base.exe").write_bytes(b"interpreter")
+        link = venv / "python.exe"
+        make_test_link(link, "base.exe")
+
+        def replace_link(root, *args, **kwargs):
+            result = real_update(root, *args, **kwargs)
+            if root == target:
+                link.unlink()
+                link.write_bytes(b"interpreter")
+            return result
+
+        with patch.object(upgrade_harness, "public_update", replace_link):
+            with pytest.raises(ValueError, match="python.exe"):
+                self.run_gate(target, candidate, identity, "v1.0.0")
+
+    def test_standalone_holds_before_overwriting_installed_only_path(self):
+        from unittest.mock import patch
+
+        target, candidate, identity = self.fixture(self.root)
+        local = target / "_sys/core/INTRODUCED.txt"
+        local.write_bytes(b"local")
+        with patch.object(upgrade_harness, "public_update") as update:
+            with pytest.raises(ValueError, match="overlaps.*introduced.txt"):
+                self.run_gate(target, candidate, identity, "v1.0.0")
+        update.assert_not_called()
+        assert local.read_bytes() == b"local"
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows updater spelling")
+    def test_standalone_keeps_installed_spelling(self):
+        target, candidate, identity = self.fixture(self.root)
+        readme = target / "README.md"
+        readme.rename(target / "readme.tmp")
+        (target / "readme.tmp").rename(target / "readme.md")
+        receipt = self.run_gate(target, candidate, identity, "v1.0.0")
+        assert receipt["scenarios"] == {"upgrade": "PASS", "rollback": "PASS"}
+        assert "readme.md" in {entry.name for entry in target.iterdir()}
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows junction")
+    def test_standalone_holds_before_cloning_a_junction(self):
+        import _winapi
+        from unittest.mock import patch
+
+        target, candidate, identity = self.fixture(self.root)
+        (target / "data").mkdir()
+        _winapi.CreateJunction(str(target / "data"), str(target / "data-link"))
+        with patch.object(upgrade_harness, "public_update") as update:
+            with pytest.raises(ValueError, match="data-link"):
+                self.run_gate(target, candidate, identity, "v1.0.0")
+        update.assert_not_called()
 
     def test_candidate_version_equal_previous_stable_holds(self):
         with self.temporary_directory() as temp:
@@ -536,7 +609,7 @@ class UpgradeGateTests(unittest.TestCase):
                 Path(temp), prev_version="3.7.0", cand_version="3.7.0", cand_tag="candidate-3.7.0"
             )
             with self.assertRaises(ValueError) as ctx:
-                upgrade_harness.run_upgrade_gate(target, candidate, identity, "v3.7.0")
+                self.run_gate(target, candidate, identity, "v3.7.0")
             self.assertIn("HOLD: candidate version 3.7.0 is not newer than previous v3.7.0", str(ctx.exception))
 
     def test_candidate_version_older_than_previous_holds(self):
@@ -545,7 +618,7 @@ class UpgradeGateTests(unittest.TestCase):
                 Path(temp), prev_version="1.0.1", cand_version="1.0.0", cand_tag="v1.0.0"
             )
             with self.assertRaises(ValueError) as ctx:
-                upgrade_harness.run_upgrade_gate(target, candidate, identity, "v1.0.1")
+                self.run_gate(target, candidate, identity, "v1.0.1")
             self.assertIn("HOLD: candidate version 1.0.0 is not newer than previous v1.0.1", str(ctx.exception))
 
     def test_candidate_version_precondition_cli_output(self):
@@ -1015,6 +1088,8 @@ def freeze_fixture(kit, work):
     ("[WinError 10054] An existing connection was forcibly closed by the remote host", "", True),
     ("[Errno 28] No space left on device", "", False),
     ("<urlopen error timed out>", "\n[!] bat failed: Canary failed: bad version", False),
+    ("<urlopen error timed out>", "\n[!] bat failed: Canary failed: connection reset", False),
+    ("<urlopen error timed out>", "\n[!] bat failed: checksum error: connection reset", False),
 ])
 def test_setup_classifies_terminal_native_download_failure(detail, later_failure, transfer):
     output = (
@@ -1186,11 +1261,24 @@ def test_inventory_allows_only_the_recorded_external_interpreter(tmp_path):
     root = tmp_path / "installed"
     root.mkdir()
     interpreter = tmp_path / "python.exe"
+    interpreter.write_bytes(b"original")
     make_test_link(root / "python.exe", "../python.exe")
     before = upgrade_harness.tree_inventory(root, interpreter=interpreter)
     assert before["python.exe"]["target"] == "../python.exe"
     with pytest.raises(ValueError, match="link leaves installation"):
         upgrade_harness.tree_inventory(root, interpreter=tmp_path / "other.exe")
+    interpreter.write_bytes(b"modified")
+    with pytest.raises(ValueError, match="python.exe"):
+        upgrade_harness.verify_inventory(
+            before, upgrade_harness.tree_inventory(root, interpreter=interpreter), label="installed tree",
+        )
+    replacement = tmp_path / "replacement.exe"
+    replacement.write_bytes(b"original")
+    os.replace(replacement, interpreter)
+    with pytest.raises(ValueError, match="python.exe"):
+        upgrade_harness.verify_inventory(
+            before, upgrade_harness.tree_inventory(root, interpreter=interpreter), label="installed tree",
+        )
 
 
 @pytest.mark.parametrize("tag", [0x80000018, 0x90001018, 0x8000FFFF])
@@ -1242,8 +1330,8 @@ def test_inventory_distinguishes_layer_storage_from_unknown_tags(tmp_path, monke
     ("candidate collision", "candidate payload overlaps baseline-only path"),
     ("pre-handoff loss", "rollback tree differs"),
     ("loss on both sides of handoff", "rollback tree differs"),
-    ("pre-handoff file replaced by directory", "rollback tree differs"),
-    ("pre-handoff file replaced with different case", "rollback tree differs"),
+    ("pre-handoff file replaced by directory", "candidate payload overlaps baseline-only path"),
+    ("pre-handoff file replaced with different case", "candidate payload overlaps baseline-only path"),
     ("scratch sibling", "unexpected.txt"),
     ("rollback backup changed", "core update backup bytes differ"),
     ("rollback before replacement", "rollback did not reach the injected replacement failure"),
@@ -1252,6 +1340,7 @@ def test_inventory_distinguishes_layer_storage_from_unknown_tags(tmp_path, monke
     ("pre-handoff directory", None),
     ("pre-handoff directory with helper loss", "rollback tree differs"),
     ("untouched setup", None),
+    ("respelled payload", None),
     ("linked customised", None),
     ("linked unmodified", None),
     ("linked rollback", None),
@@ -1380,7 +1469,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
                 (backup / "_sys/env.json").write_bytes(b"changed by helper")
             return applied["artifact_dir"]
         for path, content in payload.items():
-            dest = root / path
+            dest = root / (path.replace("payload.txt", "PAYLOAD.txt") if fault_kind == "respelled payload" else path)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
         return applied["artifact_dir"]
@@ -1433,6 +1522,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             setup = work / "setup.json"
             upgrade_harness.write_json(setup, json.loads(setup.read_bytes()) | {
                 "base_executable": str(interpreter),
+                "base_executable_identity": upgrade_harness.interpreter_identity(interpreter),
             })
     scenario = {"pre-handoff loss": "rollback", "pre-handoff file replaced by directory": "rollback",
                 "pre-handoff file replaced with different case": "rollback",
@@ -1496,6 +1586,8 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         if scenario == "unmodified":
             assert receipt["pack"] == "NOT_RUN"
             assert receipt[scenario]["lite"] is None
+        if fault_kind == "respelled payload":
+            assert receipt[scenario]["respelled_paths"] == {"_sys/new/PAYLOAD.txt": "_sys/new/payload.txt"}
         if released:
             assert receipt[scenario]["verified_files"]["Engram.exe.old"] == hashlib.sha256(launcher).hexdigest()
 

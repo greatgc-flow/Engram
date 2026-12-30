@@ -161,7 +161,7 @@ Detection order for the relocate plan: manifest root mismatch -> `last_base_dir.
 | X2 | Interrupted operation (power loss, Ctrl-C, crash), **including the window with no `env\python\python.exe`** | `engram.cmd`, `bootstrap.bat` and `dispatch.bat` check for a non-terminal journal *before* bootstrapping or dispatching (today `engram.cmd:173-179` blocks doctor/update when python is absent and `:144-146` routes plain `engram` to a bootstrap that would extract a fresh Python over the half-swapped tree; review finding). With a journal present they run `--resume` using the first working interpreter in order: `env\python` -> `env\python.new` -> runner copy -> backed-up python. `--rollback` is the alternative |
 | X3 | Concurrent Engram processes/IDE using `env\python` or `env\venv` | Preflight lists holders via `psutil` if importable, else PowerShell `Get-CimInstance Win32_Process` image-path match. Advisory only: `provisioner._is_component_in_use` returns "not in use" when `psutil` is missing (`provisioner.py:1060-1063`, review finding; `psutil` lives in the venv, not the portable Python) and any check is TOCTOU-prone. **The rename itself is the authoritative test**; with the section 6 ordering a rename failure aborts before any irreversible step. No automatic kill; `--wait` polls |
 | X4 | Rename blocked by AV/indexer | Bounded retry (5 x, 0.1 x 2^n) per CONVENTION; final failure -> rollback of completed steps |
-| X5 | Low disk | Preflight: free space >= 2 x (python + venv sizes) + margin; abort before mutation |
+| X5 | Low disk | Preflight reserves space for staged Python and a margin, plus the venv size for rebuilds. |
 | X6 | Package restore partially fails | V8 |
 | X7 | Snapshot unreadable/corrupt | Fall back to scanning the quarantined venv's `*.dist-info` (section 7.2), then baseline only |
 | X8 | Manifest corrupted/absent | Adopt/rebuild from disk; never block `doctor` |
@@ -207,7 +207,7 @@ Entry: `engram update --only python [--force] [--yes]`, `repair`, and bootstrap-
 `dispatch.bat` runs every command on `env\python\python.exe`, and `provisioner.py:921-922` already notes a process cannot swap the interpreter it runs under [V per review]. Therefore the swap phases run in a **runner**: a copy of the *staged* Python placed at `data/state/env-op/<op-id>/runner/` (outside both swap targets). The initiating process re-execs under the runner and exits (same handoff pattern as `core_update_helper.ps1:23-29`, which waits on the parent PID). The venv is created by a short-lived child `env\python\python.exe -m virtualenv <target>` that exits before verification (stdlib `venv` does not exist on the embeddable build, S-7).
 
 ### 6.2 Steps (ordering fixed per review B5: quarantine first, install last)
-1. **Preflight (no mutation):** env lock acquired; no non-terminal journal; advisory holder list (X3); disk space incl. cross-volume copies (X5); target version resolved (pin, or `--to`); zip downloaded into `data/setup-files/python-<ver>-embed-amd64.zip` and **sha256-verified** (declared hash preferred; computed-and-recorded otherwise) or offline cache per P9.
+1. **Preflight (no mutation):** env lock acquired; no non-terminal journal; advisory holder list (X3); disk space (X5) and backup volume checked; target version resolved (pin, or `--to`); zip downloaded into `data/setup-files/python-<ver>-embed-amd64.zip` and **sha256-verified** (declared hash preferred; computed-and-recorded otherwise) or offline cache per P9.
 2. **Stage:** extract to `env/python.new/`; apply `._pth` `import site`; get-pip; install **a pinned `virtualenv`** (pin lives in `runtimes.json`; stdlib `venv` is unavailable, S-7; after every create/refresh assert the venv is self-contained: `python314.dll`/`python314.zip` present in `venv\Scripts`); probe `python.new\python.exe --version`. Copy to the runner dir.
 3. **Pre-allocate and journal every path** (backup dirs for python/venv/freeze, runner dir) with their final timestamped names *before* any rename, so resume can always find the old copies (review B4).
 4. **Snapshot packages** (healthy venv: `pip freeze --all` + REQUESTED + editable flags (+ interpreter file hashes); else metadata scan, section 7.2) into the registry (`venv-freeze`).
@@ -247,12 +247,11 @@ Snapshots strip credentials: drop URL userinfo and tokenized index/VCS URLs; no 
 - Result report: `data/logs/env/<op-id>.json` (restored/failed/skipped, versions before/after).
 
 ### 7.4 In-place interpreter refresh protocol (answers cc.deepthink round-2 B2)
-`virtualenv` overwrites many files non-atomically, and Windows can rename a running exe but not overwrite it. So before a refresh:
-1. **Lock probe:** rename-and-back `python.exe`, `pythonw.exe`, `python314.dll` (bounded retry); any holder -> abort with nothing changed.
-2. **Back up the interpreter file set** (the same set hashed in 5.1 step 7, plus `pyvenv.cfg`) into the registry as kind `venv-interp`, journaled at `PLANNED`.
-3. Refresh with `virtualenv --no-seed` (S-14: packages and pip untouched, so a user-upgraded pip is never downgraded); then regenerate console scripts (S-13).
-4. Re-hash and record the new interpreter file set in the manifest. Stale files are removed **only if** they were in the backed-up interpreter set, their hash still equals the backed-up original, and the new build no longer ships them; any other file in `venv\Scripts` (user- or tool-added DLLs/binaries) is left in place and reported (cross-review ag.pro round 3).
-5. Failure at any step -> restore the file set from the backup (rollback stays valid until COMMITTED). Known limit (cross-review ag.deepthink): manual edits inside the venv's copied stdlib zip/interpreter files are not preserved; unsupported by design.
+1. Open the Windows interpreter entry with delete access and close it under its existing name.
+2. Stage `virtualenv --no-seed` output and rebase the generated activation paths.
+3. Journal the old and staged entry identities in the `venv-interp` backup marker before changing live paths. Rename each original to the backup and then rename its replacement into place. A stale interpreter file is retired only when its hash matches the recorded baseline and the new build omits it.
+4. Re-hash the resulting interpreter set and regenerate console scripts when required. Package files outside the staged overlay keep their identities.
+5. Undo moves staged entries out of the live location and restores the original entries by identity. This also restores links and previously absent paths after an interrupted refresh.
 
 ---
 
@@ -285,7 +284,7 @@ Clocks and floors: **ttl starts at commit, not creation** (review D7); `min_keep
 Existing allowlist-based debris cleanup in `tidy_temp.py` [V] is unchanged; `core-update` dirs under `data/temp` (currently not matched by any pattern [V]) are migrated to the registry.
 
 ### 8.4 Disk-safety and cross-volume
-Moves within the same volume are renames. Cross-volume backups fall back to copy -> verify (file list + sizes + sha256 manifest) -> journal `COPIED` -> delete source, so a crash after the copy leaves a *journaled* duplicate that resume finishes, never an unmanaged one (cross-review ag.pro). Copies preserve or reject symlinks/junctions instead of flattening them; preflight estimates real on-disk size and re-checks free space between phases (TOCTOU). Backup paths longer than MAX_PATH are handled with long-path-aware APIs (`\\?\` prefix) or the op aborts in preflight (cross-review ag.deepthink). A root containing junctions is detected in preflight and not recursed through.
+Component backup, quarantine and restore require a same-volume rename. If a junction puts the source and the destination on different volumes, the operation reports the volume mismatch before moving the component. The write-ahead marker records the source path and the volume and file ID of the directory. Restore checks both names and can repeat a completed rename. A rename preserves the entries within the component, including their links.
 
 ---
 
@@ -399,7 +398,7 @@ Each row becomes a test (unit with fakes unless marked `slow` = real Windows ven
 | T-L4 | Menu intent: after `menu disable` then root move, repair does **not** re-enable the menu |
 | T-W1 | Offline: versioned cache zip + matching `.sha256` used; missing/mismatched -> exit 11, zero mutation |
 | T-W2 | Backup path > MAX_PATH handled (long-path API) or preflight abort; junction in root not recursed |
-| T-W3 | Cross-volume backup crash after copy -> resume completes delete; no unmanaged duplicate |
+| T-W3 | Cross-volume backup is refused before the component moves. Interrupted same-volume moves can be undone by identity. |
 | T-B4 | Tidy: pending resolved via op ledger; min_keep overrides size cap; 72 h rule; ttl from commit; reparse points not traversed |
 | T-C1 | `sys_dir_name` != `_sys` -> all paths derived from manifest/`root.py`, no hardcoded `_sys` |
 

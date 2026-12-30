@@ -313,7 +313,10 @@ def plan_pip_leftover_quarantine(sys_dir: Path, pip_candidates: list | None = No
             if meta and (dest / backups.PAYLOAD).exists():
                 if meta.get("source_path") != value or meta.get("op_id") != ctx.op_id:
                     raise RuntimeError("pip leftover backup identity mismatch")
-                backups.commit(backups.BackupRef("venv", dest, meta))
+                ref = backups.BackupRef("venv", dest, meta)
+                if backups.original_in_place(ref):
+                    raise RuntimeError("pip leftover quarantine did not complete")
+                backups.commit(ref)
                 continue
             current = {r["leftover"] for r in pip_leftovers(site) if r["removable"]}
             if value not in current:
@@ -350,15 +353,22 @@ def plan_pip_leftover_quarantine(sys_dir: Path, pip_candidates: list | None = No
                 if meta.get("op_id") != ctx.op_id or meta.get("source_path") != value:
                     raise RuntimeError(f"pip leftover backup identity mismatch: {dest}")
             if meta and (dest / backups.PAYLOAD).exists():
+                ref = backups.BackupRef("venv", dest, meta)
+                if backups.original_in_place(ref):
+                    continue
                 if python_manager.default_holders([site.parent.parent]):
                     raise RuntimeError("venv is busy: stop pip/python before rollback")
-                backups.restore(backups.BackupRef("venv", dest, meta))
+                backups.restore(ref)
             elif meta and source.is_dir() and meta.get("state") == "pending":
+                if meta.get("source_identity") and not backups.original_in_place(backups.BackupRef("venv", dest, meta)):
+                    raise RuntimeError(f"original pip leftover changed: {source}")
                 # A failed rename left only our write-ahead marker; no payload to restore.
                 if set(p.name for p in dest.iterdir()) != {backups.MARKER}:
                     raise RuntimeError(f"unexpected files in failed pip backup: {dest}")
                 (dest / backups.MARKER).unlink()
                 dest.rmdir()
+            elif meta and not source.is_dir():
+                raise RuntimeError(f"missing original pip leftover: {source}")
 
     steps = []
     if pip_candidates is None:
@@ -386,31 +396,48 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
     if rebuild:
         def do_quarantine(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
-            if not venv_dir.exists(): return
             dest = ctx.paths.get("venv_backup")
             if not dest:
                 raise RuntimeError("missing venv_backup path allocation")
             from core import backups
+            if (Path(dest) / backups.PAYLOAD).is_dir():
+                if os.path.lexists(venv_dir):
+                    raise RuntimeError("venv quarantine did not complete")
+                return
+            if not os.path.lexists(venv_dir):
+                ctx.data["venv_originally_absent"] = True
+                return
             backups.create(ctx.sys_dir, "venv", venv_dir, reason="quarantine broken venv", op_id=ctx.op_id, label="broken-venv", dest=Path(dest))
             
         def undo_quarantine(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
             from core import backups
-            
-            if venv_dir.exists():
-                failed_dest = ctx.paths.get("venv_failed_backup")
-                if not failed_dest:
-                    raise RuntimeError("missing venv_failed_backup path allocation")
-                backups.create(ctx.sys_dir, "venv", venv_dir, reason="rollback of failed rebuild", op_id=ctx.op_id, label="failed-rebuild", dest=Path(failed_dest))
-                
-            # Restore from the write-ahead path allocated for this op (never search by label: markers do not
-            # store labels, and a marker-only dir from an interrupted move must not hide the real payload).
+
             dest = ctx.paths.get("venv_backup")
             if not dest:
                 raise RuntimeError("missing venv_backup path allocation")
-            meta = backups._read_meta(Path(dest))
-            if meta and (Path(dest) / backups.PAYLOAD).exists() and not venv_dir.exists():
-                backups.restore(backups.BackupRef(meta["kind"], Path(dest), meta))
+            dest = Path(dest)
+            meta = backups._read_meta(dest)
+            if meta is None:
+                if (dest / backups.MARKER).exists() or (dest / backups.PAYLOAD).exists():
+                    raise RuntimeError("unreadable venv backup journal")
+                if ctx.data.get("venv_originally_absent") and os.path.lexists(venv_dir):
+                    raise RuntimeError("venv should be absent after rollback")
+                return
+            if (meta["kind"], meta.get("op_id"), meta.get("source_path")) != ("venv", ctx.op_id, str(venv_dir)):
+                raise RuntimeError("venv backup identity mismatch")
+            ref = backups.BackupRef("venv", dest, meta)
+            if backups.original_in_place(ref):
+                backups.restore(ref)
+                return
+            if not (dest / backups.PAYLOAD).is_dir():
+                if meta["state"] == "restored" and venv_dir.is_dir():
+                    return
+                raise RuntimeError("venv backup missing and original could not be verified")
+            if venv_dir.exists() and "source_identity" not in meta:
+                raise RuntimeError("could not verify which venv is in place")
+            undo_create(ctx)
+            backups.restore(ref)
             
         def do_create(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
@@ -421,11 +448,15 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
                 
         def undo_create(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
-            if venv_dir.exists():
+            from core import backups
+            original = Path(ctx.paths["venv_backup"])
+            meta = backups._read_meta(original)
+            if meta and backups.original_in_place(backups.BackupRef("venv", original, meta)):
+                return
+            if os.path.lexists(venv_dir):
                 failed_dest = ctx.paths.get("venv_failed_backup")
                 if not failed_dest:
                     raise RuntimeError("missing venv_failed_backup path allocation")
-                from core import backups
                 backups.create(ctx.sys_dir, "venv", venv_dir, reason="rollback of failed rebuild", op_id=ctx.op_id, label="failed-rebuild", dest=Path(failed_dest))
                 
         def do_restore(ctx):
@@ -483,7 +514,8 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
         steps.extend(plan_pip_leftover_quarantine(sys_dir, candidates))
 
     pyvenv_home = findings_by_name.get("pyvenv_home", {})
-    if pyvenv_home.get("level") == "error" or pyvenv_home.get("detail") == "skew":
+    skew = findings_by_name.get("venv_interpreter_skew", {})
+    if skew.get("detail") != "patch-skew" and (pyvenv_home.get("level") == "error" or pyvenv_home.get("detail") == "skew"):
         def do_rewrite(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
             managed_dir = ctx.sys_dir / "env" / "python"
@@ -492,123 +524,10 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
         
     console = findings_by_name.get("console_scripts", {})
     console_stale = console.get("level") == "warning" and console.get("detail", "").startswith("stale-launchers")
-    skew = findings_by_name.get("venv_interpreter_skew", {})
     if skew.get("detail") == "patch-skew":
-        def do_backup_interp(ctx):
-            venv_dir = ctx.sys_dir / "env" / "venv"
-            scripts = venv_dir / "Scripts"
-            # lock probe
-            if scripts.exists():
-                for f in scripts.iterdir():
-                    name = f.name.lower()
-                    if name.endswith(".lockprobe"):
-                        orig_name = f.name[:-len(".lockprobe")]
-                        orig_f = f.with_name(orig_name)
-                        if not os.path.lexists(orig_f):
-                            os.rename(str(f), str(orig_f))
-                            
-                for f in list(scripts.iterdir()):
-                    name = f.name.lower()
-                    if name in ("python.exe", "pythonw.exe") or (name.startswith("python3") and name.endswith(".dll")):
-                        tmp = f.with_name(f.name + ".lockprobe")
-                        try:
-                            os.rename(str(f), str(tmp))
-                        finally:
-                            if os.path.lexists(tmp):
-                                os.rename(str(tmp), str(f))
-                        
-            files = interpreter_file_set(venv_dir)
-            ctx.data["old_interpreter_hashes"] = hash_files(venv_dir, files)
-            
-            import tempfile, shutil
-            tmp_dir = Path(tempfile.mkdtemp(prefix="venv-interp-"))
-            try:
-                for f in files:
-                    src = venv_dir / f
-                    dst = tmp_dir / f
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    if src.exists():
-                        shutil.copy2(src, dst, follow_symlinks=False)
-                        
-                dest = ctx.paths.get("venv_interp_backup")
-                if not dest:
-                    raise RuntimeError("missing venv_interp_backup path allocation")
-                from core import backups
-                backups.create(ctx.sys_dir, "venv-interp", tmp_dir, reason="refresh interpreter", op_id=ctx.op_id, label="pre-refresh", dest=Path(dest))
-            finally:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                
-        def do_refresh(ctx):
-            venv_dir = ctx.sys_dir / "env" / "venv"
-            managed_python = ctx.sys_dir / "env" / "python" / "python.exe"
-            
-            rc, out = runner([str(managed_python), "-m", "virtualenv", "--no-seed", str(venv_dir)], 30.0)
-            if rc != 0: raise RuntimeError(f"virtualenv refresh failed: {out}")
-            
-            old_hashes = ctx.data.get("old_interpreter_hashes", {})
-            new_files = interpreter_file_set(venv_dir)
-            new_hashes = hash_files(venv_dir, new_files)
-            
-            baseline = None
-            if manifest and "venv" in manifest:
-                baseline = manifest["venv"].get("interpreter_hashes")
-            
-            # Figure out exactly what virtualenv generated by doing a dry-run in a temp dir
-            import tempfile, shutil
-            tmp_venv = Path(tempfile.mkdtemp(prefix="venv-probe-"))
-            try:
-                rc_probe, out_probe = runner([str(managed_python), "-m", "virtualenv", "--no-seed", str(tmp_venv)], 30.0)
-                if rc_probe != 0: raise RuntimeError(f"virtualenv probe failed: {out_probe}")
-                new_set = {f.as_posix() for f in interpreter_file_set(tmp_venv)}
-            finally:
-                shutil.rmtree(tmp_venv, ignore_errors=True)
-                
-            kept_foreign = []
-            for f_path in new_files:
-                rel = f_path.as_posix()
-                if rel not in new_set:
-                    f = venv_dir / rel
-                    if f.exists():
-                        if baseline is None or rel not in baseline:
-                            kept_foreign.append(rel)
-                        else:
-                            current_h = new_hashes.get(rel)
-                            if rel in old_hashes and current_h == old_hashes[rel]:
-                                f.unlink()
-                            else:
-                                kept_foreign.append(rel)
-                                
-            ctx.data["kept_foreign_files"] = kept_foreign
-            
-        def undo_refresh(ctx):
-            from core import backups
-            import shutil, tempfile
-            venv_dir = ctx.sys_dir / "env" / "venv"
-            dest = ctx.paths.get("venv_interp_backup")
-            if not dest:
-                raise RuntimeError("cannot undo refresh-interpreter: missing venv_interp_backup path allocation")
-            dest = Path(dest)
-            payload = dest / backups.PAYLOAD
-            if not payload.exists():
-                raise RuntimeError(f"cannot undo refresh-interpreter: interpreter backup not found at {dest}")
-            def _raise(err):
-                raise err
-            expected = 0
-            restored = 0
-            for root, _, files in os.walk(payload, onerror=_raise):
-                for f in files:
-                    expected += 1
-                    src = Path(root) / f
-                    rel = src.relative_to(payload)
-                    dst = venv_dir / rel
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    with tempfile.TemporaryDirectory(prefix="restore-", dir=dst.parent) as temp:
-                        staged = Path(temp) / f
-                        shutil.copy2(src, staged, follow_symlinks=False)
-                        os.replace(staged, dst)
-                    restored += 1
-            if restored != expected:
-                raise RuntimeError(f"undo refresh-interpreter restored {restored} of {expected} files")
+        from core.venv_refresh import plan_interpreter_refresh
+
+        steps.extend(plan_interpreter_refresh(runner, baseline=(manifest or {}).get("venv", {}).get("interpreter_hashes")))
 
         def do_record_hashes(ctx):
             venv_dir = ctx.sys_dir / "env" / "venv"
@@ -616,8 +535,6 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
             if not console_stale:
                 _commit_op_backups(ctx)
             
-        steps.append(Step("backup-interpreter-files", do=do_backup_interp, group="A"))
-        steps.append(Step("refresh-interpreter", do=do_refresh, undo=undo_refresh, group="A"))
         steps.append(Step("record-interpreter-hashes", do=do_record_hashes, group="A"))
         
     console = findings_by_name.get("console_scripts", {})

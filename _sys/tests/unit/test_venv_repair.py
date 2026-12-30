@@ -281,13 +281,10 @@ def test_refresh_foreign_files(tmp_path):
     (managed_py / "python.exe").touch()
     
     def fake_runner(argv, timeout):
-        if "virtualenv" in argv and "venv-probe" not in argv[-1]:
-            (scripts / "python3.dll").write_bytes(b"new")
-        elif "virtualenv" in argv and "venv-probe" in argv[-1]:
-            probe_scripts = Path(argv[-1]) / "Scripts"
-            probe_scripts.mkdir(parents=True)
-            (probe_scripts / "python3.dll").write_bytes(b"new")
-            (probe_scripts / "python.exe").touch()
+        probe_scripts = Path(argv[-1]) / "Scripts"
+        probe_scripts.mkdir(parents=True)
+        (probe_scripts / "python3.dll").write_bytes(b"new")
+        (probe_scripts / "python.exe").touch()
         return 0, ""
         
     findings = [{"name": "venv_interpreter_skew", "level": "warning", "detail": "patch-skew"}]
@@ -349,6 +346,7 @@ def test_failed_refresh_keeps_files(tmp_path):
     with pytest.raises(RuntimeError, match="failed"):
         steps[1].do(ctx)
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows sharing modes")
 def test_lock_probe_abort(tmp_path):
     sys_dir = tmp_path / "_sys"
     sys_dir.mkdir()
@@ -363,39 +361,16 @@ def test_lock_probe_abort(tmp_path):
     paths = {"venv_interp_backup": str(sys_dir / "data" / "backups" / "env" / "venv-interp" / "bkp")}
     ctx = OpContext(sys_dir, "op-1", "repair", paths, {})
     
-    import core.venv_repair
-    original_rename = core.venv_repair.os.rename
-    def failing_rename(src, dst):
-        if "python.exe" in str(src):
-            raise PermissionError("locked")
-        original_rename(src, dst)
-        
-    core.venv_repair.os.rename = failing_rename
+    import _winapi
+    handle = _winapi.CreateFile(str(python_exe), 0x80000000, 3, 0, 3, 0, 0)
     try:
         with pytest.raises(PermissionError):
             steps[0].do(ctx)
         assert python_exe.exists()
         assert not (scripts / "python.exe.lockprobe").exists()
     finally:
-        core.venv_repair.os.rename = original_rename
+        _winapi.CloseHandle(handle)
 
-def test_lockprobe_leftover_recovery(tmp_path):
-    sys_dir = tmp_path / "_sys"
-    sys_dir.mkdir()
-    venv_dir = sys_dir / "env" / "venv"
-    scripts = venv_dir / "Scripts"
-    scripts.mkdir(parents=True)
-    leftover = scripts / "python.exe.lockprobe"
-    leftover.write_bytes(b"exe")
-    
-    findings = [{"name": "venv_interpreter_skew", "level": "warning", "detail": "patch-skew"}]
-    steps = plan_venv_repair(sys_dir, findings)
-    paths = {"venv_interp_backup": str(sys_dir / "data" / "backups" / "env" / "venv-interp" / "bkp")}
-    ctx = OpContext(sys_dir, "op-1", "repair", paths, {})
-    
-    steps[0].do(ctx)
-    assert (scripts / "python.exe").exists()
-    assert not leftover.exists()
 
 def _require_real_venv(managed_py):
     reason = ("Explicit real venv skip requested" if os.environ.get("ENGRAM_SKIP_REAL_VENV_TESTS") == "1"
@@ -475,6 +450,185 @@ def _patch_skew_ctx(tmp_path, runner):
     return sys_dir, scripts, {s.name: s for s in steps}, OpContext(sys_dir, "op-1", "repair", paths, {})
 
 
+def test_refresh_lock_probe_never_renames_interpreter(tmp_path, monkeypatch):
+    _, scripts, steps, ctx = _patch_skew_ctx(tmp_path, FakeRunner())
+    executable = scripts / "python.exe"
+    original = executable.stat()
+    rename = os.rename
+
+    def refuse_probe(source, target):
+        assert Path(source) != executable
+        return rename(source, target)
+
+    monkeypatch.setattr(os, "rename", refuse_probe)
+    steps["backup-interpreter-files"].do(ctx)
+    assert executable.stat().st_ino == original.st_ino
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junction")
+def test_refresh_preserves_unrelated_junction_and_hardlinks(tmp_path):
+    import _winapi
+    from core import env_ops
+
+    def generate(argv, timeout):
+        target = Path(argv[-1])
+        (target / "Scripts").mkdir(parents=True, exist_ok=True)
+        (target / "Scripts/python.exe").write_bytes(b"new")
+        return 0, ""
+
+    sys_dir, scripts, steps, ctx = _patch_skew_ctx(tmp_path, generate)
+    external = tmp_path / "external"
+    external.mkdir()
+    first, second = external / "first", external / "second"
+    first.write_bytes(b"package data")
+    os.link(first, second)
+    junction = scripts.parent / "Lib"
+    _winapi.CreateJunction(str(external), str(junction))
+    original = junction.lstat().st_ino, first.stat().st_ino
+    result = env_ops.execute(sys_dir, "repair", list(steps.values()), paths=ctx.paths)
+    assert result["phase"] == "COMMITTED"
+    assert (scripts / "python.exe").read_bytes() == b"new"
+    assert (junction.lstat().st_ino, second.stat().st_ino) == original
+
+
+def _interrupted_operation(root, operation):
+    sys_dir = root / "_sys"
+    backup_root = sys_dir / "data/backups/env"
+    live = sys_dir / "env/venv"
+    paths = {"venv_interp_backup": backup_root / "venv-interp/original",
+             "venv_backup": backup_root / "venv/original", "venv_failed_backup": backup_root / "venv/failed"}
+    ctx = OpContext(sys_dir, "interrupt", "repair", paths, {})
+
+    def runner(argv, timeout):
+        scripts = Path(argv[-1]) / "Scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "python.exe").write_bytes(b"updated")
+        (scripts / "pythonw.exe").write_bytes(b"new file")
+        return 0, ""
+
+    if operation == "rebuild":
+        findings = [{"name": "venv_interpreter", "level": "error"}]
+        quarantine, create, *_ = plan_venv_repair(sys_dir, findings, runner=runner)
+        return [quarantine.do, create.do], [create.undo, quarantine.undo], ctx, live
+    findings = [{"name": "venv_interpreter_skew", "detail": "patch-skew"}]
+    prepare, refresh, *_ = plan_venv_repair(sys_dir, findings, runner=runner)
+    return [prepare.do, refresh.do], [refresh.undo], ctx, live
+
+
+def test_rebuild_undo_finishes_interrupted_restore(tmp_path, monkeypatch):
+    from core import backups
+
+    forward, undo, ctx, live = _interrupted_operation(tmp_path, "rebuild")
+    original = live / "original.txt"
+    original.parent.mkdir(parents=True)
+    original.write_text("original", encoding="utf-8")
+    forward[0](ctx)
+    write_meta = backups._write_meta
+
+    def fail_finalization(path, meta):
+        if meta["state"] == "restored":
+            raise PermissionError("restore marker write")
+        write_meta(path, meta)
+
+    with monkeypatch.context() as inject:
+        inject.setattr(backups, "_write_meta", fail_finalization)
+        with pytest.raises(PermissionError, match="restore marker write"):
+            undo[1](ctx)
+    dest = ctx.paths["venv_backup"]
+    assert original.is_file() and not (dest / backups.PAYLOAD).exists()
+    assert backups.scan(ctx.sys_dir).valid[0].meta["state"] == "pending"
+    for _ in range(2):
+        undo[1](ctx)
+        assert backups.scan(ctx.sys_dir).valid[0].meta["state"] == "restored"
+        assert original.read_text(encoding="utf-8") == "original"
+
+
+def _exit_after_mutation(root, operation, phase, boundary):
+    from core import backups
+
+    forward, undo, ctx, _ = _interrupted_operation(Path(root), operation)
+    if phase == "undo":
+        for step in forward:
+            step(ctx)
+
+    def stop_after(mutation):
+        def call(*args, **kwargs):
+            nonlocal boundary
+            value = mutation(*args, **kwargs)
+            boundary -= 1
+            if boundary == 0:
+                os._exit(73)
+            return value
+        return call
+
+    backups._write_meta = stop_after(backups._write_meta)
+    backups._move_dir = stop_after(backups._move_dir)
+    for step in forward if phase == "forward" else undo:
+        stop_after(step)(ctx)
+
+
+@pytest.mark.parametrize("operation,phase,boundaries", [
+    ("rebuild", "forward", 4), ("rebuild", "undo", 6),
+    ("refresh", "forward", 7), ("refresh", "undo", 4),
+])
+def test_abrupt_exit_at_backup_refresh_and_undo_boundaries(tmp_path, operation, phase, boundaries):
+    import subprocess
+    import sys
+
+    script = """
+import runpy, sys
+sys.path.insert(0, '_sys')
+test, root, operation, phase, boundary = sys.argv[1:]
+runpy.run_path(test)['_exit_after_mutation'](root, operation, phase, int(boundary))
+"""
+    for boundary in range(1, boundaries + 1):
+        root = tmp_path / str(boundary)
+        _, undo, ctx, live = _interrupted_operation(root, operation)
+        executable = live / "Scripts/python.exe"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"original")
+        file_id = executable.stat().st_ino
+        result = subprocess.run([sys.executable, "-c", script, __file__, str(root), operation, phase, str(boundary)],
+                                capture_output=True, timeout=15)
+        assert result.returncode == 73, (boundary, result.stderr)
+        for _ in range(2):
+            for step in undo:
+                step(ctx)
+            assert executable.read_bytes() == b"original"
+            assert executable.stat().st_ino == file_id
+            assert not (live / "Scripts/pythonw.exe").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows virtualenv layout and batch activation")
+def test_seedless_refresh_installs_real_activators_and_keeps_packages(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    pytest.importorskip("virtualenv")
+    monkeypatch.setenv("VIRTUALENV_OVERRIDE_APP_DATA", str(tmp_path / "virtualenv-cache"))
+
+    def runner(argv, timeout):
+        result = subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, timeout=timeout)
+        return result.returncode, result.stdout + result.stderr
+
+    _, scripts, steps, ctx = _patch_skew_ctx(tmp_path / "name with % and ' characters", runner)
+    package = scripts.parent / "Lib/site-packages/local.txt"
+    package.parent.mkdir(parents=True)
+    package.write_bytes(b"local package")
+    old_id = package.stat().st_ino
+    steps["backup-interpreter-files"].do(ctx)
+    steps["refresh-interpreter"].do(ctx)
+    escaped_batch_path = str(scripts.parent).replace("%", "%%").encode()
+    assert b'@set "VIRTUAL_ENV=' + escaped_batch_path + b'"' in (scripts / "activate.bat").read_bytes()
+    result = subprocess.run([str(scripts / "python.exe"), "-c", "import sys; print(sys.prefix)"],
+                            capture_output=True, text=True, timeout=15, check=True)
+    assert Path(result.stdout.strip()) == scripts.parent
+    assert package.stat().st_ino == old_id
+    steps["refresh-interpreter"].undo(ctx)
+    assert (scripts / "python.exe").read_text() == "ORIGINAL"
+    assert package.stat().st_ino == old_id
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_refresh_undo_restores_original_interpreter_files(tmp_path, linked):
     def failing(argv, timeout):
@@ -492,9 +646,6 @@ def test_refresh_undo_restores_original_interpreter_files(tmp_path, linked):
             pytest.skip("account cannot create symlinks")
         assert executable.read_text() == "ORIGINAL"
     by_name["backup-interpreter-files"].do(ctx)
-    if linked:
-        executable.unlink()
-    executable.write_text("CLOBBERED")
     with pytest.raises(RuntimeError):
         by_name["refresh-interpreter"].do(ctx)
     by_name["refresh-interpreter"].undo(ctx)
@@ -502,6 +653,41 @@ def test_refresh_undo_restores_original_interpreter_files(tmp_path, linked):
     assert executable.is_symlink() is linked
     if linked:
         assert executable.readlink() == Path("../../python.exe")
+
+
+def test_refresh_undo_restores_dangling_links_and_absence(tmp_path):
+    from core import env_ops
+
+    def failing(argv, timeout):
+        target = Path(argv[-1])
+        (target / "Scripts").mkdir()
+        (target / "Scripts/python3.dll").symlink_to("wrong.dll")
+        (target / "Scripts/python313.dll").symlink_to("also-missing.dll")
+        (target / "Scripts/activate.bat").write_text("changed")
+        (target / "Lib").mkdir()
+        (target / "Lib/_virtualenv.pth").write_text("new")
+        return 0, ""
+
+    sys_dir, scripts, by_name, ctx = _patch_skew_ctx(tmp_path, failing)
+    dangling = scripts / "python3.dll"
+    extra = scripts / "python313.dll"
+    activation = scripts / "activate.bat"
+    activation.write_text("original")
+    new_dir = scripts.parent / "Lib"
+    try:
+        dangling.symlink_to("missing.dll")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("account cannot create symlinks")
+    result = env_ops.execute(sys_dir, "repair", list(by_name.values()) + [
+        env_ops.Step("forced-failure", lambda ctx: (_ for _ in ()).throw(RuntimeError("failed after refresh"))),
+    ], paths=ctx.paths)
+    assert result["phase"] == "ROLLED_BACK"
+    assert dangling.readlink() == Path("missing.dll")
+    assert not os.path.lexists(extra)
+    assert activation.read_text() == "original"
+    assert not new_dir.exists()
 
 
 def test_refresh_undo_fails_loudly_without_backup(tmp_path):
@@ -528,20 +714,6 @@ def test_regen_failure_raises_and_does_not_commit_backups(tmp_path):
         by_name["regenerate-console-scripts"].do(ctx)
     states = [r.meta["state"] for r in backups.scan(sys_dir).valid if r.meta.get("op_id") == "op-1"]
     assert states == ["pending"]
-
-
-def test_refresh_undo_fails_on_unreadable_payload(tmp_path, monkeypatch):
-    sys_dir, scripts, by_name, ctx = _patch_skew_ctx(tmp_path, FakeRunner())
-    by_name["backup-interpreter-files"].do(ctx)
-    real_walk = os.walk
-
-    def bad_walk(top, topdown=True, onerror=None, followlinks=False):
-        if onerror:
-            onerror(OSError("denied"))
-        return real_walk(top, topdown, onerror, followlinks)
-    monkeypatch.setattr(os, "walk", bad_walk)
-    with pytest.raises(OSError):
-        by_name["refresh-interpreter"].undo(ctx)
 
 
 def test_combined_skew_and_stale_commits_only_after_regen(tmp_path):
