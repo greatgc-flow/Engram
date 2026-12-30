@@ -13,13 +13,16 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import subprocess
 import textwrap
 import zipfile
 import urllib.error
 from io import BytesIO
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 
 from _sys.core.root import find_root
@@ -33,6 +36,7 @@ if str(_SYS_DIR / "core") not in sys.path:
 from core import env_manifest, provisioner, updater, version_resolver
 from checks import check_tool_updates
 from tools.release_gate import upgrade_harness
+from tools.release_gate.install_inventory import write_handoff
 
 
 
@@ -1146,6 +1150,79 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
         assert json.loads((work / "setup.json").read_bytes())["status"] == "PASS"
 
 
+def make_test_link(path, target, *, directory=False):
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("account cannot create symlinks")
+
+
+def test_inventory_records_links_without_reading_their_targets(tmp_path):
+    root = tmp_path / "installed"
+    root.mkdir()
+    (root / "data").mkdir()
+    (root / "data/file").write_bytes(b"same bytes")
+    make_test_link(root / "directory-link", "data", directory=True)
+    make_test_link(root / "file-link", "data/file")
+    before = upgrade_harness.tree_inventory(root)
+    assert before["directory-link"]["target"] == "data"
+    assert before["file-link"]["target"] == "data/file"
+    assert "directory-link/file" not in before
+    (root / "file-link").unlink()
+    make_test_link(root / "file-link", "data/../data/file")
+    with pytest.raises(ValueError, match="file-link"):
+        upgrade_harness.verify_inventory(before, upgrade_harness.tree_inventory(root), label="installed tree")
+    (root / "file-link").unlink()
+    (root / "file-link").write_bytes(b"same bytes")
+    after = upgrade_harness.tree_inventory(root)
+    for expected, actual in ((before, after), (after, before)):
+        with pytest.raises(ValueError, match="file-link"):
+            upgrade_harness.verify_inventory(expected, actual, label="installed tree")
+
+
+def test_inventory_allows_only_the_recorded_external_interpreter(tmp_path):
+    root = tmp_path / "installed"
+    root.mkdir()
+    interpreter = tmp_path / "python.exe"
+    make_test_link(root / "python.exe", "../python.exe")
+    before = upgrade_harness.tree_inventory(root, interpreter=interpreter)
+    assert before["python.exe"]["target"] == "../python.exe"
+    with pytest.raises(ValueError, match="link leaves installation"):
+        upgrade_harness.tree_inventory(root, interpreter=tmp_path / "other.exe")
+
+
+@pytest.mark.parametrize("tag", [0x80000018, 0x90001018, 0x8000FFFF])
+def test_inventory_distinguishes_layer_storage_from_unknown_tags(tmp_path, monkeypatch, tag):
+    file = tmp_path / "projected.bin"
+    file.write_bytes(b"file exposed by the layer")
+    scandir = os.scandir
+
+    @contextmanager
+    def with_projected_file(path):
+        with scandir(path) as entries:
+            if path != tmp_path:
+                yield entries
+                return
+            metadata = SimpleNamespace(st_mode=stat.S_IFREG, st_reparse_tag=tag,
+                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            yield [SimpleNamespace(path=str(file), stat=lambda **kwargs: metadata)]
+
+    observed = {}
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", with_projected_file)
+        if tag == 0x8000FFFF:
+            with pytest.raises(ValueError, match="unexpected reparse point"):
+                upgrade_harness.tree_inventory(tmp_path, observed=observed)
+        else:
+            assert upgrade_harness.tree_inventory(tmp_path, observed=observed) == {
+                file.name: upgrade_harness.digest_file(file),
+            }
+    assert observed[file.name]["tag"] == f"0x{tag:08x}"
+    assert observed[file.name]["target"] is None
+
+
 @pytest.mark.parametrize("fault_kind, diagnostic", [
     (None, None),
     ("released launcher", None),
@@ -1175,6 +1252,10 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
     ("pre-handoff directory", None),
     ("pre-handoff directory with helper loss", "rollback tree differs"),
     ("untouched setup", None),
+    ("linked customised", None),
+    ("linked unmodified", None),
+    ("linked rollback", None),
+    ("escaping link", "link leaves installation"),
     ("late smoke failure", "fixture smoke failure"),
 ])
 def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, continuity_guest,
@@ -1212,7 +1293,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         ).encode("utf-8"))
         (root / "_sys/tool-catalog.v1.json").write_bytes(b'{"tools":[]}')
 
-    def update(root, sys_dir, fault, env, version, expected, *, continuity):
+    def update(root, sys_dir, fault, env, version, expected, *, continuity, interpreter):
         scratch = sys_dir / "data/temp/core-update" / version
         if fault_kind == "untouched setup":
             assert not (root / "user-file.txt").exists()
@@ -1284,8 +1365,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
                 (root / "user-file.txt").unlink()
             if collision:
                 (root / collision).unlink()
-            handoff = upgrade_harness.tree_inventory(root, scratch)
-            fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
+            write_handoff(fault.with_suffix(".inventory.json"), root, scratch, interpreter)
             if fault_kind == "pre-handoff directory with helper loss":
                 (root / "pre-handoff-only.txt").unlink()
             if fault_kind == "loss on both sides of handoff":
@@ -1311,7 +1391,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         def fail_smoke(*args, **kwargs):
             raise ValueError("fixture smoke failure")
         monkeypatch.setattr(upgrade_harness, "continuity_smoke", fail_smoke)
-    elif fault_kind == "smoke mutation":
+    elif fault_kind in ("smoke mutation", "linked customised", "linked unmodified"):
         original_command = upgrade_harness.installed_command
 
         def smoke_command(script, args, outside, env):
@@ -1319,7 +1399,8 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
                 case ["version"]:
                     return inputs["candidate_version"]
                 case ["doctor", "--json"]:
-                    (outside.parent / "installed/user-file.txt").unlink()
+                    if fault_kind == "smoke mutation":
+                        (outside.parent / "installed/user-file.txt").unlink()
                     return '{"status":"success","checks":[{"name":"root_path","ok":true,"level":"ok"}]}'
                 case ["apps", "list", "--json"]:
                     return '[{"variants":[{"aliases":["fixture-tool"]}]}]'
@@ -1338,15 +1419,37 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
     out = tmp_path / "receipt.json"
     work = tmp_path / "work"
     freeze_fixture(kit, work)
+    if fault_kind and (fault_kind.startswith("linked ") or fault_kind == "escaping link"):
+        root = work / "installed"
+        (root / "fixture-data").mkdir()
+        (root / "fixture-data/file.txt").write_bytes(b"fixture data")
+        make_test_link(root / "fixture-link", "fixture-data", directory=True)
+        if fault_kind == "escaping link":
+            make_test_link(root / "escape", "../outside", directory=True)
+        else:
+            interpreter = work / "outside/python.exe"
+            interpreter.write_bytes(b"fixture interpreter")
+            make_test_link(root / "interpreter-link", "../outside/python.exe")
+            setup = work / "setup.json"
+            upgrade_harness.write_json(setup, json.loads(setup.read_bytes()) | {
+                "base_executable": str(interpreter),
+            })
     scenario = {"pre-handoff loss": "rollback", "pre-handoff file replaced by directory": "rollback",
                 "pre-handoff file replaced with different case": "rollback",
                 "loss on both sides of handoff": "rollback",
                 "rollback before replacement": "rollback", "pre-handoff directory": "rollback",
                 "pre-handoff directory with helper loss": "rollback",
                 "scratch sibling": "rollback", "rollback backup changed": "rollback", "rollback": "rollback",
-                "untouched setup": "unmodified"}.get(fault_kind, "customised")
+                 "untouched setup": "unmodified", "linked unmodified": "unmodified",
+                 "linked rollback": "rollback"}.get(fault_kind, "customised")
     result = upgrade_harness.main(["continuity-run", str(kit), str(work), str(out), scenario])
     receipt = json.loads(out.read_bytes())
+    if fault_kind == "escaping link":
+        assert receipt["failure"]["reparse"]["target"] == "../outside"
+        assert receipt["failure"]["reparse"]["tag"]
+    if fault_kind and fault_kind.startswith("linked "):
+        observed = receipt[scenario]["reparse_points"]["pre-update-inventory"]["fixture-link"]
+        assert observed["kind"] == "symlink" and observed["target"] == "fixture-data"
     if diagnostic:
         assert result == 1, receipt
         assert receipt["status"] == "HOLD"
@@ -1420,6 +1523,7 @@ def test_continuity_verifies_managed_python_before_provisioning(tmp_path, monkey
 @pytest.mark.skipif(os.name != "nt", reason="the public release command is a Windows batch file")
 @pytest.mark.parametrize(("mode", "embeddable"), [
     ("matching", False), ("missing", False), ("wrong invocation", False), ("matching", True),
+    ("linked handoff", False),
 ])
 def test_public_update_transports_artifact_from_installed_command(tmp_path, mode, embeddable):
     root = tmp_path / "installed"
@@ -1485,8 +1589,14 @@ elif {mode!r} == "wrong invocation":
         encoding="utf-8",
     )
     update_args = (root, sys_dir, tmp_path / "unused.ps1", dict(os.environ), "7.2.4", "COMPLETED")
-    if mode == "matching":
+    if mode == "linked handoff":
+        update_args[2].write_text("exit 0\n", encoding="ascii")
+        make_test_link(root / "dispatcher-link", "test_dispatcher.py")
+    if mode in ("matching", "linked handoff"):
         assert upgrade_harness.public_update(*update_args, continuity=True) == artifact_dir
+        if mode == "linked handoff":
+            handoff = upgrade_harness.read_handoff(update_args[2])
+            assert handoff["dispatcher-link"]["target"] == "test_dispatcher.py"
     else:
         with pytest.raises(ValueError, match="updater-artifact.json for this invocation"):
             upgrade_harness.public_update(*update_args, continuity=True)

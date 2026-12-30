@@ -504,7 +504,7 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
                     if name.endswith(".lockprobe"):
                         orig_name = f.name[:-len(".lockprobe")]
                         orig_f = f.with_name(orig_name)
-                        if not orig_f.exists():
+                        if not os.path.lexists(orig_f):
                             os.rename(str(f), str(orig_f))
                             
                 for f in list(scripts.iterdir()):
@@ -514,7 +514,7 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
                         try:
                             os.rename(str(f), str(tmp))
                         finally:
-                            if tmp.exists():
+                            if os.path.lexists(tmp):
                                 os.rename(str(tmp), str(f))
                         
             files = interpreter_file_set(venv_dir)
@@ -528,7 +528,7 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
                     dst = tmp_dir / f
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     if src.exists():
-                        shutil.copy2(src, dst)
+                        shutil.copy2(src, dst, follow_symlinks=False)
                         
                 dest = ctx.paths.get("venv_interp_backup")
                 if not dest:
@@ -582,7 +582,7 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
             
         def undo_refresh(ctx):
             from core import backups
-            import shutil
+            import shutil, tempfile
             venv_dir = ctx.sys_dir / "env" / "venv"
             dest = ctx.paths.get("venv_interp_backup")
             if not dest:
@@ -602,7 +602,10 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
                     rel = src.relative_to(payload)
                     dst = venv_dir / rel
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src, dst)
+                    with tempfile.TemporaryDirectory(prefix="restore-", dir=dst.parent) as temp:
+                        staged = Path(temp) / f
+                        shutil.copy2(src, staged, follow_symlinks=False)
+                        os.replace(staged, dst)
                     restored += 1
             if restored != expected:
                 raise RuntimeError(f"undo refresh-interpreter restored {restored} of {expected} files")
