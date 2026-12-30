@@ -10,6 +10,12 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 - Local pre-release candidate for guarded in-place core update verification. The read-only preflight checks the target and seals a plan for recheck. The offline continuity gate verifies the candidate using its declared version.
 
+### Fixed
+
+- Core-only updates leave unrelated setup, app, and virtual environment directories untouched.
+- Core updates keep the previous launcher in the update backup folder and restore it from there on rollback.
+- Environment diagnostics allow an empty legacy venv folder when the install record has no venv evidence, and report a missing recorded interpreter or a linked venv path as an error.
+
 ## [3.13.2] - 2026-12-03
 
 ### Changed

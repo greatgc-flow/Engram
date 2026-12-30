@@ -293,9 +293,23 @@ def probe_venv(
     sys_dir = Path(sys_dir)
     venv_dir = sys_dir / "env" / "venv"
     python_exe = venv_dir / "Scripts" / "python.exe"
-    
+    if any(backups._is_reparse_point(path) for path in (*reversed(venv_dir.parents), venv_dir)):
+        return [Finding("venv_interpreter", "error", "venv path contains a link or reparse point")]
+
+    recorded_venv = (manifest or {}).get("venv") or {}
+    if not isinstance(recorded_venv, dict):
+        recorded_venv = {}
+    venv_expected = bool(recorded_venv.get("python_version") or recorded_venv.get("interpreter_hashes"))
+    venv_present = venv_expected or path_exists(str(venv_dir))
+    if venv_present and not venv_expected:
+        try:
+            with os.scandir(venv_dir) as entries:
+                venv_present = next(entries, None) is not None
+        except OSError:
+            pass  # Keep diagnosing a path that could not be inspected.
+
     findings = []
-    leftovers = pip_leftovers(venv_dir / "Lib" / "site-packages")
+    leftovers = pip_leftovers(venv_dir / "Lib" / "site-packages") if venv_present else []
     if leftovers:
         items = []
         has_unrecognized = False
@@ -318,7 +332,7 @@ def probe_venv(
     venv_ver = None
     venv_prefix = None
     
-    if not path_exists(str(venv_dir)):
+    if not venv_present:
         findings.append(Finding("venv_interpreter", "info", "venv not present"))
     elif not is_file(str(python_exe)):
         findings.append(Finding("venv_interpreter", "error", "venv interpreter does not run"))
@@ -377,7 +391,7 @@ def probe_venv(
         for name in ["venv_prefix", "venv_spawn", "venv_imports", "pip_check"]:
             findings.append(Finding(name, "info", "skipped: interpreter does not run"))
 
-    if not path_exists(str(venv_dir)):
+    if not venv_present:
         for name in ("pyvenv_home", "venv_interpreter_skew", "interpreter_integrity", "console_scripts"):
             findings.append(Finding(name, "info", "skipped: venv not present"))
         return findings

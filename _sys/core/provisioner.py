@@ -1518,34 +1518,11 @@ def deploy(ctx: dict) -> dict:
     sys_dir    = ctx["sys_dir"]
     base_dir   = ctx["base_dir"]
     env_dir    = sys_dir / "env"
-    fresh_venv = not (env_dir / "venv").exists()
-    pins = runtime_pins() if fresh_venv else {}
-    setup_dir  = sys_dir / "data" / "setup-files"
-    setup_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"\n>>> Starting Provisioner (force={force})")
     V, URLS, TOOLS = _load_runtimes(sys_dir)
     catalog = _load_tool_catalog(sys_dir)
     _check_python_version(V)
-
-    # ── Folder structure ─────────────────────────────────────────
-    print("\n>>> Folder structure")
-    dirs = [
-        env_dir / "python", env_dir / "nodejs",
-        env_dir / "git", env_dir / "vscode", env_dir / "venv", env_dir / "pwsh",
-        sys_dir / "tools" / "apps",
-        sys_dir / "data" / "logs", sys_dir / "data" / "temp",
-        sys_dir / "data" / "state", sys_dir / "data" / "generated",
-        base_dir / "workspace",
-        sys_dir / "common" / "scripts",
-        sys_dir / "common" / "assets",
-    ]
-    for tool in catalog.get("tools", []):
-        t_id = tool.get("tool_id")
-        dirs.append(sys_dir / "tools" / t_id)
-    for d in dirs:
-        d.mkdir(parents=True, exist_ok=True)
-    print("  [OK] Folder structure ready")
 
     global _ACTIVE_ONLY_FILTER
     only_filter = ctx.get("only")
@@ -1554,6 +1531,26 @@ def deploy(ctx: dict) -> dict:
     if only_filter is None and ctx.get("exclude"):
         only_filter = ({key.lower() for key in V} | set(TOOLS) | {"python", "venv"} |
                        {item["tool_id"] for item in catalog.get("tools", [])}) - set(ctx["exclude"])
+
+    # Full setup prepares the portable layout. Scoped installers create their own paths.
+    if only_filter is None:
+        print("\n>>> Folder structure")
+        dirs = [
+            env_dir / "python", env_dir / "nodejs",
+            env_dir / "git", env_dir / "vscode", env_dir / "pwsh",
+            sys_dir / "tools" / "apps",
+            sys_dir / "data" / "logs", sys_dir / "data" / "temp",
+            sys_dir / "data" / "state", sys_dir / "data" / "generated",
+            sys_dir / "data" / "setup-files",
+            base_dir / "workspace",
+            sys_dir / "common" / "scripts",
+            sys_dir / "common" / "assets",
+        ]
+        for tool in catalog.get("tools", []):
+            dirs.append(sys_dir / "tools" / tool["tool_id"])
+        for d in dirs:
+            d.mkdir(parents=True, exist_ok=True)
+        print("  [OK] Folder structure ready")
     _ACTIVE_ONLY_FILTER = only_filter
 
     installed = []
@@ -1585,6 +1582,8 @@ def deploy(ctx: dict) -> dict:
     want_venv = only_filter is None or bool(only_filter & {"python", "venv"})
     if want_venv:
         print("\n>>> Python venv")
+        fresh_venv = not (env_dir / "venv").exists()
+        pins = runtime_pins() if fresh_venv else {}
         venv_py = venv_python_exe(sys_dir)
         venv_creation_failed = False
         if force or not venv_py.exists():

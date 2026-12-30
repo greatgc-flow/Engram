@@ -100,7 +100,6 @@ $CreatedFiles = @()
 $CreatedDirectories = @()
 $OriginalHashes = @{}
 $BackedUpFiles = @()
-$ExeRenamed = $false
 $FailurePhase = $null
 
 # Recheck independently after the parent exits and before touching the live tree.
@@ -162,6 +161,7 @@ try {
         }
         if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
             $OriginalHashes[$TargetRelPath] = (Get-Sha256 $TargetPath)
+            if ($TargetRelPath -eq 'Engram.exe') { continue }
             $BackupFilePath = Join-Path $BackupDir $TargetRelPath
             $BackupFileDir = Split-Path $BackupFilePath
             if (-not (Test-Path $BackupFileDir)) {
@@ -177,10 +177,9 @@ try {
     $Phase = 'inventory_journal'
     Write-Journal "IN_PROGRESS"
     $Phase = 'launcher'
-    $EngramExe = Join-Path $TargetDir "Engram.exe"
-    if (Test-Path $EngramExe) {
-        Rename-Item -Path $EngramExe -NewName "Engram.exe.old" -Force
-        $ExeRenamed = $true
+    if ($OriginalHashes.ContainsKey('Engram.exe')) {
+        Move-Item -LiteralPath (Join-Path $TargetDir 'Engram.exe') -Destination (Join-Path $BackupDir 'Engram.exe') -Force
+        $BackedUpFiles += 'Engram.exe'
     }
     
     $Phase = 'replace'
@@ -225,9 +224,6 @@ try {
             if (Test-Path -LiteralPath $CreatedPath -PathType Leaf) {
                 Remove-Item -LiteralPath $CreatedPath -Force
             }
-        }
-        if ($ExeRenamed) {
-            Move-Item -LiteralPath (Join-Path $TargetDir "Engram.exe.old") -Destination (Join-Path $TargetDir "Engram.exe") -Force
         }
         foreach ($RelPath in $BackedUpFiles) {
             Copy-Item -LiteralPath (Join-Path $BackupDir $RelPath) -Destination (Join-Path $TargetDir $RelPath) -Force

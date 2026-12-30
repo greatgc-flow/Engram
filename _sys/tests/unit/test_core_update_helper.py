@@ -183,7 +183,8 @@ def test_core_update_helper_renamed_sys_dir_success(tmp_path):
     # Root files updated
     assert (target_dir / "Engram.exe").read_bytes() == b"NEW EXE"
     assert (target_dir / "README.md").read_bytes() == b"NEW README"
-    assert (target_dir / "Engram.exe.old").read_bytes() == b"ORIGINAL EXE"
+    assert not (target_dir / "Engram.exe.old").exists()
+    assert (backup_dir / "Engram.exe").read_bytes() == b"ORIGINAL EXE"
 
     # Remapped sys content updated inside my_custom_sys
     assert (custom_sys / "core" / "version.json").read_text(encoding="utf-8") == '{"version": "2.0.0"}'
@@ -264,8 +265,10 @@ def test_core_journal_write_failure(tmp_path, transient):
     target.mkdir()
     staged.mkdir()
     (target / "app.txt").write_bytes(b"old")
+    (target / "Engram.exe").write_bytes(b"old launcher")
     (target / "settings.ini").write_bytes(b"user preferences")
     (staged / "app.txt").write_bytes(b"new")
+    (staged / "Engram.exe").write_bytes(b"new launcher")
     (staged / "introduced.txt").write_bytes(b"added")
     journal = tmp_path / "journal.json"
     plan = tmp_path / "plan.json"
@@ -300,6 +303,9 @@ exit $LASTEXITCODE
                              str(plan), str(transient)], capture_output=True, timeout=30)
     assert (target / "settings.ini").read_bytes() == b"user preferences"
     assert (target / "app.txt").read_bytes() == (b"new" if transient else b"old")
+    assert (target / "Engram.exe").read_bytes() == (b"new launcher" if transient else b"old launcher")
+    assert (tmp_path / "backup" / "Engram.exe").read_bytes() == b"old launcher"
+    assert not (target / "Engram.exe.old").exists()
     assert (target / "introduced.txt").exists() == transient
     assert result.returncode == (0 if transient else 1), result.stderr
     receipt = json.loads(journal.read_text(encoding="utf-8-sig"))

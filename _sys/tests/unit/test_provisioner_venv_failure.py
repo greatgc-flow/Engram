@@ -22,11 +22,18 @@ def _make_deploy_ctx_no_venv(tmp_path: Path) -> dict:
     (sys_dir / "runtimes.json").write_text(
         json.dumps({"runtimes": {}, "tools": {}}), encoding="utf-8"
     )
-    (sys_dir / "tools").mkdir()
-    (sys_dir / "data" / "setup-files").mkdir(parents=True)
     # Deliberately no env/venv/Scripts/python.exe - forces deploy() down the
     # "create venv" branch instead of the "already exists" shortcut.
     return {"base_dir": tmp_path, "sys_dir": sys_dir, "args": [], "state": {}}
+
+
+def test_deploy_core_only_leaves_component_directories_absent(tmp_path):
+    ctx = _make_deploy_ctx_no_venv(tmp_path)
+    ctx["only"] = {"core"}
+
+    assert pv.deploy(ctx)["status"] == "success"
+    assert list(ctx["sys_dir"].iterdir()) == [ctx["sys_dir"] / "runtimes.json"]
+    assert not (tmp_path / "workspace").exists()
 
 
 def test_deploy_reports_venv_creation_failure_without_crashing(monkeypatch, tmp_path):

@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -359,13 +360,53 @@ def test_imports_probe_script_semantics(tmp_path):
     assert reported == expected
 
 
-def test_absent_venv_produces_no_warnings_or_errors(tmp_path):
+@pytest.mark.parametrize("empty", [False, True])
+def test_absent_venv_produces_no_warnings_or_errors(tmp_path, empty):
     sys_dir = tmp_path / "_sys"
     (sys_dir / "env" / "python").mkdir(parents=True)
-    findings = venv_manager.probe_venv(sys_dir, runner=FakeRunner())
+    venv_dir = sys_dir / "env" / "venv"
+    if empty:
+        venv_dir.mkdir()
+    runner = FakeRunner()
+    findings = venv_manager.probe_venv(sys_dir, runner=runner)
     assert findings, "absent venv must still be reported"
     assert [f.name for f in findings if f.level in ("warning", "error")] == []
     assert all(f.to_check()["ok"] for f in findings)
+    assert not runner.calls
+    assert venv_dir.is_dir() == empty
+
+
+@pytest.mark.parametrize("empty_directory", [True, False])
+def test_recorded_venv_missing_interpreter_is_an_error(tmp_path, empty_directory):
+    sys_dir = tmp_path / "_sys"
+    (sys_dir / "env/python").mkdir(parents=True)
+    if empty_directory:
+        (sys_dir / "env/venv").mkdir()
+    findings = venv_manager.probe_venv(
+        sys_dir, runner=FakeRunner(), manifest={"venv": {"python_version": "3.15.2"}},
+    )
+    interpreter = next(finding for finding in findings if finding.name == "venv_interpreter")
+    assert interpreter.level == "error"
+
+
+def test_probe_venv_does_not_follow_linked_directory(tmp_path):
+    sys_dir = tmp_path / "_sys"
+    venv_dir = sys_dir / "env" / "venv"
+    venv_dir.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "Scripts").mkdir(parents=True)
+    (outside / "Scripts" / "python.exe").touch()
+    if os.name == "nt":
+        subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(venv_dir), str(outside)],
+                       check=True, capture_output=True)
+    else:
+        venv_dir.symlink_to(outside, target_is_directory=True)
+
+    runner = FakeRunner()
+    findings = venv_manager.probe_venv(sys_dir, runner=runner)
+
+    assert not runner.calls
+    assert any(f.name == "venv_interpreter" and f.level == "error" for f in findings)
 
 
 def test_sources_do_not_carry_the_peer_reply_marker():
