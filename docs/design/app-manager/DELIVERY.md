@@ -200,6 +200,18 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 | PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
+### Source retirement on December 30
+
+After the operator's explicit confirmation, the original GitHub repositories of ContentFlow and PortaKit were deleted on 2026-12-30, one at a time. Immediately before each deletion, the advertised refs still equalled the inventory (23 and 151). After each deletion, the host answered 404 for that repository, and Engram and unrelated repositories stayed reachable.
+
+After each deletion, the digests of the retained backups were unchanged and the public kit's verifier passed in a fresh extraction. The bundles restored offline with 132 and 966 commits and clean `git fsck --full --strict`, and `packs/restore_sources.py` reported a match. The rebuilt rescue kit SHA-256 is still `05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e`, and the pinned Engram archive still downloads with `e36457d0793c7fc0966b9b42f50f805317475d96af03ef73fb0641a5b120fa16`. The v0.3.0 archive made from the PortaKit bundle has 158 files, and the Aegis archive in the restored snapshot and the Engram copy are both `26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc`.
+
+As accepted on December 29, the two signed 3.13.2 pack URLs now answer 404 (measured for the ContentFlow 0.2.1 URL), so automatic pack downloads on 3.13.2 have stopped. The supported route for a missing Lite pack is [manual ZIP installation](README.md#get-the-3132-packs-without-a-local-kit). Links in earlier sections to the retired hosts (repository pages, pull requests, and the delivered tag ZIP) no longer resolve; the retained backup holds the history, the hosting records, and the release files. PortaKit issues 25, 27 and 36 were open at retirement; their threads are in the records and their dispositions in [PortaKit selection and issue review on 2026-12-19](#portakit-selection-and-issue-review-on-2026-12-19).
+
+The operator-owned source was retired in the same step; its record stays private.
+
+The score stays 99/104 (95.19). T097, T098, T099, T101 and T104 stay NOT_RUN and are tracked as product qualification. No merge to main, signing, release or archive was made, and the signed catalog of 3.13.2 is unchanged. Local copies and backups were not deleted.
+
 ### Source check on December 30
 
 Fresh mirrors compared against the two retained backups on 2026-12-30 matched the recorded source states. ContentFlow at `01bd1395` retained 132 commits, 23 advertised refs including 18 PR heads, 213 files at head, and four releases with 20 files whose digests match. Its issue, pull, comment, review, release and workflow run records equal the backup. ContentFlow has no LFS, submodule, wiki, pages, secrets, variables, hooks, deploy keys, environments, forks or hosted attachments.
