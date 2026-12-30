@@ -200,6 +200,22 @@ The 2026-12-16 checkpoint covered 94/96 scoped cases (97.9%). This measures the 
 | PortaKit at 3597bbc2 | HOLD | Head matches the restored tree manifest. Validate installed plugins, settings and launchers with real clients. Preserve discussions, refs and CI records and demonstrate released replacement coverage. |
 | Operator-owned inputs | HOLD | Keep the review local. Require separate restore, lock and runtime evidence and explicit owner disposition. |
 
+### Source check on December 30
+
+Fresh mirrors compared against the two retained backups on 2026-12-30 matched the recorded source states. ContentFlow at `01bd1395` retained 132 commits, 23 advertised refs including 18 PR heads, 213 files at head, and four releases with 20 files whose digests match. Its issue, pull, comment, review, release and workflow run records equal the backup. ContentFlow has no LFS, submodule, wiki, pages, secrets, variables, hooks, deploy keys, environments, forks or hosted attachments.
+
+PortaKit at `3597bbc2` retained 966 commits, 151 advertised refs including 141 PR heads, 206 files at head, and one release without attachments. Its records equal the backup, including 12 submitted reviews compared by state, time and body. Issues 25, 27 and 36 remain open. PortaKit has the same absences.
+
+For both repositories, the fresh mirror and offline bundle restore passed `git fsck --full --strict`, `git bundle verify`, the same reachable object set, and `packs/review_migration.py --check-bundle` with the live inventory and the records. New since the backup, 25 unexpired ContentFlow Actions artifacts (four pack asset sets and 21 install receipts) were saved to the independent store and their digests match. They expire on the host by March 2027 in any case.
+
+Among the account's 21 other repositories, only Engram names a source (the signed catalog URLs at main `167d18cb`, tests and documents). The operator accepted that automatic 3.13.2 pack downloads stop; manual ZIP installation is the supported route.
+
+The recovery inputs are unchanged. The pinned archive SHA-256 is `e36457d0793c7fc0966b9b42f50f805317475d96af03ef73fb0641a5b120fa16` from the pinned URL, the checkout and the backup. The rebuilt rescue kit SHA-256 is `05e22485b969e1782d1ae2b6a4b7732e71a1095abf4c81f980b8ee2f07ae599e`. The Aegis archive SHA-256 is `26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc`. The Windows drills were not repeated because the inputs are unchanged and the runs at `117a7f17` passed ([52536050272](https://github.com/greatgc-flow/Engram/actions/runs/52536050272) and [52536050296](https://github.com/greatgc-flow/Engram/actions/runs/52536050296)).
+
+The operator-owned source was compared separately; its record stays private. The score stays 99/104 (95.19). The five NOT_RUN rows are product qualification and are tracked apart from the source-only decision. Deletion is the owner's separate action and is recorded after it happens.
+
+The December 30 compatible-dependency recheck for the 225 Windows package rows was NOT RUN because the PyPI request was refused locally with Windows `WinError 10013` before an index response. No requirement or lock files were changed; the pins remain as reviewed on December 29 (28 outside the provider, 197 provider pins, and eight OpenTelemetry stable replacements NOT_RUN).
+
 ### Source decisions on December 29
 
 This decision covers source preservation and recovery for a single operator with no reported jobs that directly call the originals. The operator accepts manual ZIP installation only for missing 3.13.2 packs. Loss of the original host will break automatic 3.13.2 pack downloads. Reopen this decision if another caller, an automated install requirement or a new source revision appears. Archive, deletion and publication still require separate approval.
