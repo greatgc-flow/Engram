@@ -1252,6 +1252,7 @@ def test_inventory_distinguishes_layer_storage_from_unknown_tags(tmp_path, monke
     ("pre-handoff directory", None),
     ("pre-handoff directory with helper loss", "rollback tree differs"),
     ("untouched setup", None),
+    ("respelled payload", None),
     ("linked customised", None),
     ("linked unmodified", None),
     ("linked rollback", None),
@@ -1380,7 +1381,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
                 (backup / "_sys/env.json").write_bytes(b"changed by helper")
             return applied["artifact_dir"]
         for path, content in payload.items():
-            dest = root / path
+            dest = root / (path.replace("payload.txt", "PAYLOAD.txt") if fault_kind == "respelled payload" else path)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
         return applied["artifact_dir"]
@@ -1496,6 +1497,8 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         if scenario == "unmodified":
             assert receipt["pack"] == "NOT_RUN"
             assert receipt[scenario]["lite"] is None
+        if fault_kind == "respelled payload":
+            assert receipt[scenario]["respelled_paths"] == {"_sys/new/PAYLOAD.txt": "_sys/new/payload.txt"}
         if released:
             assert receipt[scenario]["verified_files"]["Engram.exe.old"] == hashlib.sha256(launcher).hexdigest()
 

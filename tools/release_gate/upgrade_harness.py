@@ -1474,8 +1474,14 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
                 raise ValueError(f"invalid released updater residue: {path}")
             verified(path, digest)
             released_residue[path] = digest
+        # Windows names ignore case. A delivered file may arrive under another spelling; the receipt says so.
+        shipped = {path.casefold(): path for path in payload}
+        respelled = {path: shipped[path.casefold()] for path in live
+                     if shipped.get(path.casefold(), path) != path}
+        scenario["respelled_paths"] = respelled
+        installed = {respelled.get(path, path): value for path, value in live.items()}
         try:
-            verify_inventory(before | payload | bookkeeping | released_residue, live,
+            verify_inventory(before | payload | bookkeeping | released_residue, installed,
                              expected_dirs | stage_dirs, label="installed candidate tree")
         except InventoryMismatch as exc:
             if exc.unexpected:
