@@ -139,18 +139,26 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _tree_fingerprint(path: Path) -> dict[str, tuple[int, str]]:
-    """relative posix path -> (size, sha256) for every regular file."""
-    out: dict[str, tuple[int, str]] = {}
-    for dirpath, dirnames, filenames in os.walk(path):
-        dirnames[:] = [d for d in dirnames if not _is_reparse_point(Path(dirpath) / d)]
-        for name in filenames:
-            full = Path(dirpath) / name
-            h = hashlib.sha256()
-            with open(full, "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    h.update(chunk)
-            out[full.relative_to(path).as_posix()] = (full.stat().st_size, h.hexdigest())
+def _tree_fingerprint(path: Path) -> dict[str, tuple[int, str] | tuple[str, bool, str]]:
+    """Fingerprint file bytes and verify symlink type and target without dereferencing."""
+    out: dict[str, tuple[int, str] | tuple[str, bool, str]] = {}
+    pending = [path]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                full = Path(entry.path)
+                name = full.relative_to(path).as_posix()
+                info = entry.stat(follow_symlinks=False)
+                attrs = getattr(info, "st_file_attributes", 0)
+                if stat.S_ISLNK(info.st_mode):
+                    out[name] = ("symlink", bool(attrs & stat.FILE_ATTRIBUTE_DIRECTORY), os.readlink(full))
+                elif attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise BackupVerificationError(f"cross-volume copy cannot preserve reparse point: {name}")
+                elif stat.S_ISDIR(info.st_mode):
+                    pending.append(full)
+                else:
+                    with full.open("rb") as stream:
+                        out[name] = (info.st_size, hashlib.file_digest(stream, "sha256").hexdigest())
     return out
 
 
@@ -165,7 +173,7 @@ def _rmtree(path: Path) -> None:
 def _move_dir(src: Path, dst: Path, *, rename: Rename, sleep: Callable[[float], None]) -> None:
     """Rename with bounded retry; cross-volume falls back to verified copy -> delete source.
 
-    The source is only deleted after the copy verified (file list + sizes + sha256).
+    The source is only deleted after the copy verifies file bytes and symlink targets.
     """
     for attempt in range(_RENAME_ATTEMPTS):
         try:
@@ -180,9 +188,12 @@ def _move_dir(src: Path, dst: Path, *, rename: Rename, sleep: Callable[[float], 
     # cross-volume fallback
     before = _tree_fingerprint(src)
     shutil.copytree(src, dst, symlinks=True)
-    if _tree_fingerprint(dst) != before:
+    try:
+        if _tree_fingerprint(dst) != before:
+            raise BackupVerificationError(f"copy of {src} did not verify; source left in place")
+    except (BackupVerificationError, OSError):
         _rmtree(dst)
-        raise BackupVerificationError(f"copy of {src} did not verify; source left in place")
+        raise
     _rmtree(src)
 
 

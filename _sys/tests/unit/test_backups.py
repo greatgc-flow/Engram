@@ -270,13 +270,25 @@ def test_cross_volume_falls_back_to_verified_copy_then_delete(sys_dir, tmp_path)
     assert (ref.path / backups.PAYLOAD / "sub" / "b.txt").read_text(encoding="utf-8") == "bbb"
 
 
-def test_cross_volume_copy_verification_failure_keeps_the_source(sys_dir, tmp_path, monkeypatch):
+@pytest.mark.parametrize("replace_link", [False, True])
+def test_cross_volume_copy_verification_failure_keeps_the_source(sys_dir, tmp_path, monkeypatch, replace_link):
     src = _src(tmp_path)
+    if replace_link:
+        try:
+            (src / "link").symlink_to("a.txt")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            pytest.skip("account cannot create symlinks")
     real_copy = shutil.copytree
 
     def corrupting_copy(s, d, **kw):
         out = real_copy(s, d, **kw)
-        (Path(d) / "a.txt").write_text("tampered", encoding="utf-8")
+        if replace_link:
+            (Path(d) / "link").unlink()
+            shutil.copyfile(Path(d) / "a.txt", Path(d) / "link")
+        else:
+            (Path(d) / "a.txt").write_text("tampered", encoding="utf-8")
         return out
 
     monkeypatch.setattr(backups.shutil, "copytree", corrupting_copy)

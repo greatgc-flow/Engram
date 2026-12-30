@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import uuid
@@ -28,6 +27,7 @@ if str(_SYS_DIR_DEFAULT / "core") not in sys.path:
 
 from core import env_manifest, pack_installed, provisioner, state_paths, venv_manager
 from core.pack_launch import PACKS
+from tools.release_gate.install_inventory import InventoryValue, ReparseError, tree_inventory
 from tools.release_gate.version_utils import parse_version
 
 # The earlier upgrade gate supports historical releases without a complete installation.
@@ -45,7 +45,7 @@ for module in list(sys.modules.values()):
     for key, value in list(vars(module).items()):
         if isinstance(value, Path) and value.is_relative_to(code_sys.parent):
             setattr(module, key, target / value.relative_to(code_sys.parent))
-import subprocess, hashlib, json, shutil
+import runpy, shutil, subprocess
 original_launch = provisioner._launch_detached_powershell_helper
 original_helper = code_sys / "core/core_update_helper.ps1"
 def launch(helper, plan, workdir):
@@ -63,19 +63,15 @@ result = updater.run({"args": ["--only", "core", "--yes"],
 if result.get("status") != "success":
     raise SystemExit(str(result))
 if fault.is_file():
-    def digest(path):
-        with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    inventory = {p.relative_to(target).as_posix(): None if p.is_dir() else digest(p)
-                 for p in target.rglob("*") if not p.is_relative_to(scratch)}
-    fault.with_suffix(".inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+    inventory = runpy.run_path(sys.argv[5])
+    inventory["write_handoff"](fault.with_suffix(".inventory.json"), target, scratch)
 
 """
 
 # The installed embeddable Python enables site during released setup. A one-shot
 # .pth hook observes the installed update pipeline without editing released code.
 _CONTINUITY_WORKER = r"""
-import atexit, hashlib, json, os, stat, subprocess, sys
+import atexit, json, os, runpy, subprocess, sys
 from pathlib import Path
 
 hook = Path(os.environ.pop("ENGRAM_CONTINUITY_HOOK"))
@@ -107,18 +103,9 @@ def launch(helper, plan, workdir):
     return original_launch(helper, plan, workdir)
 
 def snapshot_handoff():
-    inventory = {}
-    for path in target.rglob("*"):
-        if path.is_relative_to(scratch):
-            continue
-        if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError("reparse point at helper handoff")
-        digest = None
-        if not path.is_dir():
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        inventory[path.relative_to(target).as_posix()] = digest
-    fault.with_suffix(".inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+    inventory = runpy.run_path(request["inventory_code"])
+    interpreter = Path(request["interpreter"]) if request["interpreter"] else None
+    inventory["write_handoff"](fault.with_suffix(".inventory.json"), target, scratch, interpreter)
 
 def observe(ctx):
     result = original_update(ctx)
@@ -170,12 +157,13 @@ def build_subprocess_env(overrides: dict) -> dict:
 
 
 def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version: str, expected: str,
-                  *, continuity: bool = False) -> str | None:
+                  *, continuity: bool = False, interpreter: Path | None = None) -> str | None:
     import time
     journal_path = target / "_sys/data/temp/core-update" / version / "journal.json"
     if journal_path.exists():
         raise RuntimeError("pre-existing upgrade journal")
     artifact_path = journal_path.with_name("updater-artifact.json")
+    inventory_code = str(Path(__file__).resolve().with_name("install_inventory.py"))
     if continuity:
         if code_sys != target / "_sys" or journal_path.parent.exists():
             raise ValueError("continuity update requires the installed release and fresh update scratch")
@@ -185,7 +173,9 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
         hook = code_sys / "env/python/Lib/site-packages/engram_continuity.pth"
         worker.write_text(_CONTINUITY_WORKER, encoding="utf-8")
         write_json(request, {"invocation": invocation, "target": str(target),
-                             "scratch": str(journal_path.parent), "fault": str(fault)})
+                             "scratch": str(journal_path.parent), "fault": str(fault),
+                             "inventory_code": inventory_code,
+                             "interpreter": str(interpreter) if interpreter is not None else None})
         hook_line = f"import runpy; runpy.run_path({ascii(str(worker))})\n"
         with hook.open("x", encoding="ascii") as stream:
             stream.write(hook_line)
@@ -197,7 +187,8 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
             hook.unlink(missing_ok=True)
     else:
         result = subprocess.run([sys.executable, "-B", "-c", _WORKER, str(code_sys), str(target),
-                                 str(fault), str(journal_path.parent)], env=build_subprocess_env(env),
+                                 str(fault), str(journal_path.parent), inventory_code],
+                                env=build_subprocess_env(env),
                                 cwd=target, timeout=120, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace")
         sys.stdout.write(result.stdout)
@@ -287,19 +278,17 @@ def seed_user_data(engram_dir: Path) -> None:
     (sub_dir / "accented_filename_é_ü.txt").write_text("accented file payload", encoding="utf-8")
 
 
-def take_inventory(root_dir: Path) -> dict[str, str]:
-    """Capture file inventory mapping relative POSIX path to SHA-256 digest."""
-    inventory: dict[str, str] = {}
-    if not root_dir.exists():
-        return inventory
-    for path in sorted(root_dir.rglob("*")):
-        if path.is_file():
-            rel = path.relative_to(root_dir).as_posix()
-            inventory[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return inventory
+def take_inventory(root_dir: Path) -> dict[str, InventoryValue]:
+    """Capture file digests and links, omitting ordinary directories."""
+    try:
+        return {name: value for name, value in tree_inventory(root_dir).items() if value is not None}
+    except FileNotFoundError:
+        if os.path.lexists(root_dir):
+            raise
+        return {}
 
 
-def assert_inventory_identical(before: Mapping[str, str | None], after: Mapping[str, str | None]) -> None:
+def assert_inventory_identical(before: Mapping[str, InventoryValue], after: Mapping[str, InventoryValue]) -> None:
     """Assert two inventories have zero additions, deletions, or hash mismatches."""
     added = set(after.keys()) - set(before.keys())
     deleted = set(before.keys()) - set(after.keys())
@@ -418,7 +407,7 @@ def run_upgrade_gate(
         if not code_sys.is_dir():
             raise ValueError("candidate code root missing")
         rollback_root = work / "rollback"
-        shutil.copytree(target_dir, rollback_root)
+        shutil.copytree(target_dir, rollback_root, symlinks=True)
         fault = work / "replacement-failure.ps1"
         fault.write_text(_FAULT, encoding="utf-8")
         # Compare every installed file at handoff; exclude only helper artifacts.
@@ -427,7 +416,7 @@ def run_upgrade_gate(
                     if not k.startswith("_sys/data/temp/")}
         rollback_code = rollback_root / "_sys" if previous_seam else code_sys
         public_update(rollback_root, rollback_code, fault, env, cand_version, "FAILED_ROLLED_BACK")
-        handoff_tree = json.loads(fault.with_suffix(".inventory.json").read_text(encoding="utf-8"))
+        handoff_tree = read_handoff(fault)
         before_tree = {k: v for k, v in handoff_tree.items()
                        if v is not None and not k.startswith("_sys/data/temp/")}
         assert_inventory_identical(before_tree, installed_inventory(rollback_root))
@@ -597,23 +586,20 @@ def seed_continuity_root(root: Path, *, custom: bool) -> None:
             stream.write(data)
 
 
-def tree_inventory(root: Path, exclude: Path | None = None) -> dict[str, str | None]:
-    tree: dict[str, str | None] = {}
-    for path in root.rglob("*"):
-        if exclude is not None and path.is_relative_to(exclude):
-            continue
-        attrs = getattr(path.lstat(), "st_file_attributes", 0)
-        if path.is_symlink() or attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError(f"unexpected reparse point: {path.relative_to(root).as_posix()}")
-        tree[path.relative_to(root).as_posix()] = None if path.is_dir() else digest_file(path)
-    return tree
+def read_handoff(fault: Path, observations: dict | None = None) -> dict[str, InventoryValue]:
+    snapshot = json.loads(fault.with_suffix(".inventory.json").read_bytes())
+    if observations is not None:
+        observations.update(snapshot["reparse_points"])
+    if "error" in snapshot:
+        raise ReparseError(snapshot["error"], snapshot["path"], snapshot["entry"])
+    return snapshot["tree"]
 
 
 def inventory_directories(paths: Iterable[str]) -> set[str]:
     return {parent.as_posix() for path in paths for parent in Path(path).parents if parent != Path(".")}
 
 
-def windows_inventory(tree: Mapping[str, str | None]) -> dict[str, tuple[str, str | None]]:
+def windows_inventory(tree: Mapping[str, InventoryValue]) -> dict[str, tuple[str, InventoryValue]]:
     indexed = {}
     for name, digest in tree.items():
         key = name.casefold()
@@ -629,7 +615,7 @@ class InventoryMismatch(ValueError):
         self.unexpected = unexpected
 
 
-def verify_inventory(before: Mapping[str, str | None], after: Mapping[str, str | None],
+def verify_inventory(before: Mapping[str, InventoryValue], after: Mapping[str, InventoryValue],
                      allowed_dirs: Iterable[str] = (), *, label: str) -> list[str]:
     expected = windows_inventory(before)
     actual = windows_inventory(after)
@@ -644,7 +630,7 @@ def verify_inventory(before: Mapping[str, str | None], after: Mapping[str, str |
     return leftovers
 
 
-def verify_rollback_tree(before: Mapping[str, str | None], after: Mapping[str, str | None],
+def verify_rollback_tree(before: Mapping[str, InventoryValue], after: Mapping[str, InventoryValue],
                          expected_leftovers: Iterable[str]) -> list[str]:
     return verify_inventory(before, after, expected_leftovers, label="rollback tree")
 
@@ -662,8 +648,8 @@ def baseline_declarations(root: Path) -> dict[str, bytes]:
 
 
 def verify_update_bookkeeping(root: Path, scratch: Path, artifact_dir: str | None,
-                              baseline: str, version: str, before: Mapping[str, str | None],
-                              live: Mapping[str, str | None], declarations: Mapping[str, bytes],
+                              baseline: str, version: str, before: Mapping[str, InventoryValue],
+                              live: Mapping[str, InventoryValue], declarations: Mapping[str, bytes],
                               verified: Callable[[str, str], None]) -> dict[str, str]:
     """Validate the core-only proposal bundle and receipt from this updater invocation."""
     plan = json.loads((scratch / "plan.json").read_bytes())
@@ -682,15 +668,15 @@ def verify_update_bookkeeping(root: Path, scratch: Path, artifact_dir: str | Non
                      for filename, _, key in _DECLARATIONS}
     files: dict[str, str] = {}
 
-    def accept(path: str, digest: str | None, *, new: bool = True) -> None:
-        if not digest or (new and path in before):
+    def accept(path: str, digest: InventoryValue, *, new: bool = True) -> None:
+        if not isinstance(digest, str) or (new and path in before):
             raise ValueError(f"invalid core update bookkeeping path: {path}")
         files[path] = digest
         verified(path, digest)
 
     def json_matches(path: str, expected: Any) -> bool:
         try:
-            contents = json.loads((root / path).read_bytes()) if live.get(path) is not None else None
+            contents = json.loads((root / path).read_bytes()) if isinstance(live.get(path), str) else None
         except (OSError, ValueError):
             return False
         return json.dumps(contents, sort_keys=True) == json.dumps(expected, sort_keys=True)
@@ -750,12 +736,14 @@ def verify_env_backup(root: Path, scratch: Path, original: bytes, candidate: byt
 
 
 def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapping[str, str],
-                          handoff: Mapping[str, str | None], terminal: str,
+                          handoff: Mapping[str, InventoryValue], terminal: str,
                           verified: Callable[[str, str], None],
-                          checkpoint: Callable[[], None]) -> dict[str, str | None]:
-    if not pack_installed._ordinary_directory(scratch):
-        raise ValueError("active update scratch is not an ordinary directory")
-    actual = tree_inventory(scratch)
+                          checkpoint: Callable[[], None],
+                          observed: dict | None = None) -> dict[str, InventoryValue]:
+    actual = tree_inventory(scratch, observed=observed)
+    links = sorted(name for name, value in actual.items() if isinstance(value, dict))
+    if links:
+        raise ValueError(f"unexpected links in update scratch: {links[:12]}")
     plan = json.loads((scratch / "plan.json").read_bytes())
     if (plan.get("current_version"), plan.get("target_version")) != (
         inputs["baseline_version"], inputs["candidate_version"]
@@ -777,8 +765,8 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
     for name in payload:
         if name.casefold() in original:
             _, digest = original[name.casefold()]
-            if digest is None:
-                raise ValueError(f"core update payload overlaps directory: {name}")
+            if not isinstance(digest, str):
+                raise ValueError(f"core update payload overlaps directory or link: {name}")
             backups[f"backup/{name}"] = digest
         else:
             created.add(name.casefold())
@@ -808,7 +796,7 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
         **{f"staged/{name}": digest for name, digest in payload.items()},
         **backups,
     }
-    if helper is None:
+    if not isinstance(helper, str):
         raise ValueError("released helper absent from the update inventory")
     if terminal == "FAILED_ROLLED_BACK":
         markers = (
@@ -823,7 +811,7 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
     dirs = inventory_directories(expected) | {"staged", "backup"}
     verify_inventory(expected | dict.fromkeys(dirs), actual, label="update scratch")
     for name, digest in expected.items():
-        if name not in backups and digest is not None:
+        if name not in backups and isinstance(digest, str):
             verified((scratch / name).relative_to(root).as_posix(), digest)
     return actual
 
@@ -1024,6 +1012,8 @@ class ContinuityDiagnostics:
         if self.step == "released-setup" and isinstance(exc, CommandFailure) and setup_transfer_failed(exc.stdout):
             category = "setup unavailable"
         failure = {"step": self.step, "category": category, "last_output": self.output or lines}
+        if isinstance(exc, ReparseError):
+            failure["reparse"] = {"path": exc.path, **exc.entry}
         return failure, f"{self.step} ({category}): " + "\n".join(lines)
 
 
@@ -1170,7 +1160,8 @@ def continuity_doctor(root: Path, outside: Path, env: dict[str, str], receipt: d
     return checks
 
 
-def continuity_smoke(root: Path, outside: Path, env: dict[str, str], version: str, pack: dict | None) -> None:
+def continuity_smoke(root: Path, outside: Path, env: dict[str, str], version: str, pack: dict | None,
+                     interpreter: Path | None = None) -> None:
     for launcher in ("Engram.exe", "engram.cmd"):
         continuity_step(f"version-{launcher}", "candidate smoke")
         output = installed_command(root / launcher, ["version"], outside, env)
@@ -1195,12 +1186,12 @@ def continuity_smoke(root: Path, outside: Path, env: dict[str, str], version: st
         continuity_step("install-only-cli", "candidate smoke")
         if installed_command(root / _CLI_FIXTURE, [], outside, env) != "continuity-fixture":
             raise ValueError("install-only CLI fixture output changed")
-    before = tree_inventory(root)
+    before = tree_inventory(root, interpreter=interpreter)
     continuity_step("migration-preview", "candidate smoke")
     preview = installed_command(root / "_sys/core/dispatch.bat", ["migrate-layout", "--dry-run"], outside, env)
     if "Layout Migration Summary" not in preview or "[DRY RUN]" not in preview:
         raise ValueError("layout preview summary missing")
-    verify_inventory(before, tree_inventory(root), label="migration preview tree")
+    verify_inventory(before, tree_inventory(root, interpreter=interpreter), label="migration preview tree")
 
 
 _SCENARIOS = ("customised", "unmodified", "rollback")
@@ -1296,7 +1287,13 @@ def setup_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
     require_idle_install(root)
     receipt.update(status="PASS", setup="PASS", doctor="PASS", install_identity="PASS",
                    core_venv="PASS", venv_snapshot="PASS")
-    write_json(work / "setup.json", receipt)
+    # Freeze the exact interpreter named by the freshly installed virtualenv.
+    cfg = sys_dir / "env/venv/pyvenv.cfg"
+    base = re.search(r"(?m)^base-executable\s*=\s*(.+)$", cfg.read_text(encoding="utf-8")) if cfg.is_file() else None
+    base_executable = Path(base[1].strip()) if base else None
+    write_json(work / "setup.json", receipt | {
+        "base_executable": str(base_executable) if base_executable and base_executable.is_absolute() else None,
+    })
 
 
 def prepare_continuity_pack(root: Path, outside: Path, env: dict[str, str], media: Path, packs: Path) -> dict:
@@ -1350,6 +1347,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
                    ("baseline_version", "baseline_sha256", "engine_sha256", "commit"))):
         raise ValueError("frozen guest lacks matching released setup evidence")
     receipt["baseline_doctor"] = setup["doctor"]
+    interpreter = Path(setup["base_executable"]) if setup.get("base_executable") else None
     root, outside = work / "installed", work / "outside"
     env = isolated_profile(work / "profile")
     continuity_step("initial-isolation", "guest isolation")
@@ -1387,7 +1385,10 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
     continuity_step("baseline-launcher", "baseline verification")
     probe_before = launcher_probe(root, outside, env, custom=custom)
     receipt.update(media_detached=True, updater_source="previous", helper_source="released")
-    scenario = receipt[name] = {"status": "HOLD", "verified_files": {}}
+    scenario = receipt[name] = {"status": "HOLD", "verified_files": {}, "reparse_points": {}}
+
+    def observe_inventory(phase: str) -> dict:
+        return scenario["reparse_points"].setdefault(phase, {})
 
     def verified(path: str, digest: str) -> None:
         scenario["verified_files"][path] = digest
@@ -1397,13 +1398,15 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
                        "ENGRAM_UPDATE_CANDIDATE_SHA256": inputs["candidate_sha256"]}
     scratch = sys_dir / "data/temp/core-update" / version
     continuity_step("pre-update-inventory", "baseline verification")
+    before = tree_inventory(root, interpreter=interpreter, observed=observe_inventory("pre-update-inventory"))
     original_env = (sys_dir / "env.json").read_bytes()
     declarations = baseline_declarations(root)
-    before = tree_inventory(root)
     installed_paths = windows_inventory(before)
     collisions = sorted(path for path in payload if path.casefold() in installed_paths and (
-        path.casefold() not in released_files or installed_paths[path.casefold()][1] is None
+        path.casefold() not in released_files or not isinstance(installed_paths[path.casefold()][1], str)
     ))
+    collisions.extend(sorted(path for path in inventory_directories(payload)
+                             if isinstance(installed_paths.get(path.casefold(), (path, None))[1], dict)))
     if collisions:
         raise ValueError(f"candidate payload overlaps baseline-only path or directory: {collisions[:12]}")
     fault = outside / f"{name}.ps1"
@@ -1412,13 +1415,18 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
         fault.write_text(_FAULT, encoding="utf-8")
     terminal = "FAILED_ROLLED_BACK" if rollback else "COMPLETED"
     continuity_step("released-update", "update execution")
-    artifact_dir = public_update(root, sys_dir, fault, child_env, version, terminal, continuity=True)
+    artifact_dir = public_update(root, sys_dir, fault, child_env, version, terminal,
+                                 continuity=True, interpreter=interpreter)
     continuity_step("update-scratch", "update verification", keep_output=True)
-    live = tree_inventory(root, scratch)
+    live = tree_inventory(root, scratch, interpreter=interpreter, observed=observe_inventory("after-helper"))
     scenario["journal_status"] = terminal
-    handoff = json.loads(fault.with_suffix(".inventory.json").read_bytes()) if rollback else before
+    handoff = read_handoff(fault, observe_inventory("helper-handoff")) if rollback else before
+    if any(parent not in live or live[parent] is not None
+           for parent in inventory_directories([scratch.relative_to(root).as_posix()])):
+        raise ValueError("active update scratch does not have ordinary parent directories")
     scratch_inventory = verify_update_scratch(root, scratch, inputs, payload, handoff, terminal,
-                                              verified, lambda: write_json(out, receipt))
+                                              verified, lambda: write_json(out, receipt),
+                                              observe_inventory("update-scratch"))
     write_json(out, receipt)
     helper_error = None
     stage_dirs = inventory_directories(payload)
@@ -1458,7 +1466,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
         released_residue = {}
         for path, original in backups.items():
             digest = before.get(original)
-            if digest is None or live.get(path) != digest or path in payload or path in before:
+            if not isinstance(digest, str) or live.get(path) != digest or path in payload or path in before:
                 raise ValueError(f"invalid released updater residue: {path}")
             verified(path, digest)
             released_residue[path] = digest
@@ -1480,9 +1488,10 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
         continuity_step("candidate-launcher", "candidate smoke")
         if launcher_probe(root, outside, env, custom=custom) != probe_before:
             raise ValueError("launcher environment changed")
-        continuity_smoke(root, outside, env, version, pack)
+        continuity_smoke(root, outside, env, version, pack, interpreter)
         continuity_step("post-smoke-inventory", "update verification", keep_output=True)
-        verify_inventory(post_helper, tree_inventory(root), label="post-smoke tree")
+        after = tree_inventory(root, interpreter=interpreter, observed=observe_inventory("post-smoke-inventory"))
+        verify_inventory(post_helper, after, label="post-smoke tree")
         scenario.update(launcher=probe_before, lite=pack, payload_files=len(payload), preview="PASS")
     continuity_step("final-isolation", "guest isolation")
     disconnected_check(env, outside)

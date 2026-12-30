@@ -14,6 +14,8 @@ from _sys.core.root import find_root
     ("renamed_system", "3.11.15", "3.11.14", True, False),
     ("renamed_system", "3.11.15", "3.11.15", False, False),
     ("renamed_system", "3.11.15", "3.11.14", False, True),
+    ("_sys", "3.11.15", "3.11.14", "file link", False),
+    ("renamed_system", "3.11.15", "3.11.14", "directory link", False),
 ])
 def test_managed_core_update_helper_rechecks_handoff(tmp_path, name, staged_version, current_version,
                                                     slot_overlay, allowed):
@@ -35,7 +37,22 @@ def test_managed_core_update_helper_rechecks_handoff(tmp_path, name, staged_vers
     if staged_version:
         (staged / "_sys/core/version.json").write_text(json.dumps({"version": staged_version}),
                                                         encoding="utf-8")
-    if slot_overlay:
+    if slot_overlay in ("file link", "directory link"):
+        # Overlap an unrelated target with a symlink at the payload leaf or an ancestor.
+        folder = tmp_path / "original"
+        folder.mkdir()
+        original = folder / "version.json"
+        installed.rename(original)
+        link = installed if slot_overlay == "file link" else installed.parent
+        if link == installed.parent:
+            link.rmdir()
+        try:
+            link.symlink_to(original if link == installed else folder, target_is_directory=link != installed)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            pytest.skip("account cannot create symlinks")
+    elif slot_overlay:
         foreign = staged / "_sys/cOnTeNtFlOw/workspaces/fixture.txt"
         foreign.parent.mkdir(parents=True)
         foreign.write_bytes(b"unexpected package bytes")

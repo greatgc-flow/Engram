@@ -96,6 +96,15 @@ function Get-TargetRelativePath {
     return $relative
 }
 
+function Assert-UnlinkedTarget {
+    param([string]$Path, [string]$RelativePath)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        $item.LinkType -in @('SymbolicLink', 'Junction')) {
+        throw "Candidate path overlaps an installed link: $RelativePath"
+    }
+}
+
 $CreatedFiles = @()
 $CreatedDirectories = @()
 $OriginalHashes = @{}
@@ -104,7 +113,13 @@ $FailurePhase = $null
 
 # Recheck independently after the parent exits and before touching the live tree.
 try {
-    $StagedFiles = @(Get-ChildItem -LiteralPath $StagedDir -Recurse -File -Force)
+    $StagedItems = @(Get-ChildItem -LiteralPath $StagedDir -Recurse -Force)
+    $StagedFiles = @($StagedItems | Where-Object { -not $_.PSIsContainer })
+    Assert-UnlinkedTarget $TargetDir '.'
+    foreach ($item in ($StagedItems | Sort-Object { $_.FullName.Length })) {
+        $relative = Get-TargetRelativePath $item.FullName
+        Assert-UnlinkedTarget (Join-Path $TargetDir $relative) $relative
+    }
     foreach ($File in $StagedFiles) {
         $parts = $File.FullName.Substring($StagedDir.Length + 1) -split '[\\/]'
         if ($parts.Length -ge 2 -and $parts[0] -in @('_sys', $SysDirName) -and

@@ -475,16 +475,33 @@ def _patch_skew_ctx(tmp_path, runner):
     return sys_dir, scripts, {s.name: s for s in steps}, OpContext(sys_dir, "op-1", "repair", paths, {})
 
 
-def test_refresh_undo_restores_original_interpreter_files(tmp_path):
+@pytest.mark.parametrize("linked", [False, True])
+def test_refresh_undo_restores_original_interpreter_files(tmp_path, linked):
     def failing(argv, timeout):
         return 1, "boom"
     sys_dir, scripts, by_name, ctx = _patch_skew_ctx(tmp_path, failing)
+    executable = scripts / "python.exe"
+    engine = sys_dir / "env/python.exe"
+    if linked:
+        executable.rename(engine)
+        try:
+            executable.symlink_to(Path("../../python.exe"))
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            pytest.skip("account cannot create symlinks")
+        assert executable.read_text() == "ORIGINAL"
     by_name["backup-interpreter-files"].do(ctx)
-    (scripts / "python.exe").write_text("CLOBBERED")
+    if linked:
+        executable.unlink()
+    executable.write_text("CLOBBERED")
     with pytest.raises(RuntimeError):
         by_name["refresh-interpreter"].do(ctx)
     by_name["refresh-interpreter"].undo(ctx)
-    assert (scripts / "python.exe").read_text() == "ORIGINAL"
+    assert executable.read_text() == "ORIGINAL"
+    assert executable.is_symlink() is linked
+    if linked:
+        assert executable.readlink() == Path("../../python.exe")
 
 
 def test_refresh_undo_fails_loudly_without_backup(tmp_path):
