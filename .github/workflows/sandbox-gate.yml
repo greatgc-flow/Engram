@@ -438,7 +438,8 @@ jobs:
             if ($service.Status -ne 'Running') { Start-Service docker }
             $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
             Start-ContinuityStep 'create-connected-guest' 'setup unavailable'
-            $setup = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'nat') + $runEnv + @($image) + $guest + @('continuity-setup') + $guestPaths + @(Get-ContinuityGuestReceiptPath 'setup'))
+            $setup = Invoke-ContinuityCommand docker (@('create', '--isolation', 'process', '--network', 'nat',
+              '--user', 'ContainerAdministrator') + $runEnv + @($image) + $guest + @('continuity-setup') + $guestPaths + @(Get-ContinuityGuestReceiptPath 'setup'))
             Start-ContinuityStep 'transfer-kit' 'setup unavailable'
             Invoke-ContinuityCommand docker @('cp', $kit, "${setup}:C:\kit") | Out-Null
             Invoke-ContinuityGuest 'setup' $setup 'setup unavailable'

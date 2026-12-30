@@ -359,11 +359,20 @@ candidate version and preserve seeded user data. Promotion requires both
 `scenarios: {upgrade: PASS, rollback: PASS}` and the recorded updater source.
 
 The branch continuity rehearsal pins the published 3.13.2 portable ZIP and
-checks its SHA-256 and the pinned Python media. A connected Windows guest
-runs the release's `_sys/core/bootstrap.bat --skip-update --skip-ai --skip-vscode`
-with input closed. The receipt names the skipped AI CLIs and VS Code. Before
-freezing the guest, the gate checks the install identity, core venv and
-snapshot, and checks both the released install state and doctor for omissions
+checks its SHA-256 and the pinned Python media. Full setup requires the x64
+Microsoft Visual C++ runtime. The gate stages `msvcp140.dll`, `vcruntime140.dll`
+and `vcruntime140_1.dll` from the hosted runner's System32 with their SHA-256
+digests. Before setup, the Windows guest runs as ContainerAdministrator,
+verifies the staged files and copies the missing DLLs into its own System32.
+The setup receipt records the source and guest digests and whether each file
+was copied under
+`guest_prerequisites.visual_cpp_runtime_x64`.
+
+The connected guest then runs the release's
+`_sys/core/bootstrap.bat --skip-update --skip-ai --skip-vscode` with input
+closed. Released native canaries still run. The receipt names the skipped AI
+CLIs and VS Code. Before freezing the guest, the gate checks the install
+identity, core venv and snapshot, and checks both the released install state and doctor for omissions
 beyond those flags. The last failed operation in the released setup output
 determines whether setup ended on a failed transfer. Failed transfers and
 unavailable guest infrastructure produce a `setup unavailable` HOLD. Other

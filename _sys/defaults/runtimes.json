@@ -116,6 +116,7 @@
         },
         "delta": {
             "version": "0.25.0",
+            "windows_runtime_dlls": ["vcruntime140.dll"],
             "url": "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-pc-windows-msvc.zip",
             "sha256": "5f5a533507d1e201eff1653a08201a7abd2b04d7467cbf28531bca7520457dac",
             "type": "zip",
@@ -279,6 +280,7 @@
         },
         "sd": {
             "version": "1.1.0",
+            "windows_runtime_dlls": ["vcruntime140.dll"],
             "url": "https://github.com/chmln/sd/releases/download/v1.1.0/sd-v1.1.0-x86_64-pc-windows-msvc.zip",
             "sha256": "59837c2e7c911099aca1cc46b663bcdc5a949fd3e9fbbaf34fc73e5d5d71007c",
             "type": "zip",
@@ -299,6 +301,7 @@
         },
         "hyperfine": {
             "version": "2.0.0",
+            "windows_runtime_dlls": ["vcruntime140.dll"],
             "url": "https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip",
             "sha256": "3dec51acee1060908e67948838d6bc0a7aacde0774acebfa4afb220dcf0bc078",
             "type": "zip",
@@ -319,6 +322,7 @@
         },
         "dust": {
             "version": "1.2.8",
+            "windows_runtime_dlls": ["vcruntime140.dll"],
             "url": "https://github.com/bootandy/dust/releases/download/v1.2.8/dust-v1.2.8-x86_64-pc-windows-msvc.zip",
             "sha256": "adfbdab0765c72e5e3a8c43ae9e92f4076cdb30c6364b68817301fb85fe44ecd",
             "type": "zip",
@@ -339,6 +343,7 @@
         },
         "ouch": {
             "version": "0.8.3",
+            "windows_runtime_dlls": ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"],
             "url": "https://github.com/ouch-org/ouch/releases/download/0.8.3/ouch-x86_64-pc-windows-msvc.zip",
             "sha256": "6383a95987894412d5c9c4172e3d1d87c86aa322acb2b7ffcad42f492abc5dfe",
             "type": "zip",

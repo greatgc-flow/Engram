@@ -724,7 +724,23 @@ def _safe_rename(src: Path, dst: Path, max_retries: int = 5, initial_delay: floa
             time.sleep(initial_delay * (2 ** attempt))
 
 
+def _windows_runtime_error(dlls: set[str]) -> str | None:
+    if sys.platform != "win32" or not dlls:
+        return None
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    missing = sorted(dll for dll in dlls if not (system32 / dll).is_file())
+    if missing:
+        return (
+            "Install the Microsoft Visual C++ v14 Redistributable (x64) and retry. "
+            f"Missing Windows runtime DLLs: {', '.join(missing)}. "
+            "Download: https://aka.ms/vc14/vc_redist.x64.exe"
+        )
+    return None
+
+
 def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path, sys_dir: Path, force: bool = False) -> dict:
+    if error := _windows_runtime_error(set(cfg.get("windows_runtime_dlls", []))):
+        return {"status": "error", "detail": error}
     url = cfg.get("url")
     declared_version = cfg.get("version")
     if not url:
@@ -1531,6 +1547,11 @@ def deploy(ctx: dict) -> dict:
     if only_filter is None and ctx.get("exclude"):
         only_filter = ({key.lower() for key in V} | set(TOOLS) | {"python", "venv"} |
                        {item["tool_id"] for item in catalog.get("tools", [])}) - set(ctx["exclude"])
+
+    required_dlls = {dll for name, cfg in TOOLS.items() if only_filter is None or name.lower() in only_filter
+                     for dll in cfg.get("windows_runtime_dlls", [])}
+    if error := _windows_runtime_error(required_dlls):
+        raise RuntimeError(error)
 
     # Full setup prepares the portable layout. Scoped installers create their own paths.
     if only_filter is None:

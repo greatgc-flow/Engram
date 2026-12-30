@@ -31,6 +31,7 @@ See the [App Manager pilot](docs/design/app-manager/README.md) for the keyboard 
 
 ## Prerequisites
 - Windows 10 or 11
+- Full setup requires the [Microsoft Visual C++ v14 Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe). Install it before running Engram setup.
 - Git for Windows (only needed if installing via `git clone`; the Winget path is self-contained)
 
 ## Quick Start

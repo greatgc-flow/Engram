@@ -835,6 +835,45 @@ def stage_continuity_code(build: Path, kit: Path) -> None:
     shutil.copyfile(build / "tools/__init__.py", kit / "tools/__init__.py")
 
 
+_GUEST_VC_DLLS = ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+
+
+def continuity_system32() -> Path:
+    return Path(os.environ["SystemRoot"]) / "System32"
+
+
+def stage_guest_runtime(system32: Path, media: Path) -> dict[str, str]:
+    runtime = media / "vc-runtime"
+    runtime.mkdir()
+    hashes = {}
+    for name in _GUEST_VC_DLLS:
+        source = system32 / name
+        if not source.is_file():
+            raise FileNotFoundError(f"hosted runner is missing the Visual C++ x64 runtime DLL {name}")
+        hashes[name] = digest_file(source)
+        shutil.copyfile(source, runtime / name)
+    return hashes
+
+
+def provision_guest_runtime(media: Path, system32: Path, hashes: dict[str, str]) -> dict:
+    runtime = media / "vc-runtime"
+    for name in _GUEST_VC_DLLS:
+        if digest_file(runtime / name) != hashes.get(name):
+            raise ValueError(f"guest Visual C++ runtime digest mismatch for {name}")
+
+    files = {}
+    for name in _GUEST_VC_DLLS:
+        target = system32 / name
+        copied = not target.exists()
+        if copied:
+            shutil.copyfile(runtime / name, target)
+        digest = digest_file(target)
+        if copied and digest != hashes[name]:
+            raise ValueError(f"installed guest Visual C++ runtime digest mismatch for {name}")
+        files[name] = {"source_sha256": hashes[name], "guest_sha256": digest, "copied": copied}
+    return {"source": "hosted runner System32", "files": files}
+
+
 def stage_continuity(base: Path, baseline_zip: Path, tag: str, baseline_sha: str) -> None:
     from tools.feasibility import windows_pack_recovery as recovery
 
@@ -858,10 +897,13 @@ def stage_continuity(base: Path, baseline_zip: Path, tag: str, baseline_sha: str
     continuity_step("package-candidate", "input staging")
     package, candidate_version, candidate_sha = build_continuity_candidate(build, kit, version)
 
-    continuity_step("reviewed-media-pins", "input verification")
+    continuity_step("stage-guest-code", "input staging")
     stage_continuity_code(build, kit)
     media = kit / "media"
     media.mkdir()
+    continuity_step("stage-guest-vc-runtime", "setup unavailable")
+    runtime_hashes = stage_guest_runtime(continuity_system32(), media)
+    continuity_step("reviewed-media-pins", "input verification")
     with zipfile.ZipFile(shipped) as baseline:
         engine = json.loads(baseline.read("_sys/defaults/runtimes.json"))["runtimes"]["python"]
         pins = json.loads(baseline.read("_sys/defaults/python-offline-artifacts.json"))
@@ -898,6 +940,7 @@ def stage_continuity(base: Path, baseline_zip: Path, tag: str, baseline_sha: str
         "pack_media_sha256": recovery.RELEASES_SHA256,
         "engine_sha256": engine["sha256"], "engine_version": engine["version"],
         "managed_python_sha256s": {p.name: digest_file(p) for p in managed.iterdir()},
+        "guest_vc_runtime_sha256s": runtime_hashes,
     })
 
 
@@ -912,6 +955,11 @@ _TRANSFER_ERROR = re.compile(
 )
 _PIP_COMMAND = re.compile(r"-m['\"]?,?\s+['\"]?pip['\"]?,?\s+['\"]?install\b")
 _PYTHON_EXCEPTION = re.compile(r"^(?:[\w.]*Error|[\w.]*Exception): ")
+_NATIVE_SOCKET_FAILURE = re.compile(
+    r"^\[!\] \S+ failed: Download rejected/failed: "
+    r"(?:\[WinError (?:10054|10060)\]|(?:<urlopen error |the read operation )?timed out>?$)",
+    re.IGNORECASE,
+)
 
 
 def setup_transfer_failed(output: str) -> bool:
@@ -940,6 +988,7 @@ def setup_transfer_failed(output: str) -> bool:
         elif line.startswith(("[Fail] ", "[!] ", "[Error] ")) or _PYTHON_EXCEPTION.match(line):
             last_failure = (line == "[Error] Failed to download Python."
                             or bool(_TRANSFER_ERROR.search(line))
+                            or bool(_NATIVE_SOCKET_FAILURE.match(line))
                             or (bool(_PIP_COMMAND.search(line)) and (pip_failure or pip_retry)))
             pip_retry = pip_failure = False
     return last_failure
@@ -1178,6 +1227,10 @@ def setup_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
             or inputs["engine_version"] != declared["version"]):
         raise ValueError("released Python engine media does not match the reviewed pin")
 
+    continuity_step("guest-vc-runtime", "setup unavailable")
+    receipt["guest_prerequisites"] = {"visual_cpp_runtime_x64": provision_guest_runtime(
+        kit / "media", continuity_system32(), inputs["guest_vc_runtime_sha256s"],
+    )}
     root = work / "installed"
     outside = work / "outside"
     outside.mkdir(parents=True)

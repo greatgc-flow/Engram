@@ -88,6 +88,19 @@ def _make_deploy_ctx(tmp_path: Path, runtimes: dict) -> tuple[Path, dict]:
 
 
 class TestDeployOutcomeTruthfulness:
+    def test_missing_windows_runtime_stops_deploy_before_download(self, monkeypatch, tmp_path):
+        sys_dir, ctx = _make_deploy_ctx(tmp_path, {})
+        config = sys_dir / "runtimes.json"
+        config.write_text(json.dumps({
+            "runtimes": {"nodejs": {"version": "1", "url": "https://example/node.zip"}},
+            "tools": {"fixture": {"windows_runtime_dlls": ["vcruntime140_1.dll"]}},
+        }), encoding="utf-8")
+        monkeypatch.setattr(pv.sys, "platform", "win32")
+        monkeypatch.setenv("SystemRoot", str(tmp_path))
+        monkeypatch.setattr(pv, "ensure_runtime", lambda *a, **kw: pytest.fail("started runtime install"))
+        with pytest.raises(RuntimeError, match=r"Visual C\+\+.*x64.*vcruntime140_1\.dll"):
+            pv.deploy(ctx)
+
     def test_success_result_with_missing_postcondition_fails_deploy(self, monkeypatch, tmp_path):
         sys_dir, ctx = _make_deploy_ctx(tmp_path, {
             "nodejs": {"version": "1.0.0", "url": "https://example/node.zip"}

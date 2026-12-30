@@ -779,6 +779,7 @@ def test_continuity_workflow_freezes_connected_setup_before_offline_guests():
     freeze = workflow.index("docker @('commit'", setup)
     offline = workflow.index("'--network', 'none'", freeze)
     assert "continuity-setup" in workflow[setup:freeze]
+    assert "'--user', 'ContainerAdministrator'" in workflow[setup:freeze]
     assert "setup unavailable" in workflow[setup:freeze]
     assert all(name in workflow[freeze:offline] for name in ("customised", "unmodified", "rollback"))
 
@@ -940,6 +941,14 @@ def continuity_guest(tmp_path, monkeypatch):
     media = kit / "media"
     managed = media / "managed-python"
     managed.mkdir(parents=True)
+    runner_system = tmp_path / "runner-system32"
+    guest_system = tmp_path / "guest-system32"
+    runner_system.mkdir()
+    guest_system.mkdir()
+    for name in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        (runner_system / name).write_bytes(name.encode("ascii"))
+    runtime_hashes = upgrade_harness.stage_guest_runtime(runner_system, media)
+    monkeypatch.setattr(upgrade_harness, "continuity_system32", lambda: guest_system)
     archive = managed / "python-fixture.tar.gz"
     archive.write_bytes(b"reviewed managed Python")
     engine = media / "engine.zip"
@@ -972,6 +981,7 @@ def continuity_guest(tmp_path, monkeypatch):
         "pack_media_sha256": upgrade_harness.digest_file(releases),
         "engine_sha256": upgrade_harness.digest_file(engine), "engine_version": "3.99.1",
         "managed_python_sha256s": {archive.name: upgrade_harness.digest_file(archive).upper()},
+        "guest_vc_runtime_sha256s": runtime_hashes,
     }
     upgrade_harness.write_json(kit / "inputs.json", inputs)
 
@@ -995,14 +1005,36 @@ def freeze_fixture(kit, work):
     upgrade_harness.write_json(work / "setup.json", inputs | {"status": "PASS", "doctor": "PASS"})
 
 
+@pytest.mark.parametrize(("detail", "later_failure", "transfer"), [
+    ("<urlopen error timed out>", "", True),
+    ("The read operation timed out", "", True),
+    ("[WinError 10054] An existing connection was forcibly closed by the remote host", "", True),
+    ("[Errno 28] No space left on device", "", False),
+    ("<urlopen error timed out>", "\n[!] bat failed: Canary failed: bad version", False),
+])
+def test_setup_classifies_terminal_native_download_failure(detail, later_failure, transfer):
+    output = (
+        f">>> CLI Tools\n  [!] ouch failed: Download rejected/failed: {detail}{later_failure}\n"
+        "[Error] Operation 'provision.deploy' returned failure: [{'component': 'ouch'}]\n"
+        "RuntimeError: operation 'provision.deploy' failed: [{'component': 'ouch'}]\n"
+        "[FATAL] Setup failed."
+    )
+    assert upgrade_harness.setup_transfer_failed(output) is transfer
+
+
 @pytest.mark.parametrize("problem", [None, "download", "pip dns", "warning then product failure",
-                                     "execution", "deferred", "missing", "identity"])
+                                     "execution", "deferred", "missing", "identity", "runtime digest"])
 def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, monkeypatch,
                                                                   continuity_guest, problem):
     kit, _, _ = continuity_guest
     work = tmp_path / "work"
     out = tmp_path / "receipt.json"
     calls = []
+    runtime = "msvcp140.dll"
+    guest_system = tmp_path / "guest-system32"
+    (guest_system / "vcruntime140.dll").write_bytes(b"existing guest copy")
+    if problem == "runtime digest":
+        (kit / "media/vc-runtime" / runtime).write_bytes(b"altered media")
 
     def installed_command(script, args, outside, env, **kwargs):
         calls.append(script.name)
@@ -1073,6 +1105,20 @@ def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, mo
     assert receipt["scenario"] == "setup"
     assert receipt["setup_omissions"] == ["AI CLIs", "VS Code"]
     assert receipt["skipped_ai_cli_ids"] == ["fixture-ai"]
+    if problem == "runtime digest":
+        assert result == 1 and not calls
+        assert receipt["failure"]["step"] == "guest-vc-runtime"
+        assert not (guest_system / runtime).exists()
+        return
+    prereq = receipt["guest_prerequisites"]["visual_cpp_runtime_x64"]
+    assert prereq["source"] == "hosted runner System32"
+    assert prereq["files"][runtime] == {
+        "source_sha256": hashlib.sha256(runtime.encode("ascii")).hexdigest(),
+        "guest_sha256": upgrade_harness.digest_file(guest_system / runtime),
+        "copied": True,
+    }
+    assert not prereq["files"]["vcruntime140.dll"]["copied"]
+    assert (guest_system / "vcruntime140.dll").read_bytes() == b"existing guest copy"
     if problem:
         assert result == 1 and receipt["status"] == "HOLD"
         expected = {
