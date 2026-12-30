@@ -29,7 +29,8 @@ if str(_SYS_DIR) not in sys.path:
 if str(_SYS_DIR / "core") not in sys.path:
     sys.path.insert(0, str(_SYS_DIR / "core"))
 
-from core import provisioner, updater, version_resolver
+from core import env_manifest, provisioner, python_registry, updater, version_resolver
+from checks import check_tool_updates
 from tools.release_gate import upgrade_harness
 
 
@@ -880,6 +881,8 @@ def continuity_guest(tmp_path, monkeypatch):
         bundle.writestr("contentflow-v7.2.3/contentflow-7.2.3.zip", "Lite media")
     with zipfile.ZipFile(baseline, "w") as bundle:
         bundle.writestr("_sys/env.json", b"baseline")
+        bundle.writestr("_sys/core/version.json", '{"version": "7.2.3"}')
+        bundle.write(_SYS_DIR / "core/env_manifest.py", "_sys/core/env_manifest.py")
         bundle.writestr("_sys/runtimes.json", json.dumps({
             "runtimes": {"python": {"sha256": upgrade_harness.digest_file(engine)}}
         }))
@@ -904,6 +907,14 @@ def continuity_guest(tmp_path, monkeypatch):
     } if kwargs.get("manifest") else {})
     monkeypatch.setattr(upgrade_harness, "disconnected_check", lambda *args: None)
     monkeypatch.setattr(upgrade_harness, "seed_continuity_root", lambda *args, **kwargs: None)
+    run_command = upgrade_harness.run_command
+
+    def run_fixture_engine(argv, cwd, env, **kwargs):
+        # The engine ZIP is a fixture. Run the same script with local Python.
+        assert Path(argv[0]).relative_to(tmp_path).parts[2:] == ("_sys", "env", "python", "python.exe")
+        return run_command([sys.executable, *argv[1:]], cwd, env, **kwargs)
+
+    monkeypatch.setattr(upgrade_harness, "run_command", run_fixture_engine)
     monkeypatch.setattr(upgrade_harness, "installed_command", lambda *args: json.dumps([pack]))
     monkeypatch.setattr(upgrade_harness, "require_idle_install", lambda *args: None)
     monkeypatch.setattr(upgrade_harness, "launcher_probe", lambda *args, **kwargs: {})
@@ -912,10 +923,54 @@ def continuity_guest(tmp_path, monkeypatch):
     return kit, archive, payload
 
 
-@pytest.mark.parametrize("extra", ["unexpected.txt", "unexpected-directory", None],
-                         ids=["file", "directory", "expected-only"])
-def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, continuity_guest, extra):
+def test_continuity_commits_baseline_identity_before_managed_python(tmp_path, monkeypatch, continuity_guest):
+    kit, _, _ = continuity_guest
+    installed_command = upgrade_harness.installed_command
+    owners = set()
+
+    def check_owner(script, args, outside, env):
+        if args[:2] == ["python", "install"]:
+            sys_dir = script.parent / "_sys"
+            # The same registry ownership check used by the real install command.
+            owners.add(python_registry.new_document(sys_dir)["installation_id"])
+            manifest = env_manifest.read_manifest(sys_dir).data
+            assert manifest["engram_version"] == "7.2.3"
+            assert manifest["adopted_from_evidence"] is False
+            assert (sys_dir / "data/last_base_dir.txt").read_text(encoding="utf-8") == str(script.parent)
+        return installed_command(script, args, outside, env)
+
+    monkeypatch.setattr(upgrade_harness, "installed_command", check_owner)
+
+    def stop_at_handoff(*args, **kwargs):
+        raise ValueError("fixture reached update handoff")
+
+    monkeypatch.setattr(upgrade_harness, "public_update", stop_at_handoff)
+    out = tmp_path / "receipt.json"
+    assert upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)]) == 1
+    receipt = json.loads(out.read_bytes())
+    assert receipt["error"] == "fixture reached update handoff", receipt
+    assert len(owners) == 3
+
+
+@pytest.mark.parametrize("fault_kind, diagnostic", [
+    (None, None),
+    ("neighbor", "unexpected paths created outside payload and update scratch"),
+    ("directory", "unexpected paths created outside payload and update scratch"),
+    ("old launcher", "unexpected paths created outside payload and update scratch"),
+    ("malformed receipt", "invalid core update receipt"),
+    ("wrong baseline", "core update plan version mismatch"),
+    ("wrong candidate", "core update plan version mismatch"),
+    ("wrong run", "invalid core update receipt"),
+    ("missing proposal", "invalid core update proposal"),
+])
+def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, continuity_guest,
+                                                  fault_kind, diagnostic):
     kit, _, payload = continuity_guest
+
+    def seed_declarations(root, *, custom):
+        engine_sha = upgrade_harness.digest_file(kit / "media/engine.zip")
+        check_tool_updates._write_json(root / "_sys/runtimes.json", {"runtimes": {"python": {"sha256": engine_sha}}})
+        check_tool_updates._write_json(root / "_sys/tool-catalog.v1.json", {"tools": []})
 
     def update(root, sys_dir, fault, env, version, expected, *, continuity):
         scratch = sys_dir / "data/temp/core-update" / version
@@ -928,25 +983,59 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             (scratch / "staged").mkdir(parents=True)
             return
         scratch.mkdir(parents=True)
-        (scratch / "plan.json").touch()
+        plan = {"current_version": "7.2.3", "target_version": version}
+        if fault_kind == "wrong baseline":
+            plan["current_version"] = "7.1.0"
+        if fault_kind == "wrong candidate":
+            plan["target_version"] = "7.2.5"
+        upgrade_harness.write_json(scratch / "plan.json", plan)
+        archive = sys_dir / "data/state/update/proposals"
+        monkeypatch.setattr(check_tool_updates, "_SYS_DIR", sys_dir)
+        monkeypatch.setattr(check_tool_updates, "_PORTABLE_ROOT", root)
+        monkeypatch.setattr(check_tool_updates, "RUNTIMES_PATH", sys_dir / "runtimes.json")
+        monkeypatch.setattr(check_tool_updates, "CATALOG_PATH", sys_dir / "tool-catalog.v1.json")
+        monkeypatch.setattr(check_tool_updates, "ARCHIVE_ROOT", archive)
+        proposal = check_tool_updates.run(propose_diff=True, only=["core"])
+        artifact = root / proposal["artifact_dir"]
+        code, applied = check_tool_updates.apply_proposal(artifact, yes=True)
+        assert code == 0, applied
+        receipt = {"artifact_dir": proposal["artifact_dir"], "planned_changes": applied["planned_changes"],
+                   "applied": [], "reverted": [], "deferred": [], "errors": []}
+        receipt_path = updater._write_update_receipt(sys_dir, receipt)
+        receipt["core_handoff"] = True
+        if fault_kind == "wrong run":
+            receipt["artifact_dir"] += "-1"
+        if fault_kind == "malformed receipt":
+            receipt["errors"] = {}
+        check_tool_updates._atomic_write_json(receipt_path, receipt)
+        if fault_kind == "neighbor":
+            (artifact / "unexpected.txt").touch()
+        if fault_kind == "directory":
+            (artifact / "unexpected-directory").mkdir()
+        if fault_kind == "old launcher":
+            (root / "Engram.exe.old").touch()
+        if fault_kind == "missing proposal":
+            (artifact / "proposal.json").unlink()
         for path, content in payload.items():
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
-        if extra == "unexpected.txt":
-            (root / extra).touch()
-        elif extra:
-            (root / extra).mkdir()
+        return applied["artifact_dir"]
 
+    monkeypatch.setattr(upgrade_harness, "seed_continuity_root", seed_declarations)
     monkeypatch.setattr(upgrade_harness, "public_update", update)
     out = tmp_path / "receipt.json"
     result = upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)])
     receipt = json.loads(out.read_bytes())
-    if extra:
+    if diagnostic:
         assert result == 1, receipt
         assert receipt["status"] == "HOLD"
-        assert receipt["customised"]["unexpected_paths"] == [extra]
-        assert extra in receipt["error"]
+        assert diagnostic in receipt["error"], receipt
+        extra_name = {"neighbor": "unexpected.txt", "directory": "unexpected-directory",
+                      "old launcher": "Engram.exe.old"}.get(fault_kind)
+        if extra_name:
+            unexpected, = receipt["customised"]["unexpected_paths"]
+            assert Path(unexpected).name == extra_name
     else:
         assert result == 0, receipt
         assert receipt["status"] == "PASS"
@@ -1019,6 +1108,12 @@ def test_continuity_seed_and_receipt(tmp_path, custom):
         sys_dir / "tool-catalog.v1.json").read_bytes()
     assert (sys_dir / "tools/fixture-tool/.install_manifest.json").is_file()
     assert (sys_dir / "local.config.bat").is_file() == custom
+
+    for filename in ("runtimes.json", "tool-catalog.v1.json"):
+        live = sys_dir / filename
+        proposed = tmp_path / filename
+        check_tool_updates._write_json(proposed, json.loads(live.read_bytes()))
+        assert live.read_bytes() == proposed.read_bytes(), filename
 
     scratch = sys_dir / "data/temp/core-update/7.2.4"
     backup = scratch / "backup"

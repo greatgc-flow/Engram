@@ -24,7 +24,7 @@ if str(_SYS_DIR_DEFAULT) not in sys.path:
 if str(_SYS_DIR_DEFAULT / "core") not in sys.path:
     sys.path.insert(0, str(_SYS_DIR_DEFAULT / "core"))
 
-from core import pack_installed, provisioner
+from core import pack_installed, provisioner, state_paths
 from core.pack_launch import PACKS
 from tools.release_gate.version_utils import parse_version
 
@@ -65,6 +65,9 @@ result = updater.run({"args": ["--only", "core", "--yes"],
                       "sys_dir": target / "_sys", "base_dir": target, "state": {}})
 if result.get("status") != "success":
     raise SystemExit(str(result))
+if continuity and not fault.is_file():
+    (scratch / "updater-artifact.json").write_text(
+        json.dumps(result["apply_result"]["artifact_dir"]), encoding="utf-8")
 if fault.is_file():
     def digest(path):
         with path.open("rb") as stream:
@@ -109,7 +112,7 @@ def build_subprocess_env(overrides: dict) -> dict:
 
 
 def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version: str, expected: str,
-                  *, continuity: bool = False) -> None:
+                  *, continuity: bool = False) -> str | None:
     import time
     journal_path = target / "_sys/data/temp/core-update" / version / "journal.json"
     if journal_path.exists():
@@ -161,6 +164,12 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
     if expected == "FAILED_ROLLED_BACK":
         if Path(str(journal_path) + ".undo").read_text(encoding="utf-8-sig").strip() != "ROLLBACK_IN_PROGRESS":
             raise RuntimeError("rollback did not expose in-progress journal")
+    if continuity and expected == "COMPLETED":
+        artifact_dir = json.loads(journal_path.with_name("updater-artifact.json").read_bytes())
+        if not isinstance(artifact_dir, str):
+            raise ValueError("invalid core update artifact directory")
+        return artifact_dir
+    return None
 
 
 
@@ -446,8 +455,8 @@ def write_json(path: Path, data: Any) -> None:
 
 def seed_continuity_root(root: Path, *, custom: bool) -> None:
     sys_dir = root / "_sys"
-    for name in ("runtimes.json", "tool-catalog.v1.json"):
-        shutil.copyfile(sys_dir / "defaults" / name, sys_dir / name)
+    runtimes_path = sys_dir / "runtimes.json"
+    runtimes = json.loads((sys_dir / "defaults" / runtimes_path.name).read_bytes())
     tool = {
         "tool_id": "fixture-tool", "version": "1.0.0", "aliases": ["fixture-tool"], "enabled": True,
         "source": {"url": "https://continuity.invalid/fixture-tool.zip", "archive_type": "zip",
@@ -457,9 +466,11 @@ def seed_continuity_root(root: Path, *, custom: bool) -> None:
         "rollback_data": "",
     }
     catalog_path = sys_dir / "tool-catalog.v1.json"
-    catalog = json.loads(catalog_path.read_bytes())
+    catalog = json.loads((sys_dir / "defaults" / catalog_path.name).read_bytes())
     catalog["tools"].append(tool)
-    write_json(catalog_path, catalog)
+    # Seed declarations in the released proposal writer's format for a core-only update.
+    for path, declaration in ((runtimes_path, runtimes), (catalog_path, catalog)):
+        path.write_text(json.dumps(declaration, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
     shutil.copyfile(catalog_path, catalog_path.with_suffix(".json.bak-fixture"))
     tool_dir = sys_dir / "tools/fixture-tool"
     tool_dir.mkdir(parents=True)
@@ -518,6 +529,61 @@ def verify_rollback_tree(before: dict[str, str | None], after: dict[str, str | N
     if changed:
         raise ValueError(f"rollback tree differs at {len(changed)} paths: {changed[:12]}")
     return sorted(expected_leftovers)
+
+
+def verify_update_bookkeeping(root: Path, scratch: Path, artifact_dir: str | None,
+                              baseline: str, version: str, before: Mapping[str, str | None],
+                              live: Mapping[str, str | None]) -> set[str]:
+    """Validate the core-only proposal bundle and receipt from this updater invocation."""
+    plan = json.loads((scratch / "plan.json").read_bytes())
+    if not isinstance(plan, dict) or (plan.get("current_version"), plan.get("target_version")) != (baseline, version):
+        raise ValueError("core update plan version mismatch")
+
+    archive = state_paths.proposals_dir(Path("_sys"))
+    artifact = Path(artifact_dir) if artifact_dir else Path()
+    if artifact.parent.as_posix() != archive.as_posix() or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z(?:-[1-9][0-9]*)?", artifact.name
+    ):
+        raise ValueError("invalid core update artifact directory")
+    proposal = (artifact / "proposal.json").as_posix()
+    receipt = (archive.parent / "receipts" / f"{artifact.name}.json").as_posix()
+    runtimes = before.get("_sys/runtimes.json")
+    catalog = before.get("_sys/tool-catalog.v1.json")
+    if runtimes is None or catalog is None:
+        raise ValueError("core update baseline declarations missing")
+
+    # Core discovery is separate from declaration discovery. The core-only
+    # proposal contains no declaration changes and its receipt confirms handoff.
+    records = {
+        proposal: {"artifact_dir": artifact_dir, "base_sha256": runtimes, "catalog_base_sha256": catalog,
+                   **{key: [] for key in ("updates_discovered", "up_to_date", "rate_limited", "errors",
+                                          "not_checked", "notices")}},
+        receipt: {"artifact_dir": artifact_dir, "core_handoff": True,
+                  **{key: [] for key in ("planned_changes", "applied", "reverted", "deferred", "errors")}},
+    }
+    for path, expected in records.items():
+        try:
+            contents = json.loads((root / path).read_bytes()) if live.get(path) is not None else None
+        except (OSError, ValueError):
+            contents = None
+        # JSON equality also distinguishes a Boolean handoff from the number 1.
+        if json.dumps(contents, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise ValueError(f"invalid core update {'proposal' if path == proposal else 'receipt'}: {path}")
+
+    empty = hashlib.sha256(b"").hexdigest()
+    artifacts = {
+        "runtimes.proposed.json": runtimes, "runtimes.json.bak": runtimes, "runtimes.diff": empty,
+        "tool-catalog.proposed.json": catalog, "tool-catalog.v1.json.bak": catalog, "tool-catalog.diff": empty,
+    }
+    files = set(records)
+    for name, expected_digest in artifacts.items():
+        path = (artifact / name).as_posix()
+        if live.get(path) != expected_digest:
+            raise ValueError(f"invalid core update proposal artifact: {path}")
+        files.add(path)
+    if files & before.keys():
+        raise ValueError("core update bookkeeping overlaps the baseline inventory")
+    return files
 
 
 def verify_env_backup(root: Path, scratch: Path, original: bytes, candidate: bytes) -> dict:
@@ -620,6 +686,21 @@ def installed_command(script: Path, args: list[str], outside: Path, env: dict[st
     if script.suffix.lower() in {".cmd", ".bat"}:
         argv = ["cmd.exe", "/d", "/c", "call", *argv]
     return run_command(argv, outside, env, timeout=180)
+
+
+# Use the released fresh-install operation after staging the verified launcher offline.
+_COMMIT_BASELINE_INSTALL = r"""
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys_dir = root / "_sys"
+sys.path.insert(0, str(sys_dir))
+from core import env_manifest
+result = env_manifest.commit_install({"base_dir": root, "sys_dir": sys_dir,
+                                      "paths": {"state": sys_dir / "data/state"}})
+if result["status"] != "success" or result.get("skipped"):
+    raise SystemExit("released installer did not commit a fresh environment manifest")
+"""
 
 
 def isolated_profile(profile: Path) -> dict[str, str]:
@@ -754,6 +835,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
         pth.write_text(pth.read_text().replace("#import site", "import site"))
         (engine / "sitecustomize.py").write_text("import sys\nsys.dont_write_bytecode = True\n", encoding="utf-8")
         env = isolated_profile(work / (name + "-profile"))
+        run_command([str(engine / "python.exe"), "-B", "-c", _COMMIT_BASELINE_INSTALL, str(root)], outside, env)
         cli = root / "engram.cmd"
         rows = json.loads(installed_command(cli, ["pack", "list", "--json"], outside, env))
         lite, = [row for row in rows if row["package"] == "contentflow" and row["profile"] == "lite"]
@@ -805,10 +887,13 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
                 "leftover_empty_directories": verify_rollback_tree(handoff, tree_inventory(root, scratch), leftovers),
             }
         else:
-            public_update(root, root / "_sys", fault, child_env, version, "COMPLETED", continuity=True)
+            artifact_dir = public_update(root, root / "_sys", fault, child_env, version, "COMPLETED", continuity=True)
             live = tree_inventory(root, scratch)
-            expected_dirs = payload_dirs | {parent.as_posix() for parent in scratch.relative_to(root).parents}
-            extra_paths = sorted(path for path in live.keys() - before.keys() - payload.keys()
+            bookkeeping = verify_update_bookkeeping(root, scratch, artifact_dir, inputs["baseline_version"], version,
+                                                    before, live)
+            update_paths = bookkeeping | {scratch.relative_to(root).as_posix()}
+            expected_dirs = payload_dirs | {parent.as_posix() for path in update_paths for parent in Path(path).parents}
+            extra_paths = sorted(path for path in live.keys() - before.keys() - payload.keys() - bookkeeping
                                  if live[path] is not None or path not in expected_dirs)
             if extra_paths:
                 receipt[name] = {"status": "HOLD", "unexpected_paths": extra_paths}

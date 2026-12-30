@@ -358,6 +358,18 @@ bookkeeping before handoff remains in that inventory. Success must install the
 candidate version and preserve seeded user data. Promotion requires both
 `scenarios: {upgrade: PASS, rollback: PASS}` and the recorded updater source.
 
+The offline continuity guest checks successful overlays against the inventory
+taken before the updater. For the released core-only updater, it accepts the
+current run's proposal, declaration copies, backups and diffs, and matching
+receipt at their exact paths under `_sys/data/state/update/`. The updater's
+returned proposal path binds the records to this invocation, and the helper
+plan supplies the baseline and candidate versions. The gate checks the JSON
+record shapes, handoff marker, original declaration hashes and unchanged
+declaration artifacts. The inventory permits the parent directories required by
+those files. Other additions, changes and deletions outside the candidate overlay
+and helper scratch fail the inventory. Rollback still compares against the
+handoff tree.
+
 ## Release notes source
 
 The release workflow extracts the tagged version's `CHANGELOG.md` section with
