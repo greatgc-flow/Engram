@@ -512,6 +512,8 @@ Usage: engram apps [--update]
        engram apps enable-packs --offline
        engram apps recover resume | rollback
        engram apps list [--category NAME] [--json]
+       engram apps inventory [--root DIR ...] [--json | --details]
+                             [--write-report FILE]
        engram apps why ID
        engram apps review-portakit FILE [--json]
        engram apps verify-model ROLE --overlay STACK --from MODELS [--json]
@@ -537,6 +539,8 @@ Usage: engram apps [--update]
        engram apps review-system ID
 
 Description:
+  Inventory reads local component and environment metadata. Repeat --root
+  to compare installations. --write-report requires a new file.
   On Windows, init prepares pinned Python for apps only after confirmation.
   On a fresh apps root, enable-packs reuses the verified cached archive.
   It creates a launcher and install ID only. Use another root for full setup.
@@ -579,6 +583,9 @@ Options:
   --profile FILE     Replan saved IDs and options (default none).
   --save-profile FILE  Save selection only to a new file (default none).
   --write-plan FILE  Export to a new file (default stdout only).
+  --root DIR         Inventory an installation (repeat, default current root).
+  --details          Show components, evidence and limits (default summary).
+  --write-report FILE  Save inventory to a new file (default stdout only).
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).
   -h, --help, /?     Show this help (default: off).

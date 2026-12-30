@@ -48,9 +48,13 @@ def read_manifest(sys_dir: Path) -> ManifestRead:
     if not path.exists():
         return ManifestRead("absent")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return parse_manifest(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return ManifestRead("corrupt", None, str(exc))
+
+
+def parse_manifest(text: str) -> ManifestRead:
+    data = json.loads(text)
     if not isinstance(data, dict):
         return ManifestRead("corrupt", None, "manifest is not a JSON object")
     sv = data.get("schema_version")

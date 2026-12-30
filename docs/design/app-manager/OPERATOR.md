@@ -2,6 +2,16 @@
 
 The screens below describe the target. See [the current pilot](README.md#try-the-pilot) for implemented commands. Manual examples below are guidance only. Do not paste them into an unreviewed environment. No automation in this package launches them.
 
+## Inventory an installation
+
+Run `engram apps inventory` for the current installation. To compare two installations and save a private JSON report to a new file in an existing folder, run `engram apps inventory --root ExampleA --root ExampleB --json --write-report components.json`.
+
+The summary starts with future takeover candidates, holds, and unconfirmed top-level packages excluded from consideration. It groups the other environments by known and unknown owners, then shows package totals and scan limits. A matching npm peer stays with its recorded owner when its installed version changes. Use `--details` for component membership, evidence, and individual limits. Engram's temp and cache environments appear as one line with their count and observed size, and `--json` lists each environment.
+
+Run inventory from your own Engram installation in the normal case. The offline scan skips links and private folders, imports or starts nothing from another inspected root, assumes paths stay stable during the scan, and writes only an explicitly requested report.
+
+The [filesystem scan](../../../_sys/core/apps_inventory_scan.py) supplies observed paths and bounded reads. The [environment inventory](../../../_sys/core/apps_environments.py) uses package-root evidence, interpreter records, and owner records to assess candidates.
+
 ## First-move decisions
 
 Follow the [four-step guide](README.md#moving-from-a-standalone-installation). Reuse the existing screens. No wizard is required.

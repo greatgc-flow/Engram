@@ -35,15 +35,20 @@ def _matches(root, intent):
     )
 
 
-def _state(root):
-    path = _plain(root, STATE)
-    return apps_catalog.read(path) if path.exists() else {}
+def _state(root, *, read=None):
+    if read is None:
+        path = _plain(root, STATE)
+        return apps_catalog.read(path) if path.exists() else {}
+    state = read(root / STATE)
+    if not isinstance(state, dict):
+        raise ValueError("Malformed active app state")
+    return state
 
 
-def _folder(root, key, ref):
-    if not re.fullmatch("[0-9a-f]{64}", ref):
+def _folder(root, key, ref, *, plain=_plain):
+    if not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref):
         raise ValueError("Malformed generation")
-    return _plain(root, "data/apps/programs/" + apps_catalog.valid_id(key) + "/" + ref)
+    return plain(root, "data/apps/programs/" + apps_catalog.valid_id(key) + "/" + ref)
 
 
 EDITOR = "notepad++"
@@ -59,8 +64,10 @@ SETTINGS = {
 EXTRAS = {EDITOR: "plugins/", "winmerge": "mergeplugins/"}
 
 
-def _directory(root, key, row):
-    return _folder(root, key, row.get("generation", row["ref"]))
+def _directory(root, key, row, *, plain=_plain):
+    if not isinstance(row, dict):
+        raise ValueError("Malformed active app record")
+    return _folder(root, key, row.get("generation", row.get("ref")), plain=plain)
 
 
 def _settings(folder, key=None, names=None):
@@ -136,7 +143,16 @@ def managed_rows(root):
     return {**rows, **rows.get(EDITOR, {}).get("addons", {})}
 
 
-def observe(root, c):
+def observe(root, c=None, *, inventory_roots=None):
+    if inventory_roots is not None:
+        from core import apps_environments
+
+        return {
+            "schema_version": 1,
+            "installations": [
+                apps_environments.inspect_environments(path) for path in inventory_roots
+            ],
+        }
     registry = _state(root)
     installed, cached, prior = {}, [], {}
     for key, row in registry.items():

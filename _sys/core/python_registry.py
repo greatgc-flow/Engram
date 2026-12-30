@@ -58,10 +58,15 @@ def _state_file(root, name=FILENAME):
     return _plain(root, "data/state/" + name)
 
 
-def _installation(root):
-    _state_file(root, env_manifest.MANIFEST_FILENAME)
-    current = env_manifest.read_manifest(root)
-    _require(current.status == "ok" and type(current.data["schema_version"]) is int
+def _installation(root, *, read=None):
+    if read is None:
+        _state_file(root, env_manifest.MANIFEST_FILENAME)
+        current = env_manifest.read_manifest(root)
+    else:
+        current = env_manifest.parse_manifest(read(root, "data/state/" + env_manifest.MANIFEST_FILENAME,
+                                                   _MAX_BYTES).decode("utf-8"))
+    _require(current.status == "ok" and current.data is not None
+             and type(current.data["schema_version"]) is int
              and current.data["schema_version"] == env_manifest.SCHEMA_VERSION,
              "a supported Engram environment manifest is required for registry ownership")
     return _identifier(current.data["install_id"])
@@ -75,11 +80,11 @@ def _table(doc, name):
     return table
 
 
-def _validate(root, doc):
+def _validate(root, doc, *, installation=None, plain=_plain, children=Path.iterdir):
     _shape(doc, _FIELDS)
     _require(doc["schema_version"] == "1.0", "unsupported Python registry schema")
     _require(type(doc["revision"]) is int and doc["revision"] >= 1, "invalid registry revision")
-    _require(doc["installation_id"] == _installation(root), "foreign installation identity")
+    _require(doc["installation_id"] == (installation or _installation)(root), "foreign installation identity")
     _require(doc["default_binding"] == DEFAULT, "legacy default is protected")
     for field in ("external_refs", "vendor_exceptions", "rollback_refs"):
         _require(doc[field] == [], f"unsupported nonempty {field}")
@@ -90,7 +95,7 @@ def _validate(root, doc):
     legacy_exe = provisioner.venv_python_exe(root).relative_to(root).as_posix()
     _require(bindings.get(DEFAULT) == {"kind": "legacy", "executable_rel": legacy_exe},
              "missing or changed legacy binding")
-    _plain(root, legacy_exe)
+    plain(root, legacy_exe)
 
     for key, build in builds.items():
         _shape(build, _BUILD)
@@ -110,7 +115,7 @@ def _validate(root, doc):
         _require(build["state"] in ("ACTIVE", "RETAINED"), "unsupported build state")
         expected = f"env/python-versions/{minor}/{key}/python.exe"
         _require(build["executable_rel"] == expected, "invalid build executable path")
-        _plain(root, expected)
+        plain(root, expected)
     for minor, row in series.items():
         _shape(row, "channel active_build policy")
         active = builds.get(_identifier(row["active_build"]), {})
@@ -129,9 +134,9 @@ def _validate(root, doc):
         _require(env["root_rel"] in (f"env/python-envs/{owner}/{key}", f"AI/apps/{owner}/envs/{key}"),
                  "invalid managed environment path")
         if env["root_rel"].startswith("AI/"):
-            _require(all(p.name == "AI" for p in root.iterdir() if p.name.casefold() == "ai"),
+            _require(all(p.name == "AI" for p in children(root) if p.name.casefold() == "ai"),
                      "legacy AI directory collision")
-        _plain(root, env["root_rel"])
+        plain(root, env["root_rel"])
     for key, binding in bindings.items():
         if key == DEFAULT:
             continue
@@ -159,9 +164,9 @@ def _parse(raw):
         raise RegistryError("unreadable Python registry JSON") from exc
 
 
-def _decode(root, raw):
+def _decode(root, raw, **validation):
     doc = _parse(raw)
-    _validate(root, doc)
+    _validate(root, doc, **validation)
     return doc
 
 
