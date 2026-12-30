@@ -763,6 +763,8 @@ def _safe_rename(src: Path, dst: Path, max_retries: int = 5, initial_delay: floa
 
 
 def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path, sys_dir: Path, force: bool = False) -> dict:
+    from core import backups
+
     url = cfg.get("url")
     declared_version = cfg.get("version")
     if not url:
@@ -776,6 +778,12 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             declared_hash = cfg[algo]
             break
 
+    active_dir = target_root / name
+    if active_dir.is_dir():
+        try:
+            backups.require_same_volume(active_dir, backups.backups_root(sys_dir) / "legacy-old" / "backup" / backups.PAYLOAD)
+        except backups.CrossVolumeError as exc:
+            return {"status": "error", "detail": str(exc)}
     tmp_dir = target_root / f"{name}_v{declared_version}_tmp"
     old_dir = target_root / f"{name}_old"
     target_root.mkdir(parents=True, exist_ok=True)
@@ -859,11 +867,9 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             shutil.rmtree(tmp_dir, ignore_errors=True)
             return {"status": "error", "detail": f"Canary failed: {canary_output}"}
 
-        active_dir = target_root / name
         kind = "runtime" if target_root.name == "env" else "tool"
         old_ref = None
         if active_dir.exists():
-            from core import backups
             try:
                 # design section 8.2: the replaced dir moves into the backup registry (never deleted here);
                 # a pre-existing legacy <name>_old is left for `tidy --adopt-legacy`.
@@ -872,6 +878,8 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                     op_id=f"provision-{name}", label=f"{name}-old",
                     rename=lambda s, d: _safe_rename(Path(s), Path(d)))
                 old_dir = old_ref.path / backups.PAYLOAD
+            except backups.CrossVolumeError:
+                raise
             except OSError as e:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 _add_deferred(sys_dir, name, kind)

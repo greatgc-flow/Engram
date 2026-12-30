@@ -383,8 +383,6 @@ def plan_python_update(
         change in ("minor", "major") or venv_policy == "rebuild"
     )
     refresh = not rebuild and venv_policy != "keep" and change == "patch"
-    venv_backup_key = "venv_backup" if rebuild else "venv_interp_backup"
-    venv_backup_kind = "venv" if rebuild else "venv-interp"
 
     def robust_rename(source, destination):
         for attempt in range(5):
@@ -557,13 +555,15 @@ def plan_python_update(
             )
 
     def do_preflight(ctx):
-        python_size = sum(
-            path.stat().st_size for path in py_dir.rglob("*") if path.is_file()
-        )
-        venv_size = sum(
-            path.stat().st_size for path in venv_dir.rglob("*") if path.is_file()
-        )
-        required = 2 * (python_size + venv_size) + (256 << 20)
+        targets = [(py_dir, "python_backup")]
+        if rebuild or refresh:
+            targets.append((venv_dir, "venv_backup" if rebuild else "venv_interp_backup"))
+        for source, key in targets:
+            if os.path.lexists(source):
+                backups.require_same_volume(source, destination(ctx, key) / backups.PAYLOAD)
+        required = 2 * backups._dir_size(py_dir) + (256 << 20)
+        if rebuild:
+            required += backups._dir_size(venv_dir)
         if free_space(sys_dir) < required:
             raise RuntimeError(f"Low disk space: need {required}")
         busy = holders([py_dir, venv_dir])
@@ -775,29 +775,14 @@ def plan_python_update(
         )
 
     def do_backup_venv(ctx):
-        # Preserve the complete original even for a patch refresh. Virtualenv
-        # may create files that an interpreter-only overlay cannot undo.
-        save_directory(
-            ctx,
-            venv_dir,
-            venv_backup_key,
-            venv_backup_kind,
-            "broken-venv" if rebuild else "pre-refresh",
-        )
-        if refresh:
-            ref = backup_ref(ctx, venv_backup_key, venv_backup_kind)
-            if ref is not None and (ref.path / backups.PAYLOAD).is_dir():
-                payload = ref.path / backups.PAYLOAD
-                ctx.data["old_interpreter_hashes"] = venv_manager.hash_files(
-                    payload, venv_manager.interpreter_file_set(payload)
-                )
+        save_directory(ctx, venv_dir, "venv_backup", "venv", "broken-venv")
 
     def undo_venv(ctx):
         restore_directory(
             ctx,
             venv_dir,
-            venv_backup_key,
-            venv_backup_kind,
+            "venv_backup",
+            "venv",
             failed_key="venv_failed_backup",
         )
 
@@ -827,16 +812,14 @@ def plan_python_update(
         if backed_up or originally_absent:
             robust_rename(py_dir, new_dir)
 
-    def do_create_or_refresh(ctx):
-        ref = backup_ref(ctx, venv_backup_key, venv_backup_kind)
+    def do_create_venv(ctx):
+        ref = backup_ref(ctx, "venv_backup", "venv")
         payload = ref.path / backups.PAYLOAD if ref is not None else None
         has_original = payload is not None and payload.is_dir()
-        originally_absent = absence_receipt(ctx, venv_backup_key).is_file()
+        originally_absent = absence_receipt(ctx, "venv_backup").is_file()
 
         if not has_original and not originally_absent:
             raise RuntimeError("venv backup has not completed")
-        if refresh and originally_absent:
-            return
 
         # A started-but-unrecorded creation may have left a partial tree.
         # Preserve it and retry from the immutable original.
@@ -848,14 +831,9 @@ def plan_python_update(
                 "interrupted-venv-build",
                 dest=destination(ctx, "venv_failed_backup"),
             )
-        if refresh:
-            shutil.copytree(payload, venv_dir)
-
         command = [str(py_dir / "python.exe"), "-m", "virtualenv"]
         if offline:
             command += ["--no-download", "--no-periodic-update"]
-        if refresh:
-            command.append("--no-seed")
         command.append(str(venv_dir))
         rc, output = runner(command, 60.0)
         if rc != 0:
@@ -989,13 +967,12 @@ def plan_python_update(
     if rebuild or refresh:
         index = next(i for i, step in enumerate(steps) if step.name == "snapshot-packages")
         steps[index:index] = venv_repair.plan_pip_leftover_quarantine(sys_dir)
-    if rebuild or refresh:
-        steps.append(env_ops.Step(
-            "quarantine-venv" if rebuild else "backup-interpreter-files",
-            do_backup_venv,
-            undo=undo_venv,
-            group="A",
-        ))
+    if rebuild:
+        steps.append(env_ops.Step("quarantine-venv", do_backup_venv, undo=undo_venv, group="A"))
+    elif refresh:
+        from core.venv_refresh import plan_interpreter_refresh
+        prepare_refresh, refresh_interpreter = plan_interpreter_refresh(runner)
+        steps.append(prepare_refresh)
     steps.extend([
         env_ops.Step(
             "quarantine-python",
@@ -1008,19 +985,14 @@ def plan_python_update(
     if rebuild:
         steps.extend([
             env_ops.Step(
-                "create-venv", do_create_or_refresh, undo=undo_venv, group="A"
+                "create-venv", do_create_venv, undo=undo_venv, group="A"
             ),
             env_ops.Step("restore-packages", do_restore_packages, group="A"),
             env_ops.Step("regenerate-console-scripts", do_regenerate, group="A"),
         ])
-    elif refresh:
+    if refresh:
         steps.extend([
-            env_ops.Step(
-                "refresh-interpreter",
-                do_create_or_refresh,
-                undo=undo_venv,
-                group="A",
-            ),
+            refresh_interpreter,
             env_ops.Step("record-interpreter-hashes", do_record_hashes, group="A"),
         ])
     steps.extend([

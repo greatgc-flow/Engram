@@ -354,6 +354,12 @@ A separate clone exercises deterministic failure after replacement through a
 PowerShell filesystem boundary wrapper. The standalone gate compares the clone
 against its source before invoking the updater. It preserves symlinks with their
 raw targets and holds for junctions or links the clone cannot preserve safely.
+Both upgrade gates check candidate paths against the SHA-256-verified previous
+release ZIP before handoff. A candidate file that overlaps an installed-only
+entry holds the gate. The comparison uses case-insensitive Windows path keys,
+and the success inventory expects the spelling the helper leaves on disk.
+For a standalone run, pass the archive with `--baseline-zip` and its published
+digest with `--baseline-sha256`.
 Undo must expose `ROLLBACK_IN_PROGRESS` and end in `FAILED_ROLLED_BACK`. The
 gate compares the whole tree at handoff and after undo, checks the update scratch
 inventory, and verifies the success overlay against the candidate files, preserved
@@ -402,10 +408,15 @@ setup and update verification. The installed 3.13.2 updater, provisioner and
 helper execute the update itself. Candidate backup publication and undo,
 patch-refresh rollback, loader diagnostics and helper path protections apply
 when the corresponding installed 3.13.3 code runs on a later operation.
-Patch refresh saves a verified copy of the venv because virtualenv can also
-change activation scripts and site-packages support files. Undo checks that
-snapshot before restoring it, including dangling links and entries absent
-before the refresh.
+Component backup, quarantine and restore use same-volume renames. The backup
+marker records the source path and its volume and file ID before the move.
+Undo checks which name holds that identity, so it can be retried after a stop.
+The [patch refresh implementation](../_sys/core/venv_refresh.py) stages seedless
+virtualenv output and journals only the entries it will replace, add or retire.
+Undo restores original entries by identity,
+including dangling links, and removes entries that were previously absent.
+Unrelated venv entries keep their identities. The Windows interpreter lock
+check opens the entry with delete access and closes it under its existing name.
 The loader canary runs before replacing the active tool. Its Windows loader
 status `0xC0000135` supplies the DLL diagnostic and permits working app-local
 dependencies.

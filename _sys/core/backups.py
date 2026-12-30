@@ -16,13 +16,11 @@ from __future__ import annotations
 
 import datetime
 import errno
-import hashlib
 import json
 import os
 import re
 import shutil
 import stat
-import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,7 +59,7 @@ Rename = Callable[[str, str], None]
 
 
 class BackupVerificationError(RuntimeError):
-    """A cross-volume copy did not match its source; the source was left untouched."""
+    """A backup entry could not be verified."""
 
 
 @dataclass
@@ -140,38 +138,6 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _tree_fingerprint(path: Path) -> dict[str, None | tuple[int, str] | tuple[str, bool, str]]:
-    """Fingerprint file bytes and verify symlink type and target without dereferencing."""
-    out: dict[str, None | tuple[int, str] | tuple[str, bool, str]] = {}
-    pending = [path]
-    while pending:
-        with os.scandir(pending.pop()) as entries:
-            for entry in entries:
-                full = Path(entry.path)
-                name = full.relative_to(path).as_posix()
-                info = entry.stat(follow_symlinks=False)
-                attrs = getattr(info, "st_file_attributes", 0)
-                if stat.S_ISLNK(info.st_mode):
-                    out[name] = ("symlink", bool(attrs & stat.FILE_ATTRIBUTE_DIRECTORY), os.readlink(full))
-                elif attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
-                    raise BackupVerificationError(f"cross-volume copy cannot preserve reparse point: {name}")
-                elif stat.S_ISDIR(info.st_mode):
-                    out[name] = None
-                    pending.append(full)
-                else:
-                    with full.open("rb") as stream:
-                        out[name] = (info.st_size, hashlib.file_digest(stream, "sha256").hexdigest())
-    return out
-
-
-def _rmtree(path: Path) -> None:
-    def _on_error(func, p, exc_info):
-        os.chmod(p, stat.S_IWRITE)  # read-only files (git objects, ...)
-        func(p)
-
-    shutil.rmtree(path, onerror=_on_error)
-
-
 def _identity(path: Path) -> list[int] | None:
     try:
         info = path.lstat()
@@ -185,55 +151,46 @@ def original_in_place(ref: BackupRef) -> bool:
     return identity is not None and _identity(Path(ref.meta["source_path"])) == identity
 
 
-def _fingerprint_digest(fingerprint: dict) -> str:
-    return hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()
+class CrossVolumeError(OSError):
+    """A rename would cross volumes."""
 
 
-def verify_snapshot(ref: BackupRef) -> None:
-    payload = ref.path / PAYLOAD
-    if not payload.is_dir() or _is_reparse_point(payload) or "snapshot_digest" not in ref.meta:
-        raise BackupVerificationError(f"complete directory snapshot backup not found at {ref.path}")
-    if _fingerprint_digest(_tree_fingerprint(payload)) != ref.meta["snapshot_digest"]:
-        raise BackupVerificationError(f"directory snapshot did not verify: {ref.path}")
-
-
-def _copy_dir(src: Path, dst: Path) -> str:
-    before = _tree_fingerprint(src)
-    with tempfile.TemporaryDirectory(prefix=".copy-", dir=dst.parent) as temp:
-        staged = Path(temp) / dst.name
-        shutil.copytree(src, staged, symlinks=True)
-        if _tree_fingerprint(staged) != before or _tree_fingerprint(src) != before:
-            raise BackupVerificationError(f"copy of {src} did not verify; source left in place")
-        staged.rename(dst)
-    return _fingerprint_digest(before)
+def require_same_volume(source: Path, destination: Path) -> None:
+    """Compare the entry's volume with its destination's nearest existing parent."""
+    parent = destination.parent
+    while not os.path.lexists(parent) and parent != parent.parent:
+        parent = parent.parent
+    if source.lstat().st_dev != parent.stat().st_dev:
+        raise CrossVolumeError(errno.EXDEV, f"cross-volume rename refused: {source} to {destination}")
 
 
 def _move_dir(src: Path, dst: Path, *, rename: Rename, sleep: Callable[[float], None]) -> None:
-    """Rename with bounded retry; cross-volume falls back to verified copy -> delete source.
-
-    The source is only deleted after the copy verifies file bytes and symlink targets.
-    """
-    identity = _identity(src)
+    require_same_volume(src, dst)
     for attempt in range(_RENAME_ATTEMPTS):
         try:
             rename(str(src), str(dst))
+            return
         except OSError as exc:
             if exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == _ERROR_NOT_SAME_DEVICE:
-                break
+                raise CrossVolumeError(errno.EXDEV, f"cross-volume rename refused: {src} to {dst}") from exc
             if attempt == _RENAME_ATTEMPTS - 1:
                 raise
             sleep(_RENAME_BACKOFF_S * (2 ** attempt))
-        else:
-            if identity is None or _identity(dst) != identity or _identity(src) is not None:
-                raise BackupVerificationError(f"rename of {src} did not verify")
-            return
-    _copy_dir(src, dst)
-    # A failed retirement leaves the entire original in place. Delete only
-    # after the name has been detached, so a cleanup error cannot expose half a tree.
-    with tempfile.TemporaryDirectory(prefix=".moved-", dir=src.parent) as temp:
-        retired = Path(temp) / src.name
-        src.rename(retired)
-        _rmtree(retired)
+
+
+def move_entry(src: Path, dst: Path, identity: list[int] | None, *,
+               rename: Rename = os.rename, sleep: Callable[[float], None] = time.sleep) -> None:
+    """Complete a journaled rename from either of its two possible disk states."""
+    current, target = _identity(src), _identity(dst)
+    if identity is not None and current is None and target == identity:
+        return
+    if identity is None or current != identity:
+        raise BackupVerificationError(f"journaled identity missing at {src} and {dst}")
+    if target is not None:
+        raise FileExistsError(f"rename target already exists: {dst}")
+    _move_dir(src, dst, rename=rename, sleep=sleep)
+    if _identity(src) is not None or _identity(dst) != identity:
+        raise BackupVerificationError(f"rename of {src} did not verify")
 
 
 # ---- marker I/O ---------------------------------------------------------------------------------
@@ -279,7 +236,6 @@ def create(
     rename: Rename = os.rename,
     sleep: Callable[[float], None] = time.sleep,
     dest: Optional[Path] = None,
-    copy: bool = False,
 ) -> BackupRef:
     """Preserve ``source`` (a directory) in the registry. State starts as ``pending``.
 
@@ -305,17 +261,23 @@ def create(
         kind_dir = (root / kind).resolve()
         if dest.resolve().parent != kind_dir:
             raise ValueError(f"backup destination must be a direct child of {kind_dir}: {dest}")
-        if (dest / PAYLOAD).exists():
+        if os.path.lexists(dest / PAYLOAD):
             raise FileExistsError(f"backup destination already holds a payload: {dest}")
-        dest.mkdir(parents=True, exist_ok=True)
     else:
         dest = root / kind / f"{_compact(now)}-{label}"
         n = 1
         while dest.exists():
             n += 1
             dest = root / kind / f"{_compact(now)}-{label}-{n}"
-        dest.mkdir(parents=True)
 
+    payload = dest / PAYLOAD
+    require_same_volume(source, payload)
+    identity = _identity(source)
+    previous = _read_meta(dest)
+    if previous and (previous.get("kind"), previous.get("op_id"), previous.get("source_path"),
+                     previous.get("source_identity")) != (kind, op_id, str(source), identity):
+        raise BackupVerificationError(f"backup destination belongs to another entry: {dest}")
+    dest.mkdir(parents=True, exist_ok=True)
     meta = {
         "schema_version": SCHEMA_VERSION,
         "kind": kind,
@@ -324,7 +286,7 @@ def create(
         "engram_version": engram_version,
         "op_id": op_id,
         "source_path": str(source),
-        "source_identity": _identity(source),
+        "source_identity": identity,
         "reason": reason,
         "size_bytes": _dir_size(source),
         "ttl_days": ttl_days,
@@ -334,11 +296,7 @@ def create(
                          if kind in _ENGINE_ONLY_KINDS else f"engram snapshots restore {dest.name}"),
     }
     _write_meta(dest, meta)                       # write-ahead: marker first
-    if copy:
-        meta["snapshot_digest"] = _copy_dir(source, dest / PAYLOAD)
-        _write_meta(dest, meta)
-    else:
-        _move_dir(source, dest / PAYLOAD, rename=rename, sleep=sleep)
+    move_entry(source, payload, identity, rename=rename, sleep=sleep)
     return BackupRef(kind, dest, meta)
 
 
@@ -398,9 +356,9 @@ def create_file(
     reason: str,
     op_id: str,
     label: str,
-    copy: bool = False,
     now: Optional[str] = None,
     engram_version: Optional[str] = None,
+    copy: bool = False,
 ) -> BackupRef:
     """Preserve one regular file (``Engram.exe.old``, ``*.pre-merge.bak``) as a committed backup.
 
@@ -505,12 +463,22 @@ def restore(ref: BackupRef, *, rename: Rename = os.rename, sleep: Callable[[floa
         raise ValueError(f"backup {ref.path.name} holds a file snapshot, not a restorable directory")
     target = Path(ref.meta["source_path"])
     payload = ref.path / PAYLOAD
+    identity = ref.meta.get("source_identity")
+    if _identity(payload) is None and (original_in_place(ref) or
+                                       (identity is None and ref.meta["state"] == "restored" and target.is_dir())):
+        if ref.meta["state"] != "restored":
+            _update(ref, state="restored", restored_at=_utc_now())
+        return target
     if os.path.lexists(target):
         raise FileExistsError(f"restore target already exists: {target}")
     if not payload.is_dir() or _is_reparse_point(payload):
         raise FileNotFoundError(f"backup has no payload: {ref.path}")
+    require_same_volume(payload, target)
+    if identity is None:
+        identity = _identity(payload)
+        _update(ref, source_identity=identity)
     target.parent.mkdir(parents=True, exist_ok=True)
-    _move_dir(payload, target, rename=rename, sleep=sleep)
+    move_entry(payload, target, identity, rename=rename, sleep=sleep)
     _update(ref, state="restored", restored_at=_utc_now())
     return target
 

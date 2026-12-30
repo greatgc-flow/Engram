@@ -244,6 +244,7 @@ def test_restore_moves_payload_back_to_the_original_path(sys_dir, tmp_path):
     backups.commit(ref, now=NOW)
     restored = backups.restore(ref)
     assert restored == src and (src / "a.txt").exists()
+    assert backups.restore(ref) == src
     assert not (ref.path / backups.PAYLOAD).exists()
 
 
@@ -255,46 +256,37 @@ def test_restore_refuses_to_overwrite(sys_dir, tmp_path):
         backups.restore(ref)
 
 
-# ---- cross-volume fallback ---------------------------------------------------------------------------
+# ---- cross-volume refusal ---------------------------------------------------------------------------
+
+def test_directory_backup_refuses_different_volumes_before_creating_marker(sys_dir, tmp_path, monkeypatch):
+    source = _src(tmp_path)
+    stat_path = Path.stat
+
+    def other_volume(path, **kwargs):
+        info = stat_path(path, **kwargs)
+        if path == sys_dir / "data":
+            values = list(info)
+            values[2] = info.st_dev + 1
+            return os.stat_result(values)
+        return info
+
+    monkeypatch.setattr(Path, "stat", other_volume)
+    with pytest.raises(OSError, match="cross-volume"):
+        backups.create(sys_dir, "venv", source, reason="r", op_id="o", label="l", now=NOW)
+    assert source.is_dir()
+    assert not backups.backups_root(sys_dir).exists()
+
 
 def _exdev(a, b):
     raise OSError(errno.EXDEV, "cross-device link")
 
 
-def test_cross_volume_falls_back_to_verified_copy_then_delete(sys_dir, tmp_path):
-    src = _src(tmp_path, files=("a.txt", "sub/b.txt")) if False else _src(tmp_path)
-    (src / "sub").mkdir()
-    (src / "sub" / "b.txt").write_text("bbb", encoding="utf-8")
-    ref = backups.create(sys_dir, "venv", src, reason="r", op_id="o", label="l", now=NOW, rename=_exdev)
-    assert not src.exists()
-    assert (ref.path / backups.PAYLOAD / "sub" / "b.txt").read_text(encoding="utf-8") == "bbb"
-
-
-@pytest.mark.parametrize("replace_link", [False, True])
-def test_cross_volume_copy_verification_failure_keeps_the_source(sys_dir, tmp_path, monkeypatch, replace_link):
+def test_unexpected_exdev_leaves_original_and_no_payload(sys_dir, tmp_path):
     src = _src(tmp_path)
-    if replace_link:
-        try:
-            (src / "link").symlink_to("a.txt")
-        except OSError as exc:
-            if getattr(exc, "winerror", None) != 1314:
-                raise
-            pytest.skip("account cannot create symlinks")
-    real_copy = shutil.copytree
-
-    def corrupting_copy(s, d, **kw):
-        out = real_copy(s, d, **kw)
-        if replace_link:
-            (Path(d) / "link").unlink()
-            shutil.copyfile(Path(d) / "a.txt", Path(d) / "link")
-        else:
-            (Path(d) / "a.txt").write_text("tampered", encoding="utf-8")
-        return out
-
-    monkeypatch.setattr(backups.shutil, "copytree", corrupting_copy)
-    with pytest.raises(backups.BackupVerificationError):
+    with pytest.raises(OSError, match="cross-volume"):
         backups.create(sys_dir, "venv", src, reason="r", op_id="o", label="l", now=NOW, rename=_exdev)
-    assert (src / "a.txt").read_text(encoding="utf-8") == "content of a.txt"   # never deleted unverified
+    assert (src / "a.txt").read_text(encoding="utf-8") == "content of a.txt"
+    assert not list(backups.backups_root(sys_dir).rglob(backups.PAYLOAD))
 
 
 # ---- retention ---------------------------------------------------------------------------------------------

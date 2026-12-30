@@ -9,7 +9,7 @@ import subprocess
 import sys
 import uuid
 import zipfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -300,6 +300,7 @@ def run_upgrade_gate(
     previous_tag: str,
     out_evidence_path: Path | None = None,
     seed_if_missing: bool = False,
+    *, baseline_zip: Path | None = None, baseline_sha: str | None = None,
 ) -> dict[str, Any]:
     """Run offline upgrade check of target_dir against candidate_zip and record evidence."""
     target_dir = Path(target_dir).resolve()
@@ -387,7 +388,7 @@ def run_upgrade_gate(
     junctions = [name for name, value in before.items()
                  if isinstance(value, dict) and value["kind"] == "junction"]
     if junctions:
-        raise InventoryMismatch("rollback clone cannot preserve junctions", junctions, [])
+        raise InventoryMismatch("rollback clone cannot preserve junctions", junctions, [], [])
     declarations = baseline_declarations(target_dir)
 
     import tempfile
@@ -407,13 +408,17 @@ def run_upgrade_gate(
             candidate_root = entries[0]
         payload = {name: value for name, value in tree_inventory(candidate_root).items()
                    if isinstance(value, str)}
-        occupied = windows_inventory(before)
-        collisions = [path for path in payload
-                      if path.casefold() in occupied and not isinstance(occupied[path.casefold()][1], str)]
-        collisions.extend(path for path in inventory_directories(payload)
-                          if occupied.get(path.casefold(), (path, None))[1] is not None)
-        if collisions:
-            raise InventoryMismatch("candidate payload overlaps installed entries", collisions, [])
+        if baseline_zip is None or not baseline_sha or digest_file(baseline_zip) != baseline_sha.lower():
+            raise ValueError("HOLD: verified baseline archive required")
+        with zipfile.ZipFile(baseline_zip) as bundle:
+            baseline_members = {member.filename: "" for member in bundle.infolist() if not member.is_dir()}
+            baseline_paths = windows_inventory(baseline_members)
+            version_entry = baseline_paths.get("_sys/core/version.json")
+            if version_entry is None or parse_version(json.loads(bundle.read(version_entry[0]))["version"]) != parse_version(previous_tag):
+                raise ValueError("HOLD: baseline archive version differs from the previous tag")
+        if not target_installed_version or parse_version(target_installed_version) != parse_version(previous_tag):
+            raise ValueError("HOLD: installed version differs from the verified baseline archive")
+        check_payload_overlap(before, payload, baseline_paths.keys())
         code_sys = previous_sys if previous_seam else candidate_root / "_sys"
         if not code_sys.is_dir():
             raise ValueError("candidate code root missing")
@@ -617,6 +622,28 @@ def windows_inventory(tree: Mapping[str, InventoryValue]) -> dict[str, tuple[str
     return indexed
 
 
+def check_payload_overlap(before: Mapping[str, InventoryValue], payload: Mapping[str, str],
+                          released_files: Collection[str]) -> None:
+    installed = windows_inventory(before)
+    collisions = [name for key, (name, _) in windows_inventory(payload).items()
+                  if key in installed and (key not in released_files or not isinstance(installed[key][1], str))]
+    collisions.extend(name for name in inventory_directories(payload)
+                      if installed.get(name.casefold(), (name, None))[1] is not None)
+    if collisions:
+        raise ValueError(f"HOLD: candidate payload overlaps baseline-only path or directory: {sorted(collisions)[:12]}")
+
+
+def overlay_payload(before: Mapping[str, InventoryValue], payload: Mapping[str, InventoryValue]) -> dict[str, InventoryValue]:
+    indexed = windows_inventory(before)
+    for name, value in payload.items():
+        parts = Path(name).parts
+        components = [indexed.get(Path(*parts[:index + 1]).as_posix().casefold(), (part, None))[0]
+                      for index, part in enumerate(parts)]
+        spelling = "/".join(Path(component).name for component in components)
+        indexed[name.casefold()] = spelling, value
+    return dict(indexed.values())
+
+
 class InventoryMismatch(ValueError):
     def __init__(self, label: str, changed: list[str], unexpected: list[str],
                  found: list[str]) -> None:
@@ -684,7 +711,8 @@ def verify_standalone_tree(root: Path, inputs: dict, before: Mapping[str, Invent
         leftovers = inventory_directories(payload)
     else:
         handoff = expected
-        expected = dict.fromkeys(inventory_directories(payload)) | expected | dict(payload)
+        additions = dict.fromkeys(inventory_directories(payload) - before.keys()) | dict(payload)
+        expected = overlay_payload(expected, additions)
         leftovers = set()
     verify_inventory(expected, live, layout | leftovers, label="standalone installed tree")
     verify_update_scratch(root, scratch, inputs, payload, handoff, terminal, lambda *_: None,
@@ -1475,14 +1503,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
     before = tree_inventory(root, interpreter=interpreter, observed=observe_inventory("pre-update-inventory"))
     original_env = (sys_dir / "env.json").read_bytes()
     declarations = baseline_declarations(root)
-    installed_paths = windows_inventory(before)
-    collisions = sorted(path for path in payload if path.casefold() in installed_paths and (
-        path.casefold() not in released_files or not isinstance(installed_paths[path.casefold()][1], str)
-    ))
-    collisions.extend(sorted(path for path in inventory_directories(payload)
-                             if isinstance(installed_paths.get(path.casefold(), (path, None))[1], dict)))
-    if collisions:
-        raise ValueError(f"candidate payload overlaps baseline-only path or directory: {collisions[:12]}")
+    check_payload_overlap(before, payload, released_files)
     fault = outside / f"{name}.ps1"
     rollback = name == "rollback"
     if rollback:
@@ -1544,7 +1565,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
             verified(path, digest)
             released_residue[path] = digest
         try:
-            verify_inventory(before | payload | bookkeeping | released_residue, live,
+            verify_inventory(overlay_payload(before, payload) | bookkeeping | released_residue, live,
                              expected_dirs | stage_dirs, label="installed candidate tree")
         except InventoryMismatch as exc:
             if exc.unexpected:
@@ -1583,6 +1604,8 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--candidate-zip", required=True, help="Candidate portable zip")
     run_p.add_argument("--candidate-json", required=True, help="Path to release/candidate.json")
     run_p.add_argument("--prev-tag", required=True, help="Previous release tag")
+    run_p.add_argument("--baseline-zip", type=Path, help="Previous release portable zip")
+    run_p.add_argument("--baseline-sha256", help="Published previous release zip SHA-256")
     run_p.add_argument("--out", required=False, default=None, help="Output evidence JSON path")
     run_p.add_argument("--seed", action="store_true", help="Seed user data if missing")
 
@@ -1697,6 +1720,7 @@ def main(argv: list[str] | None = None) -> int:
             previous_tag=prev_tag,
             out_evidence_path=Path(out_evidence) if out_evidence else None,
             seed_if_missing=seed_flag,
+            baseline_zip=args.baseline_zip, baseline_sha=args.baseline_sha256,
         )
         print(f"PASS: upgrade verified and evidence emitted to {out_evidence}")
         return 0
