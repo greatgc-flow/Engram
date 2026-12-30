@@ -769,6 +769,80 @@ def test_continuity_workflow_baseline_requires_gate_success():
     assert re.search(r"(?m)^        if: always\(\) && github\.ref_type != 'tag'$", receipt)
 
 
+@pytest.mark.parametrize("embeddable", (False, True), ids=("isolated", "embeddable"))
+def test_continuity_guest_start(tmp_path, embeddable):
+    checkout = _SYS_DIR.parent
+    workflow = (checkout / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    guest = re.search(
+        r"(?m)^\s*\$container = docker create .* C:\\kit\\engine\\python\.exe "
+        r"(?P<flags>.*?) C:\\kit\\(?P<script>\S+\.py) (?P<command>continuity-run) ",
+        workflow,
+    )
+    assert guest, "missing continuity guest command"
+    kit = tmp_path / "kit"
+    upgrade_harness.stage_continuity_code(checkout, kit)
+    script = kit.joinpath(*guest["script"].split("\\"))
+    env = {key: value for key, value in os.environ.items() if key.upper() != "PYTHONPATH"}
+    interpreter = Path(sys.executable)
+    flags = ["-I", "-S"]
+    if embeddable:
+        interpreter = Path(getattr(sys, "_base_executable", sys.executable))
+        path_files = list(interpreter.parent.glob("python3*._pth"))
+        if len(path_files) != 1:
+            pytest.skip("Windows embeddable Python is not available locally")
+        path_file, = path_files
+        engine = kit / "engine"
+        engine.mkdir()
+        for pattern in ("python.exe", "*.dll", "*.pyd", "python3*.zip"):
+            for runtime_file in interpreter.parent.glob(pattern):
+                shutil.copyfile(runtime_file, engine / runtime_file.name)
+        # Reuse the distribution's path file with site left disabled as in the guest.
+        (engine / path_file.name).write_bytes(
+            re.sub(rb"(?m)^import site(?=\r?$)", b"#import site", path_file.read_bytes())
+        )
+        interpreter = engine / interpreter.name
+        flags = []
+
+    from tools.winget.build_package import create_portable_archive
+
+    source = tmp_path / "source"
+    metadata = source / "_sys/core/version.json"
+    metadata.parent.mkdir(parents=True)
+    (source / "_sys/env.json").write_text("{}", encoding="utf-8")
+    packages = []
+    for version in ("7.2.3", "7.2.4"):
+        metadata.write_text(json.dumps({"version": version}), encoding="utf-8")
+        package, digest, _, _ = create_portable_archive(source, kit, version)
+        packages.append((package, digest))
+    (baseline, baseline_sha), (candidate, candidate_sha) = packages
+    baseline.rename(kit / "baseline.zip")
+    (kit / "inputs.json").write_text(json.dumps({
+        "baseline_version": "7.2.3", "baseline_sha256": baseline_sha,
+        "candidate_version": "7.2.4", "candidate_zip": candidate.name,
+        "candidate_sha256": candidate_sha,
+    }), encoding="utf-8")
+
+    # The real command verifies both archives before it creates the work path.
+    # Block that creation to stop just before the guest network check.
+    work = tmp_path / "existing-work"
+    work.mkdir()
+    receipt_path = tmp_path / "continuity.json"
+    result = subprocess.run(
+        [str(interpreter), *flags, *guest["flags"].split(), str(script),
+         guest["command"], str(kit), str(work), str(receipt_path)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    assert result.returncode == 1, result.stderr
+    assert receipt_path.is_file(), result.stderr
+    receipt = json.loads(receipt_path.read_bytes())
+    with pytest.raises(FileExistsError) as error:
+        work.mkdir()
+    assert receipt["error"] == str(error.value)
+    assert receipt["status"] == "HOLD"
+    assert receipt["pack"] == "NOT_RUN"
+    assert receipt["candidate_sha256"] == candidate_sha
+
+
 def test_continuity_baseline_ignores_noncanonical_tags():
     release = {"tag_name": "v0.2.3", "draft": False, "prerelease": False,
                "published_at": "2026-01-03T00:00:00Z"}
@@ -893,24 +967,34 @@ def test_continuity_verifies_managed_python_before_provisioning(tmp_path, monkey
     assert receipt["error"] == f"reviewed managed Python digest mismatch inside guest: {archive.name}"
 
 
-@pytest.mark.parametrize("baseline,expected", [("7.2.3", "7.2.4"), ("7.3.8", "7.3.9")])
-def test_continuity_candidate_is_built_with_newer_embedded_version(tmp_path, baseline, expected):
+@pytest.mark.parametrize("relation", (-1, 0, 1))
+def test_continuity_candidate_preserves_branch_version_or_holds(tmp_path, relation):
     build = tmp_path / "source"
-    core_dir = build / "_sys/core"
-    core_dir.mkdir(parents=True)
+    metadata = build / "_sys/core/version.json"
+    metadata.parent.mkdir(parents=True)
     original = b'{"version":"7.2.3","fixture":true}'
-    (core_dir / "version.json").write_bytes(original)
+    metadata.write_bytes(original)
     (build / "Engram.exe").write_bytes(b"wrapper fixture")
-    original_checkout = (_SYS_DIR / "core/version.json").read_bytes()
-    package, version, digest = upgrade_harness.build_continuity_candidate(
-        build, tmp_path / "output", baseline
-    )
-    assert version == expected
-    assert hashlib.sha256(package.read_bytes()).hexdigest() == digest
-    assert upgrade_harness.verify_portable_zip(package, version, digest, manifest=True)
-    with zipfile.ZipFile(package) as archive:
-        assert json.loads(archive.read("_sys/core/version.json"))["fixture"] is True
-    assert (_SYS_DIR / "core/version.json").read_bytes() == original_checkout
+    output = tmp_path / "output"
+    baseline = f"7.2.{3 + relation}"
+    if relation >= 0:
+        with pytest.raises(ValueError, match="^HOLD:"):
+            upgrade_harness.build_continuity_candidate(build, output, baseline)
+        assert not output.exists()
+    else:
+        package, version, digest = upgrade_harness.build_continuity_candidate(build, output, baseline)
+        assert version == "7.2.3"
+        assert hashlib.sha256(package.read_bytes()).hexdigest() == digest
+        assert upgrade_harness.verify_portable_zip(package, version, digest, manifest=True)
+        with zipfile.ZipFile(package) as archive:
+            assert archive.read("_sys/core/version.json") == original
+    assert metadata.read_bytes() == original
+
+
+def test_continuity_checkout_declares_reviewed_version():
+    from _sys.core.version import VERSION
+
+    assert json.loads((_SYS_DIR / "core/version.json").read_bytes())["version"] == VERSION
 
 
 @pytest.mark.parametrize("custom", [True, False])

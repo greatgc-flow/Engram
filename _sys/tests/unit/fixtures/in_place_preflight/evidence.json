@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "root_identity": [],
+  "baseline_manifest_sha256": null,
+  "candidate_zip_sha256": null,
+  "quiescent": true,
+  "write_paths": ["_sys/data/state/layout.json"],
+  "probe_paths": ["_sys/data/logs/probe.log"],
+  "sentinels": {"_sys/tools/inventory.receipt": null},
+  "runtime_inputs": {"_sys/env/runtime.receipt": null},
+  "historical_manifests": {},
+  "gaps": ["tool-descendants"],
+  "target_bytes": 8192,
+  "external_bytes": 4096
+}

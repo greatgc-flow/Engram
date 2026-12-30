@@ -335,22 +335,33 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           $service = Get-Service docker
           if ($service.Status -ne 'Running') { Start-Service docker }
           $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
           $image = 'mcr.microsoft.com/windows/servercore:ltsc2022'
           $container = docker create --isolation process --network none --env "GITHUB_RUN_ID=$env:GITHUB_RUN_ID" --env "GITHUB_RUN_ATTEMPT=$env:GITHUB_RUN_ATTEMPT" $image C:\kit\engine\python.exe -B -X utf8 C:\kit\tools\release_gate\upgrade_harness.py continuity-run C:\kit C:\rehearsal C:\continuity.json
           if ($LASTEXITCODE) { throw 'HOLD: cannot create disconnected guest' }
+          $rehearsalSucceeded = $false
           try {
             docker cp (Join-Path $env:CONTINUITY_DIR 'kit') "${container}:C:\kit"
             if ($LASTEXITCODE) { throw 'HOLD: cannot transfer verified kit to guest' }
             docker start --attach $container
             $guestExit = $LASTEXITCODE
             docker cp "${container}:C:\continuity.json" (Join-Path $env:CONTINUITY_DIR 'receipt.json')
-            if ($LASTEXITCODE -or $guestExit) { throw 'HOLD: continuity rehearsal failed' }
+            $receiptExit = $LASTEXITCODE
+            if ($guestExit) {
+              if ($receiptExit) { Write-Warning "Could not recover the guest receipt (docker cp exit $receiptExit)" }
+              throw "HOLD: continuity rehearsal failed (guest exit $guestExit)"
+            }
+            if ($receiptExit) { throw "HOLD: could not recover the continuity receipt (docker cp exit $receiptExit)" }
+            $rehearsalSucceeded = $true
           } finally {
             docker rm $container
-            if ($LASTEXITCODE) { throw 'HOLD: could not remove continuity guest' }
+            if ($LASTEXITCODE) {
+              if ($rehearsalSucceeded) { throw 'HOLD: could not remove continuity guest' }
+              Write-Warning 'Could not remove continuity guest after failure'
+            }
           }
       - name: Ensure continuity receipt on failure
         if: always() && github.ref_type != 'tag'

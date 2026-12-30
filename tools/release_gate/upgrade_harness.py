@@ -13,11 +13,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-if __package__:
-    from .version_utils import parse_version
-else:
-    from version_utils import parse_version
-
+# The embeddable guest interpreter leaves the script directory off sys.path.
+# Resolve imports against this checkout or its staged copy before loading either package.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SYS_DIR_DEFAULT = _REPO_ROOT / "_sys"
 if str(_REPO_ROOT) not in sys.path:
@@ -27,7 +24,9 @@ if str(_SYS_DIR_DEFAULT) not in sys.path:
 if str(_SYS_DIR_DEFAULT / "core") not in sys.path:
     sys.path.insert(0, str(_SYS_DIR_DEFAULT / "core"))
 
-from core import provisioner
+from core import pack_installed, provisioner
+from core.pack_launch import PACKS
+from tools.release_gate.version_utils import parse_version
 
 # Run the actual public updater in a child process so its helper can wait for exit.
 _WORKER = r"""
@@ -433,12 +432,9 @@ def verify_portable_zip(package: Path, version: str, digest: str, *,
 def build_continuity_candidate(build: Path, output: Path, baseline: str) -> tuple[Path, str, str]:
     from tools.winget.build_package import create_portable_archive
 
-    metadata = build / _VERSION_FILE
-    data = json.loads(metadata.read_bytes())
-    major, minor, patch = max(numeric_version(data["version"]), numeric_version(baseline))
-    version = f"{major}.{minor}.{patch + 1}"
-    data["version"] = version
-    metadata.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    version = json.loads((build / _VERSION_FILE).read_bytes())["version"]
+    if numeric_version(version) <= numeric_version(baseline):
+        raise ValueError(f"HOLD: candidate version {version} is not newer than baseline {baseline}")
     package, digest, _, _ = create_portable_archive(build, output, version)
     verify_portable_zip(package, version, digest, manifest=True)
     return package, version, digest.lower()
@@ -543,6 +539,13 @@ def verify_env_backup(root: Path, scratch: Path, original: bytes, candidate: byt
             "candidate_bytes_equal": True, "journal_status": status}
 
 
+def stage_continuity_code(build: Path, kit: Path) -> None:
+    """Copy the harness with its checkout imports, separately from either installation."""
+    for name in ("tools/release_gate", "_sys/core"):
+        shutil.copytree(build / name, kit / name)
+    shutil.copyfile(build / "tools/__init__.py", kit / "tools/__init__.py")
+
+
 def stage_continuity(base: Path, baseline_zip: Path, tag: str, baseline_sha: str) -> None:
     from tools.feasibility import windows_pack_recovery as recovery
 
@@ -563,9 +566,7 @@ def stage_continuity(base: Path, baseline_zip: Path, tag: str, baseline_sha: str
                    cwd=build, check=True, timeout=120)
     package, candidate_version, candidate_sha = build_continuity_candidate(build, kit, version)
 
-    # Export the harness with its checkout imports, separately from either installation.
-    for name in ("tools/release_gate", "_sys/core"):
-        shutil.copytree(build / name, kit / name)
+    stage_continuity_code(build, kit)
     media = kit / "media"
     media.mkdir()
     with zipfile.ZipFile(shipped) as baseline:
@@ -668,8 +669,6 @@ def installed_pack(root: Path, outside: Path, env: dict[str, str]) -> dict:
 
 
 def require_idle_install(root: Path) -> None:
-    from core import pack_installed
-
     temp = root / "_sys/data/temp/core-update"
     if any(temp.glob("*/journal.json")) or any(temp.glob("*.lock")):
         raise ValueError("pre-existing core update journal or lock")
@@ -766,7 +765,6 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
         args = ["pack", "install", "contentflow", "--from", str(wheel_media)]
         installed_command(cli, [*args, "--verify-only"], outside, env)
         receipt["pack"] = "HOLD"
-        from core.pack_launch import PACKS
         series = PACKS["contentflow"].python_series[0]
         installed_command(cli, ["python", "install", series, "--offline", "--cache-dir",
                                 str(media / "managed-python"), "--yes", "--json"], outside, env)

@@ -4,6 +4,12 @@ All notable changes to Engram are documented here.
 The format follows Keep a Changelog. Versions follow Semantic Versioning.
 Historical entries are reconstructed from git commits and merged PR titles.
 
+## [3.13.3] - Unreleased
+
+### Changed
+
+- Local pre-release candidate for guarded in-place core update verification. The read-only preflight checks the target and seals a plan for recheck. The offline continuity gate verifies the candidate using its declared version.
+
 ## [3.13.2] - 2026-12-03
 
 ### Changed

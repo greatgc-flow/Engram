@@ -155,16 +155,41 @@ def test_build_package_refuses_unknown_version():
 
 
 
-def test_check_engram_release_identity_and_notes(tmp_path, monkeypatch):
-    import shutil
-    import subprocess
-    from zipfile import ZipFile
-
-    from tools.winget.build_package import DEFAULT_VERSION, create_portable_archive, get_release_notes_en
+def test_check_engram_release_identity_and_notes():
+    from tools.winget.build_package import DEFAULT_VERSION, get_release_notes_en
 
     version = load_version_info()["version"]
-    assert version == DEFAULT_VERSION == "3.13.2"
+    assert version == DEFAULT_VERSION
     notes = get_release_notes_en(version)
+    assert notes
+
+
+def test_package_cli_defaults_to_declared_version_and_notes(tmp_path):
+    from tools.winget import build_package
+
+    version = load_version_info()["version"]
+    source = tmp_path / "source"
+    metadata = source / "_sys/core/version.json"
+    metadata.parent.mkdir(parents=True)
+    metadata.write_bytes((repo_root / "_sys/core/version.json").read_bytes())
+    dist = tmp_path / "dist"
+    package, *_ = build_package.create_portable_archive(source, dist, version)
+    manifests = tmp_path / "manifests"
+
+    assert package.name == build_package.release_zip_name(version)
+    assert build_package.main([
+        "--dist-dir", str(dist), "--manifest-dir", str(manifests), "--skip-zip", "--no-validate",
+    ]) == 0
+    notes = build_package.get_release_notes_en(version)
+    locale = next(manifests.glob("*.locale.en-US.yaml")).read_text(encoding="utf-8")
+    assert f"PackageVersion: {version}" in locale
+    assert all(f"  {line}" in locale for line in notes.splitlines() if line)
+
+
+def test_released_3_13_2_notes_cover_registered_python_series():
+    from tools.winget.build_package import get_release_notes_en
+
+    notes = get_release_notes_en("3.13.2")
     for entry in (
         "registered extra Python series",
         "--only python-versions",
@@ -173,6 +198,15 @@ def test_check_engram_release_identity_and_notes(tmp_path, monkeypatch):
     ):
         assert entry in notes
 
+
+def test_portable_archive_and_launcher_use_declared_version(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from zipfile import ZipFile
+
+    from tools.winget.build_package import create_portable_archive
+
+    version = load_version_info()["version"]
     source = tmp_path / "source"
     for name in ("engram.cmd", "_sys/core/dispatch.bat", "_sys/core/version.json"):
         target = source / name
