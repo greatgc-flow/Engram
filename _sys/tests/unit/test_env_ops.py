@@ -408,3 +408,32 @@ def test_state_write_faults_execute_resume_and_recovery(tmp_path, capsys, failed
     assert calls[len(before):] == list(failed)
     assert active_journal(sys_dir) is None
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("mode", ["resume", "rollback"])
+@pytest.mark.parametrize("opening", ["planned", "paths", "torn", "effects", "foreign-event"])
+def test_environment_opening_prefixes_and_torn_intent(tmp_path, mode, opening):
+    from core import env_ops
+    path = journal_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    append = env_ops._append_record_fn(path, [0], env_ops.utc_now)
+    append("PHASE", name="PLANNED", kind="apps-environment", op_id="example")
+    if opening != "planned":
+        append("PATHS", paths={})
+    if opening == "torn":
+        with path.open("ab") as stream:
+            stream.write(b'{"event":"DATA","intent":')
+    if opening == "effects":
+        append("STEP", name="environment-switch", state="started")
+    if opening == "foreign-event":
+        append("ATTEMPT", data={"attempt": {"candidate": "reserved"}})
+    def steps(_):
+        pytest.fail("Opening must be checked before selecting steps")
+    command = getattr(env_ops, mode)
+    if opening in ("effects", "foreign-event"):
+        with pytest.raises(JournalError, match="intent"):
+            command(tmp_path, steps)
+        assert active_journal(tmp_path)
+    else:
+        assert command(tmp_path, steps)["phase"] == "ROLLED_BACK"
+        assert not active_journal(tmp_path)

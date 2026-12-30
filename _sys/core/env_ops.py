@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 JOURNAL_FILENAME = "env-op.journal.jsonl"
+ENVIRONMENT_KIND = "apps-environment"
+ENVIRONMENT_JOURNAL_LIMIT = 8 << 20
 # A step with one of these records was part of the journaled plan: resume/rollback must find it again.
 _RECORDED_STATES = ("started", "done", "failed")
 
@@ -23,6 +25,7 @@ class OpContext:
     paths: dict[str, Path]
     data: dict
     intent: dict = field(default_factory=dict)
+    checkpoint: Callable[[dict], None] | None = None
 
 @dataclass
 class Step:
@@ -241,6 +244,45 @@ def _verify_plan_identity(records: list[dict], steps: list[Step], op_id: Optiona
             f"the rebuilt plan does not match journal {op_id}: recorded step(s) missing from it: "
             f"{', '.join(str(n) for n in missing)}; nothing was touched")
 
+def _record_checkpoint(ctx: OpContext, path: Path, append_record: Callable) -> None:
+    def checkpoint(data: dict) -> None:
+        # Reserve space for completion and rollback records even at the limit.
+        size = len(_encode_record(0, utc_now(), "ATTEMPT", data=data))
+        if path.stat().st_size + size > ENVIRONMENT_JOURNAL_LIMIT - (16 << 10):
+            raise JournalError("Environment journal is full. Roll back the pending operation.")
+        append_record("ATTEMPT", data=data)
+        ctx.data.update(data)
+
+    if ctx.kind == ENVIRONMENT_KIND:
+        ctx.checkpoint = checkpoint
+
+
+def _check_environment_opening(records, active, path, now) -> dict | None:
+    if active["kind"] != ENVIRONMENT_KIND:
+        return None
+    intent = active["intent"]
+    if (
+        isinstance(intent, dict)
+        and type(intent.get("version")) is int
+        and intent["version"] == 1
+        and isinstance(intent.get("before"), dict)
+        and isinstance(intent.get("plan"), dict)
+        and {"scope", "operation", "target", "adapter"} <= intent["plan"].keys()
+        and isinstance(intent.get("root_id"), str)
+    ):
+        return None
+    if any(record.get("event") in ("STEP", "POST", "ATTEMPT") for record in records):
+        raise JournalError("The environment journal has effects but no valid intent. Keep the journal for repair.")
+    _truncate_torn_tail(path)
+    append = _append_record_fn(path, [max(record["seq"] for record in records)], now)
+    append("PHASE", name="ROLLED_BACK")
+    return {
+        "status": "success", "operation": ENVIRONMENT_KIND, "op_id": active["op_id"],
+        "phase": "ROLLED_BACK", "detail": "Closed the journal before any environment changes.",
+        "exit_code": 0, "failed_step": None,
+    }
+
+
 def _do_rollback(ctx: OpContext, started_a: list[Step], append_record: Callable, steps_state: dict) -> dict:
     append_record("PHASE", name="ROLLING_BACK")
     failed_step = None
@@ -256,6 +298,8 @@ def _do_rollback(ctx: OpContext, started_a: list[Step], append_record: Callable,
             if state == "undone":
                 continue
             if step.undo is not None:
+                if ctx.kind == ENVIRONMENT_KIND:
+                    append_record("STEP", name=step.name, state="undo-started")
                 step.undo(ctx)
             append_record("STEP", name=step.name, state="undone")
             steps_state[step.name] = "undone"
@@ -354,6 +398,7 @@ def execute(
         ctx = OpContext(sys_dir, op_id, kind, paths, data, intent)
         seq = [0]
         append_record = _append_record_fn(jpath, seq, now)
+        _record_checkpoint(ctx, jpath, append_record)
 
         for event, fields in opening:
             append_record(event, **fields)
@@ -376,8 +421,12 @@ def execute(
                 except Exception as e:
                     append_record("STEP", name=step.name, state="failed", error=str(e))
                     steps_state[step.name] = "failed"
-                    return _do_rollback(ctx, started_a, append_record, steps_state)
-                append_record("STEP", name=step.name, state="done", data=ctx.data)
+                    result = _do_rollback(ctx, started_a, append_record, steps_state)
+                    if kind == ENVIRONMENT_KIND and result["phase"] == "ROLLED_BACK":
+                        result["detail"] = str(e)
+                    return result
+                append_record("STEP", name=step.name, state="done",
+                              data={} if kind == ENVIRONMENT_KIND else ctx.data)
                 steps_state[step.name] = "done"
 
             if crash_after == step.name:
@@ -436,6 +485,10 @@ def resume(
         phase = active["phase"]
         paths_dict = active["paths"]
 
+        jpath = journal_path(sys_dir)
+        opening = _check_environment_opening(records, active, jpath, now)
+        if opening is not None:
+            return opening
         steps = steps_for(active)
         _verify_plan_identity(records, steps, op_id)
 
@@ -449,6 +502,7 @@ def resume(
         jpath = journal_path(sys_dir)
         _truncate_torn_tail(jpath)
         append_record = _append_record_fn(jpath, seq, now)
+        _record_checkpoint(ctx, jpath, append_record)
 
         group_a = [s for s in steps if s.group == "A"]
         group_b = [s for s in steps if s.group == "B"]
@@ -459,7 +513,7 @@ def resume(
             for step in group_a:
                 state = steps_state.get(step.name)
                 started_a.append(step)
-                if state == "done":
+                if state == "done" and kind != ENVIRONMENT_KIND:
                     continue
 
                 append_record("STEP", name=step.name, state="started")
@@ -475,8 +529,12 @@ def resume(
                     except Exception as e:
                         append_record("STEP", name=step.name, state="failed", error=str(e))
                         steps_state[step.name] = "failed"
-                        return _do_rollback(ctx, started_a, append_record, steps_state)
-                    append_record("STEP", name=step.name, state="done", data=ctx.data)
+                        result = _do_rollback(ctx, started_a, append_record, steps_state)
+                        if kind == ENVIRONMENT_KIND and result["phase"] == "ROLLED_BACK":
+                            result["detail"] = str(e)
+                        return result
+                    append_record("STEP", name=step.name, state="done",
+                                  data={} if kind == ENVIRONMENT_KIND else ctx.data)
                     steps_state[step.name] = "done"
 
                 if crash_after == step.name:
@@ -544,6 +602,10 @@ def rollback(
         kind = active["kind"]
         paths_dict = active["paths"]
 
+        jpath = journal_path(sys_dir)
+        opening = _check_environment_opening(records, active, jpath, now)
+        if opening is not None:
+            return opening
         steps = steps_for(active)
         _verify_plan_identity(records, steps, op_id)
 
@@ -557,6 +619,7 @@ def rollback(
         jpath = journal_path(sys_dir)
         _truncate_torn_tail(jpath)
         append_record = _append_record_fn(jpath, seq, now)
+        _record_checkpoint(ctx, jpath, append_record)
 
         group_a = [s for s in steps if s.group == "A"]
         steps_state = active["steps"].copy()

@@ -116,6 +116,18 @@ Use the resolved system directory S, usually _sys. Keep env, tools, AI, ContentF
 
 **Offline.** The existing engram update --offline can still check core/tools online. apps --offline cannot call that broad path. Resolve from local metadata and cache, prohibit DNS, remote lookup, npm view, certificate fetch fallback, telemetry, browser launch and self-update. Block any adapter that cannot honor this. Report every miss together with expected pin, origin reference, digest and target cache. Reuse signed pack and managed Python caches in their native paths. Graceful failure on expired data, never weaken the verifier.
 
+### Managed pip environments
+
+Use `apps environment preview` for takeover, add, update, and rollback. Takeover requires an owner-confirmed independent virtual environment and an exact Python runtime. Read the original package and entry-point records statically, prefer recorded direct installs, and flag inferred roots. Keep bootstrap tools pinned separately. Record the proposed direct set, full closure, changes, origins, binding map, and rollback target in a private local plan. Exact installed artifact identity may be unavailable for packages originally installed from an index.
+
+Pip resolves with site startup disabled and uses only admitted wheel files from the reviewed local wheel index and explicitly supplied wheels. Inspect wheel metadata for source references before resolution. The approved lock binds wheel hashes, runtime identity, bundled pip, installed observations, and the before receipt. Replay uses the verified wheelhouse with dependency resolution disabled. Full CPython builds must support site-disabled startup. An embedded Windows runtime with a `._pth` override can enable site despite `-S` and is withheld.
+
+Keep the receipt under `data/state/apps/environments.json` and generation and replay folders under `data/apps/environments`. The `apps-environment` journal records each reserved attempt before writing it and records the sealed after receipt before switching. Recovery checks that the live receipt matches a recorded image. A failed verification after publication restores the previous receipt. Started or abandoned folders are preserved. Generation 1 remains available for offline rollback. The original can be selected while its files and runtime still match.
+
+Managed launch holds the lifecycle lock through binding checks and process creation. Retirement holds the same lock, then renames an eligible inactive folder and leaves the files in place. The directory name records retirement even after an interruption. Windows may allow the rename while an interpreter runs inside the folder. A file handle opened without delete sharing blocked it in the Windows check. See the [operator workflow](OPERATOR.md#manage-a-python-environment).
+
+The shared lifecycle uses a manager adapter for preview, replay, runtime verification, and entry-point resolution. See the [lifecycle](../../../_sys/core/apps_environment_ops.py), [pip adapter](../../../_sys/core/apps_pip.py), and [Python runtime verification](../../../_sys/core/apps_pip_runtime.py).
+
 ## 5. Implemented pilot boundaries
 
 The picker uses the same provider choices as the plan. New approvals and file journals bind to the resolved directory, device and directory file ID. The journal retains host validation and accepts older journals under their original checks. Replan after moving or copying an installation. Settings import uses the existing file journal and a fresh program generation. Approval covers the source settings hashes, target inventory, current settings, host and root. Only allowlisted configuration files cross the owner boundary.

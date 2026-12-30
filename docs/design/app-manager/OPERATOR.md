@@ -12,6 +12,16 @@ Run inventory from your own Engram installation in the normal case. The offline 
 
 The [filesystem scan](../../../_sys/core/apps_inventory_scan.py) supplies observed paths and bounded reads. The [environment inventory](../../../_sys/core/apps_environments.py) uses package-root evidence, interpreter records, and owner records to assess candidates.
 
+## Manage a Python environment
+
+1. Select a virtual environment that you own independently of an application or project. Use its exact full Python distribution with bundled pip. Put the approved wheels in a local directory such as `reviewed-wheels`. An embedded Python with a `._pth` startup override produces a blocked preview. The current environment remains available.
+2. Preview takeover with `engram apps environment preview example --takeover ExampleVenv --runtime ReviewedPython --index reviewed-wheels --write-plan takeover.json`. For an exact runtime already in Engram's Python registry, omit `--runtime`. Use `--wheel FILE` for an individually reviewed wheel. Review the local plan for package versions, direct roots, dependencies, entry points, wheel origins, and rollback choices. To revise the proposed direct set, preview again with one `--direct NAME` option per selected direct package. Keep the plan private. It contains local paths and may identify private packages.
+3. Apply with `engram apps apply --plan takeover.json --approve DIGEST` using the displayed approval digest. Keep the original environment and its existing entry points available. Launch an approved entry with `engram apps run example:hello -- ARG`.
+4. To add packages, run `engram apps environment preview example --add example-helper --index reviewed-wheels --write-plan add.json`. Use `--update example-main` and a new plan file to update a direct package. You can repeat the package flag and include version constraints. Review and apply each new plan.
+5. To return to the original managed version offline, run `engram apps environment preview example --rollback 1 --write-plan rollback.json`, review it, and apply. Select `original` only when the preview confirms that the old environment and its Python runtime still match. If the current installation moved, preview rollback to the desired managed generation to rebuild its path-bound launchers.
+6. If an apply is interrupted, run `engram apps recover resume` to continue or `engram apps recover rollback` to restore the previous selection. The corresponding `engram repair --resume` and `engram repair --rollback` commands use the same journal. Use a fresh preview if recovery says that the approved inputs are missing.
+7. Run `engram apps environment list example` to see retained, retired, and unbound folders. Finish using an inactive generation before retiring it. Review `engram apps environment retire example 2`, then repeat it with `--apply` to rename the folder and keep its contents. Generation 1 and the active generation stay available. Windows may allow a rename while an interpreter runs from inside or outside the folder. A blocking file handle can make Windows refuse the rename.
+
 ## First-move decisions
 
 Follow the [four-step guide](README.md#moving-from-a-standalone-installation). Reuse the existing screens. No wizard is required.
