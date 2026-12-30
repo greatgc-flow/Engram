@@ -44,7 +44,11 @@ function Get-Sha256 {
 
 function Write-Journal {
     param([string]$Status, [string]$Reason)
-    $journal = @{ status = $Status; created_files = @($CreatedFiles) }
+    $journal = @{
+        status = $Status
+        created_files = @($CreatedFiles)
+        created_directories = @($CreatedDirectories)
+    }
     if ($Reason) { $journal.reason = $Reason }
     if ($FailurePhase) {
         $journal.failure_phase = $FailurePhase
@@ -82,7 +86,18 @@ function Read-CoreVersion {
     }
 }
 
+function Get-TargetRelativePath {
+    param([string]$StagedPath)
+    $relative = $StagedPath.Substring($StagedDir.Length + 1)
+    if ($SysDirName -ne "_sys" -and
+        ($relative -eq "_sys" -or $relative -like "_sys\*" -or $relative -like "_sys/*")) {
+        return $SysDirName + $relative.Substring(4)
+    }
+    return $relative
+}
+
 $CreatedFiles = @()
+$CreatedDirectories = @()
 $OriginalHashes = @{}
 $BackedUpFiles = @()
 $ExeRenamed = $false
@@ -131,13 +146,16 @@ try {
     $Phase = 'backup'
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     
-    foreach ($File in $StagedFiles) {
-        $RelPath = $File.FullName.Substring($StagedDir.Length + 1)
-        if ($SysDirName -ne "_sys" -and ($RelPath -like "_sys\*" -or $RelPath -like "_sys/*")) {
-            $TargetRelPath = $SysDirName + $RelPath.Substring(4)
-        } else {
-            $TargetRelPath = $RelPath
+    $CreatedDirectories = @(
+        Get-ChildItem -LiteralPath $StagedDir -Recurse -Directory -Force | ForEach-Object {
+            $relative = Get-TargetRelativePath $_.FullName
+            if (-not (Test-Path -LiteralPath (Join-Path $TargetDir $relative))) {
+                $relative
+            }
         }
+    )
+    foreach ($File in $StagedFiles) {
+        $TargetRelPath = Get-TargetRelativePath $File.FullName
         $TargetPath = Join-Path $TargetDir $TargetRelPath
         if (Test-Path -LiteralPath $TargetPath -PathType Container) {
             throw "Candidate file conflicts with directory: $TargetRelPath"
@@ -224,6 +242,15 @@ try {
         foreach ($RelPath in $CreatedFiles) {
             if (Test-Path -LiteralPath (Join-Path $TargetDir $RelPath)) {
                 throw "Rollback left candidate file: $RelPath"
+            }
+        }
+        if ($Phase -in @('replace', 'commit_journal')) {
+            foreach ($RelPath in ($CreatedDirectories | Sort-Object { ($_ -split '[\\/]').Count } -Descending)) {
+                $CreatedPath = Join-Path $TargetDir $RelPath
+                if ((Test-Path -LiteralPath $CreatedPath -PathType Container) -and
+                    -not (Get-ChildItem -LiteralPath $CreatedPath -Force | Select-Object -First 1)) {
+                    [System.IO.Directory]::Delete($CreatedPath, $false)
+                }
             }
         }
         $Outcome = 'FAILED_ROLLED_BACK'

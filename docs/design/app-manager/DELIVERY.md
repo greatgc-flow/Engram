@@ -212,6 +212,15 @@ The operator-owned source was retired in the same step; its record stays private
 
 The score stays 99/104 (95.19). T097, T098, T099, T101 and T104 stay NOT_RUN and are tracked as product qualification. No merge to main, signing, release or archive was made, and the signed catalog of 3.13.2 is unchanged. Local copies and backups were not deleted.
 
+### Upgrade continuity gate on December 30
+
+The updater accepts only a strictly newer release, and the gate skipped the case where the checked-in version equalled the latest release. No test covered the step from that latest release to this branch.
+The gate now uses the latest published release as baseline and a CI-built candidate with a test-only higher version. It checks a seeded installation, continuity assertions and exact-tree rollback.
+The defect test first failed because rollback left a candidate-only empty directory. The checkout helper now removes directories created by the update, deepest first, only when empty.
+An update starting from the installed release still rolls back through that release's own helper. Its remaining empty directories are listed in the receipt; every other tree difference fails.
+The local offline suite passed: 45 tests. The score remains 99/104; `acceptance.csv` is unchanged.
+Hosted run: NOT RUN at the time of this commit.
+
 ### Source check on December 30
 
 Fresh mirrors compared against the two retained backups on 2026-12-30 matched the recorded source states. ContentFlow at `01bd1395` retained 132 commits, 23 advertised refs including 18 PR heads, 213 files at head, and four releases with 20 files whose digests match. Its issue, pull, comment, review, release and workflow run records equal the backup. ContentFlow has no LFS, submodule, wiki, pages, secrets, variables, hooks, deploy keys, environments, forks or hosted attachments.
