@@ -15,7 +15,7 @@ REQUIREMENTS = Path(__file__).resolve().with_name("windows-hindsight-cp314.lock.
 
 def verify_lock(path):
     """Reject changes to the reviewed Windows wheel selection before installation."""
-    expected = "0274a33d1825f0917e1652aaabb892df32d5a81d0f41957731c7e3dba88f6b26"
+    expected = "9e8e8504d99802b8c9a4d6eb9f8fcbfc13f86a963e5f6dade970357fd7d1e67c"
     if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
         raise RuntimeError("Unexpected Hindsight lock bytes.")
 
