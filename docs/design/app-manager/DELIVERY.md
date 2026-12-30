@@ -222,6 +222,16 @@ An update starting from the installed release still rolls back through that rele
 The local offline suite passed: 45 tests. The score remains 99/104; `acceptance.csv` is unchanged.
 The first hosted run failed in the unit tests on a module that the CI environment does not have (2 failed, 3,393 passed); the tests no longer need it; the hosted gate result follows with the next record.
 
+The tested commit `0545d485` is version 3.13.3 (unreleased). It includes the read-only preflight (`tools/in_place_update/preflight.py`), settings override layer (`_sys/core/env_overrides.py`, `tools/in_place_update/settings_import.py`), and a gate harness that carries its imports into the disconnected guest.
+
+Hosted gate run `52701536780` on this commit succeeded for CI (including the full unit suite), `build-candidate`, `winget-smoke` and `clean-room-hosted`; promotion was skipped. `upgrade-gate` failed during guest continuity rehearsal, after the guest started, with `a supported Engram environment manifest is required for registry ownership`. The cause has not been examined. The step from the latest release to this branch has still never passed in the hosted gate.
+
+A local rehearsal in a disposable Windows Sandbox without a network interface used release 3.13.2 portable ZIP (SHA-256 `a6e578d45af36a7bcdc822f4ce3654dc559c477f1012f496e3ab601527cb4ac7`) and the candidate ZIP from that gate run (SHA-256 `fd2afe41d3e91f4b23d1021f52b44bbf5d8401292d775e1b849705d1a054afa5`), updated with the released client's own update command. The update completed to 3.13.3; seeded files survived. The settings file was replaced, with a backup kept.
+
+After an injected failure, the released rollback left files behind. Restoring a full copy taken before update returned the inventoried tree with zero differences in paths, sizes and hashes. ACLs, timestamps and links were not compared. Normal client use after update was not shown; only an offline inventory command passed.
+
+For the one-time transition of existing installations, use a full copy of the installation folder made before update as rollback; do not rely on the product's own rollback. Open before merge: the `upgrade-gate` failure, rollback leftovers from the released helper, and normal client use after update. The score remains 99/104; T097, T098, T099, T101 and T104 remain NOT_RUN.
+
 ### Source check on December 30
 
 Fresh mirrors compared against the two retained backups on 2026-12-30 matched the recorded source states. ContentFlow at `01bd1395` retained 132 commits, 23 advertised refs including 18 PR heads, 213 files at head, and four releases with 20 files whose digests match. Its issue, pull, comment, review, release and workflow run records equal the backup. ContentFlow has no LFS, submodule, wiki, pages, secrets, variables, hooks, deploy keys, environments, forks or hosted attachments.
