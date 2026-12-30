@@ -653,6 +653,59 @@ class TestEnsureRuntime:
 
 
 class TestPreservePathsMigration:
+    @pytest.mark.parametrize("fault", ["identity", "restore-marker", "commit-marker", "rollback-locked"])
+    def test_tool_update_keeps_settings_after_backup_error(self, monkeypatch, tmp_path, fault):
+        from core import backups
+
+        sys_dir = _make_sys_dir(tmp_path, {"demo": {
+            "version": "2", "url": "https://example.invalid/demo.exe",
+            "install_mechanism": "exe_tool", "preserve_paths": ["data"],
+        }})
+        active = sys_dir / "tools" / "demo"
+        settings = active / "data" / "settings.txt"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("original settings", encoding="utf-8")
+        (active / "demo.exe").write_bytes(b"old")
+        monkeypatch.setattr(pv, "_secure_download", lambda url, path: path.write_bytes(b"new"))
+        identity = backups._identity
+        write_meta = backups._write_meta
+        rename = pv._safe_rename
+        failed = []
+
+        def read_identity(path):
+            if fault != "commit-marker" and path.name == backups.PAYLOAD and path.is_dir() and not failed:
+                failed.append("identity")
+                raise PermissionError("post-move identity read")
+            return identity(path)
+
+        def write_marker(path, meta, **kwargs):
+            if (fault, meta["state"]) in {("restore-marker", "restored"), ("commit-marker", "committed")}:
+                failed.append("marker")
+                raise PermissionError("post-move marker write")
+            return write_meta(path, meta, **kwargs)
+
+        def rename_tool(source, target):
+            if fault == "rollback-locked" and source.name == backups.PAYLOAD and target == active:
+                failed.append("rollback")
+                raise PermissionError("post-move rollback locked")
+            return rename(source, target)
+
+        with monkeypatch.context() as inject:
+            inject.setattr(backups, "_identity", read_identity)
+            inject.setattr(backups, "_write_meta", write_marker)
+            inject.setattr(pv, "_safe_rename", rename_tool)
+            result = pv.ensure_tool("demo", sys_dir=sys_dir, isolated=True)
+        assert failed == {
+            "identity": ["identity"], "restore-marker": ["identity", "marker"], "commit-marker": ["marker"],
+            "rollback-locked": ["identity", "rollback"],
+        }[fault]
+        assert "post-move" in result["detail"]
+        assert (result["status"] == "success") == (fault == "rollback-locked")
+        assert settings.read_text(encoding="utf-8") == "original settings"
+        assert pv.ensure_tool("demo", sys_dir=sys_dir, isolated=True)["status"] in {"success", "already_current"}
+        assert (active / "demo.exe").read_bytes() == b"new"
+        assert settings.read_text(encoding="utf-8") == "original settings"
+
     def test_nodejs_update_preserves_npm_global(self, monkeypatch, tmp_path):
         """The critical D11 fix: a routine nodejs version bump must not
         destroy npm-global (where claude/codex actually live)."""

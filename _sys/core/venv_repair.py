@@ -428,6 +428,7 @@ def plan_venv_repair(sys_dir: Path, findings: list, *, manifest: dict | None = N
                 raise RuntimeError("venv backup identity mismatch")
             ref = backups.BackupRef("venv", dest, meta)
             if backups.original_in_place(ref):
+                backups.restore(ref)
                 return
             if not (dest / backups.PAYLOAD).is_dir():
                 if meta["state"] == "restored" and venv_dir.is_dir():

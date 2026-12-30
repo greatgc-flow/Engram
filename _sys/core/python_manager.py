@@ -440,17 +440,13 @@ def plan_python_update(
             while dest.exists():
                 meta = backups._read_meta(dest)
                 reusable = (
-                    not (dest / backups.PAYLOAD).exists()
-                    and (
-                        (
-                            meta is not None
-                            and meta.get("op_id") == ctx.op_id
-                            and meta.get("kind") == kind
-                            and meta.get("state") == "pending"
-                            and meta.get("source_path") == str(source)
-                        )
-                        or not any(dest.iterdir())
-                    )
+                    not os.path.lexists(dest / backups.PAYLOAD)
+                    and meta is not None
+                    and meta.get("op_id") == ctx.op_id
+                    and meta.get("kind") == kind
+                    and meta.get("state") == "pending"
+                    and meta.get("source_path") == str(source)
+                    and backups.original_in_place(backups.BackupRef(kind, dest, meta))
                 )
                 if reusable:
                     break
@@ -511,11 +507,12 @@ def plan_python_update(
     def restore_directory(ctx, source, key, kind, *, failed_key=None):
         ref = backup_ref(ctx, key, kind)
 
+        if ref is not None and Path(ref.meta.get("source_path", "")) != source:
+            raise RuntimeError(f"unexpected restore target in {ref.path}")
         if ref is not None and backups.original_in_place(ref):
+            backups.restore(ref, rename=robust_rename, sleep=sleep)
             return
         if ref is not None and (ref.path / backups.PAYLOAD).is_dir():
-            if Path(ref.meta.get("source_path", "")) != source:
-                raise RuntimeError(f"unexpected restore target in {ref.path}")
             if source.exists():
                 if "source_identity" not in ref.meta:
                     raise RuntimeError(f"could not verify which directory is in place: {source}")

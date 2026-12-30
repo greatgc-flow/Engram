@@ -223,6 +223,19 @@ def _read_meta(dest: Path) -> Optional[dict]:
 
 # ---- public API ------------------------------------------------------------------------------------
 
+def _reserve_directory(kind_dir: Path, name: str) -> Path:
+    kind_dir.mkdir(parents=True, exist_ok=True)
+    dest = kind_dir / name
+    number = 1
+    while True:
+        try:
+            dest.mkdir()
+            return dest
+        except FileExistsError:
+            number += 1
+            dest = kind_dir / f"{name}-{number}"
+
+
 def create(
     sys_dir: Path,
     kind: str,
@@ -236,12 +249,14 @@ def create(
     rename: Rename = os.rename,
     sleep: Callable[[float], None] = time.sleep,
     dest: Optional[Path] = None,
+    on_prepared: Optional[Callable[[BackupRef], None]] = None,
 ) -> BackupRef:
     """Preserve ``source`` (a directory) in the registry. State starts as ``pending``.
 
     ``dest`` lets an engine use a path it allocated and journaled BEFORE the operation (write-ahead,
     design 9): it must be a direct child of ``<root>/<kind>/``. A marker left by a crashed attempt is
-    reused; a destination that already holds a payload is refused.
+    reused only when it matches the operation and source. ``on_prepared`` receives the
+    written backup reference before the source moves.
     """
     if kind not in KIND_POLICY:
         raise ValueError(f"unknown backup kind {kind!r}")
@@ -255,29 +270,25 @@ def create(
     now = now or _utc_now()
     min_keep, ttl_days = KIND_POLICY[kind]
 
-    root = backups_root(sys_dir)
+    kind_dir = backups_root(sys_dir) / kind
+    identity = _identity(source)
     if dest is not None:
         dest = Path(dest)
-        kind_dir = (root / kind).resolve()
-        if dest.resolve().parent != kind_dir:
+        if dest.resolve().parent != kind_dir.resolve() or _is_reparse_point(dest):
             raise ValueError(f"backup destination must be a direct child of {kind_dir}: {dest}")
-        if os.path.lexists(dest / PAYLOAD):
-            raise FileExistsError(f"backup destination already holds a payload: {dest}")
+        require_same_volume(source, dest / PAYLOAD)
+        try:
+            dest.mkdir(parents=True)
+        except FileExistsError:
+            if os.path.lexists(dest / PAYLOAD):
+                raise FileExistsError(f"backup destination already holds a payload: {dest}")
+            previous = _read_meta(dest) or {}
+            if (previous.get("kind"), previous.get("op_id"), previous.get("source_path"),
+                previous.get("source_identity"), previous.get("state")) != (kind, op_id, str(source), identity, "pending"):
+                raise BackupVerificationError(f"backup destination has no matching pending marker: {dest}")
     else:
-        dest = root / kind / f"{_compact(now)}-{label}"
-        n = 1
-        while dest.exists():
-            n += 1
-            dest = root / kind / f"{_compact(now)}-{label}-{n}"
-
-    payload = dest / PAYLOAD
-    require_same_volume(source, payload)
-    identity = _identity(source)
-    previous = _read_meta(dest)
-    if previous and (previous.get("kind"), previous.get("op_id"), previous.get("source_path"),
-                     previous.get("source_identity")) != (kind, op_id, str(source), identity):
-        raise BackupVerificationError(f"backup destination belongs to another entry: {dest}")
-    dest.mkdir(parents=True, exist_ok=True)
+        require_same_volume(source, kind_dir / PAYLOAD)
+        dest = _reserve_directory(kind_dir, f"{_compact(now)}-{label}")
     meta = {
         "schema_version": SCHEMA_VERSION,
         "kind": kind,
@@ -296,8 +307,11 @@ def create(
                          if kind in _ENGINE_ONLY_KINDS else f"engram snapshots restore {dest.name}"),
     }
     _write_meta(dest, meta)                       # write-ahead: marker first
-    move_entry(source, payload, identity, rename=rename, sleep=sleep)
-    return BackupRef(kind, dest, meta)
+    ref = BackupRef(kind, dest, meta)
+    if on_prepared is not None:
+        on_prepared(ref)
+    move_entry(source, dest / PAYLOAD, identity, rename=rename, sleep=sleep)
+    return ref
 
 
 def create_text(
@@ -327,13 +341,8 @@ def create_text(
         raise ValueError(f"invalid payload filename {filename!r}")
     now = now or _utc_now()
     min_keep, ttl_days = KIND_POLICY[kind]
-    root = backups_root(sys_dir)
-    dest = root / kind / f"{_compact(now)}-{label}"
-    n = 1
-    while dest.exists():
-        n += 1
-        dest = root / kind / f"{_compact(now)}-{label}-{n}"
-    (dest / PAYLOAD).mkdir(parents=True)
+    dest = _reserve_directory(backups_root(sys_dir) / kind, f"{_compact(now)}-{label}")
+    (dest / PAYLOAD).mkdir()
     meta = {
         "schema_version": SCHEMA_VERSION, "kind": kind, "state": "pending", "created_at": now,
         "engram_version": engram_version, "op_id": op_id, "source_path": None, "reason": reason,
@@ -375,13 +384,8 @@ def create_file(
         raise FileNotFoundError(f"backup source is not a regular file: {source}")
     now = now or _utc_now()
     min_keep, ttl_days = KIND_POLICY[kind]
-    root = backups_root(sys_dir)
-    dest = root / kind / f"{_compact(now)}-{label}"
-    n = 1
-    while dest.exists():
-        n += 1
-        dest = root / kind / f"{_compact(now)}-{label}-{n}"
-    (dest / PAYLOAD).mkdir(parents=True)
+    dest = _reserve_directory(backups_root(sys_dir) / kind, f"{_compact(now)}-{label}")
+    (dest / PAYLOAD).mkdir()
     meta = {
         "schema_version": SCHEMA_VERSION, "kind": kind, "state": "pending", "created_at": now,
         "engram_version": engram_version, "op_id": op_id, "source_path": None, "reason": reason,

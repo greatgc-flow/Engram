@@ -515,6 +515,34 @@ def _interrupted_operation(root, operation):
     return [prepare.do, refresh.do], [refresh.undo], ctx, live
 
 
+def test_rebuild_undo_finishes_interrupted_restore(tmp_path, monkeypatch):
+    from core import backups
+
+    forward, undo, ctx, live = _interrupted_operation(tmp_path, "rebuild")
+    original = live / "original.txt"
+    original.parent.mkdir(parents=True)
+    original.write_text("original", encoding="utf-8")
+    forward[0](ctx)
+    write_meta = backups._write_meta
+
+    def fail_finalization(path, meta):
+        if meta["state"] == "restored":
+            raise PermissionError("restore marker write")
+        write_meta(path, meta)
+
+    with monkeypatch.context() as inject:
+        inject.setattr(backups, "_write_meta", fail_finalization)
+        with pytest.raises(PermissionError, match="restore marker write"):
+            undo[1](ctx)
+    dest = ctx.paths["venv_backup"]
+    assert original.is_file() and not (dest / backups.PAYLOAD).exists()
+    assert backups.scan(ctx.sys_dir).valid[0].meta["state"] == "pending"
+    for _ in range(2):
+        undo[1](ctx)
+        assert backups.scan(ctx.sys_dir).valid[0].meta["state"] == "restored"
+        assert original.read_text(encoding="utf-8") == "original"
+
+
 def _exit_after_mutation(root, operation, phase, boundary):
     from core import backups
 

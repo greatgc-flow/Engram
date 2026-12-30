@@ -869,6 +869,15 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
 
         kind = "runtime" if target_root.name == "env" else "tool"
         old_ref = None
+        prepared: list[backups.BackupRef] = []
+        moved = False
+        backup_warning = ""
+
+        def move_to_backup(src: str, dst: str) -> None:
+            nonlocal moved
+            _safe_rename(Path(src), Path(dst))
+            moved = True
+
         if active_dir.exists():
             try:
                 # design section 8.2: the replaced dir moves into the backup registry (never deleted here);
@@ -876,23 +885,40 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                 old_ref = backups.create(
                     sys_dir, "legacy-old", active_dir, reason=f"replaced by {name} {declared_version}",
                     op_id=f"provision-{name}", label=f"{name}-old",
-                    rename=lambda s, d: _safe_rename(Path(s), Path(d)))
+                    rename=move_to_backup, on_prepared=prepared.append)
                 old_dir = old_ref.path / backups.PAYLOAD
-            except backups.CrossVolumeError:
-                raise
-            except OSError as e:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                _add_deferred(sys_dir, name, kind)
-                return {"status": "in_use_retry_at_session_boundary", "detail": f"Locked: {e}"}
+            except (OSError, backups.BackupVerificationError) as e:
+                detail = f"Backup failed: {e}"
+                if moved and prepared:
+                    ref = prepared[0]
+                    old_dir = ref.path / backups.PAYLOAD
+                    try:
+                        # The rename succeeded. Put the tree back before any fallible
+                        # identity read or marker write during restore finalization.
+                        if os.path.lexists(active_dir):
+                            raise FileExistsError(f"restore target already exists: {active_dir}")
+                        _safe_rename(old_dir, active_dir)
+                        backups.restore(ref)
+                    except (OSError, backups.BackupVerificationError) as recovery:
+                        detail += f"; backup recovery failed for {old_dir}: {recovery}"
+                        if not os.path.lexists(active_dir):
+                            old_ref = ref
+                            backup_warning = detail
+                if not moved and isinstance(e, backups.CrossVolumeError):
+                    raise
+                if old_ref is None:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                    _add_deferred(sys_dir, name, kind)
+                    return {"status": "in_use_retry_at_session_boundary", "detail": detail}
 
-            preserve_paths = cfg.get("preserve_paths") or []
-            if preserve_paths:
-                _migrate_preserve_paths(old_dir, tmp_dir, preserve_paths)
-
+        preserve_paths = cfg.get("preserve_paths") or []
         try:
+            if old_ref is not None and preserve_paths:
+                _migrate_preserve_paths(old_dir, tmp_dir, preserve_paths)
             _safe_rename(tmp_dir, active_dir)
         except OSError as e:
-            preserve_paths = cfg.get("preserve_paths") or []
+            detail = f"Swap to active locked: {e}"
+            settings_recovered = True
             if preserve_paths and old_ref is not None and old_dir.exists():
                 for rel in preserve_paths:
                     moved_dest = tmp_dir / rel
@@ -901,16 +927,18 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                         try:
                             orig_src.parent.mkdir(parents=True, exist_ok=True)
                             shutil.move(str(moved_dest), str(orig_src))
-                        except Exception:
-                            pass
+                        except OSError as recovery:
+                            settings_recovered = False
+                            detail += f"; settings remain in {moved_dest}: {recovery}"
             if old_ref is not None and old_dir.exists() and not active_dir.exists():
                 try:
                     backups.restore(old_ref, rename=lambda s, d: _safe_rename(Path(s), Path(d)))
-                except (OSError, ValueError):
-                    pass
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+                except (OSError, ValueError, backups.BackupVerificationError) as recovery:
+                    detail += f"; backup recovery failed for {old_dir}: {recovery}"
+            if settings_recovered:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
             _add_deferred(sys_dir, name, kind)
-            return {"status": "in_use_retry_at_session_boundary", "detail": f"Swap to active locked: {e}"}
+            return {"status": "in_use_retry_at_session_boundary", "detail": detail}
 
         manifest = {
             "tool" if kind == "tool" else "runtime": name,
@@ -931,7 +959,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
         if old_ref is not None:
             backups.commit(old_ref)
 
-        return {"status": "success", "detail": "Installed successfully"}
+        return {"status": "success", "detail": f"Installed successfully. {backup_warning}" if backup_warning else "Installed successfully"}
 
     except Exception as e:
         shutil.rmtree(tmp_dir, ignore_errors=True)
