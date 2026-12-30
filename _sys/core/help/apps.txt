@@ -5,7 +5,8 @@ Usage: engram apps [--update]
        engram apps enable-packs --offline
        engram apps recover resume | rollback
        engram apps list [--category NAME] [--json]
-       engram apps inventory [--root DIR ...] [--json] [--write-report FILE]
+       engram apps inventory [--root DIR ...] [--json | --details]
+                             [--write-report FILE]
        engram apps why ID
        engram apps review-portakit FILE [--json]
        engram apps verify-model ROLE --overlay STACK --from MODELS [--json]
@@ -76,6 +77,7 @@ Options:
   --save-profile FILE  Save selection only to a new file (default none).
   --write-plan FILE  Export to a new file (default stdout only).
   --root DIR         Inventory an installation (repeat, default current root).
+  --details          Show components, evidence and limits (default summary).
   --write-report FILE  Save inventory to a new file (default stdout only).
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).

@@ -254,9 +254,9 @@ def _ordinary_directory(path):
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _verify_owner(root, owner, row):
+def _verify_owner(root, owner, row, *, read=read_metadata):
     slot = row["slot_rel"]
-    receipt = read_metadata(root, slot + "/state/ownership.json", 4096)
+    receipt = read(root, slot + "/state/ownership.json", 4096)
     _require(sha256(receipt).hexdigest() == row["ownership_receipt_sha256"]
              and decode_metadata(receipt) == {"installation_id": owner, "package_id": row["package_id"],
                                               "slot_rel": slot}, "ownership receipt differs")

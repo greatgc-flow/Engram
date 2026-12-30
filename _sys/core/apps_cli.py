@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from core import apps_catalog, apps_plan, apps_store, cli_help
@@ -51,7 +52,7 @@ def _parser():
     mode = p.add_mutually_exclusive_group()
     for opt in ("update", "rollback", "remove"):
         mode.add_argument("--" + opt, action="store_true")
-    for opt in ("json", "offline", "portable-only"):
+    for opt in ("json", "details", "offline", "portable-only"):
         p.add_argument("--" + opt, action="store_true")
     for opt in (
         "category",
@@ -64,6 +65,79 @@ def _parser():
     ):
         p.add_argument("--" + opt)
     return p
+
+
+INVENTORY_TEXT_CONTROLS = {code: f"\\x{code:02x}" for code in (*range(32), *range(127, 160))}
+
+
+def _environment_line(row):
+    count = f"{row['package_count']} packages"
+    if row["unconfirmed_package_count"]:
+        count += f", {row['unconfirmed_package_count']} unconfirmed"
+    if "future takeover" in row["actions"]:
+        action = "Future takeover"
+    elif "existing owner" in row["actions"]:
+        action = "Retain"
+    else:
+        action = "Held · inspect" if row["candidate"] else "Inspect"
+    return (f"  {row['path']} | {row['manager']} {row['role']} | {count} | "
+            f"{row['owner']} | {action} | {row['reason']}")
+
+
+def _inventory_lines(report, details):
+    for install in report["installations"]:
+        yield f"{install['root']}  ({install['folders_scanned']} folders, {install['seconds']:.3f}s)"
+        rows = install["environments"]
+        candidates = [row for row in rows if row["candidate"]]
+        yield "Future takeover candidates"
+        yield from (_environment_line(row) for row in candidates)
+        if not candidates:
+            yield "  None observed"
+        candidate_paths = {row["path"] for row in candidates}
+        for row in install["components"]:
+            if (row["relationship"] == "top-level" and row["identity"] != "confirmed"
+                    and row["environment"]["path"] in candidate_paths):
+                yield f"  {row['path']} | Unconfirmed top-level package | {row['reason']}"
+        for known, heading in ((True, "Known owners"), (False, "Unknown owners")):
+            yield heading
+            for row in rows:
+                if not row["candidate"] and "size_bytes" not in row and (row["owner"] != "unknown") == known:
+                    yield _environment_line(row)
+            temp = install["temporary_storage"]
+            if known and temp["environment_count"]:
+                yield (f"  Engram temp and cache | {temp['environment_count']} environments | "
+                       f"{temp['size_bytes']:,} bytes observed | Engram storage | Retain")
+        packages = sum(row["package_count"] for row in rows)
+        unconfirmed = sum(row["unconfirmed_package_count"] for row in rows)
+        yield (f"Totals | {len(rows)} environments | {packages} confirmed packages | "
+               f"{unconfirmed} unconfirmed package candidates | {len(install['components'])} component rows")
+        limits = Counter(row["reason"] for row in install["limits"])
+        yield f"Coverage limits | {sum(limits.values())}"
+        for reason, count in sorted(limits.items()):
+            yield f"  {count} {reason}"
+        if not details:
+            yield "Use --details for component membership and individual coverage limits, or --json for all records."
+            continue
+        yield "Environment evidence"
+        for row in rows:
+            if "size_bytes" in row:
+                yield _environment_line(row)
+            yield f"  {row['path']} ({row['manager']}) | {', '.join(row['evidence'])}"
+        yield "Components"
+        for row in install["components"]:
+            version = f" {row['version']}" if row["version"] else ""
+            env = row["environment"]
+            membership = f" | Environment: {env['path']} ({env['manager']})" if env else ""
+            yield (f"  {row['path']} | {row['role']} | {row['name']}{version} | {row['owner']} | "
+                   f"{', '.join(row['actions'])} | {row['reason']} | [{', '.join(row['evidence'])}]{membership}")
+        yield "Individual coverage limits"
+        for row in install["limits"]:
+            yield f"  {row['path']} | {row['reason']}"
+
+
+def _inventory_text_lines(report, *, details=False):
+    for line in _inventory_lines(report, details):
+        yield line.translate(INVENTORY_TEXT_CONTROLS)
 
 
 def _alternatives(c, key):
@@ -347,15 +421,15 @@ def _main(root, args):
         return _run_program(root, args, parser)
     a = parser.parse_args(args)
     if a.action == "inventory":
-        from core import apps_environments
+        from core.apps_inventory_scan import plain_absolute
 
-        allowed = {"action", "inventory_roots", "write_report", "json"}
+        allowed = {"action", "inventory_roots", "write_report", "json", "details"}
         if any(value for key, value in vars(a).items() if key not in allowed):
-            parser.error("Use inventory [--root DIR] [--json] [--write-report FILE]")
+            parser.error("Use inventory [--root DIR] [--json | --details] [--write-report FILE]")
         report = apps_store.observe(root, inventory_roots=a.inventory_roots or [root.parent])
-        lines = apps_environments.text_lines(report)
+        lines = _inventory_text_lines(report, details=a.details)
         if a.write_report:
-            path = apps_environments.plain_absolute(a.write_report)
+            path = plain_absolute(a.write_report)
             with path.open("x", encoding="utf-8", newline="\n") as output:
                 if a.json:
                     json.dump(report, output, ensure_ascii=True, indent=2)
@@ -369,8 +443,8 @@ def _main(root, args):
             for line in lines:
                 print(line)
         return 0
-    if a.inventory_roots or a.write_report:
-        parser.error("--root and --write-report require inventory")
+    if a.inventory_roots or a.write_report or a.details:
+        parser.error("--root, --write-report and --details require inventory")
     if a.action == "enable-packs":
         if args != ["enable-packs", "--offline"]:
             parser.error("Use engram apps enable-packs --offline")

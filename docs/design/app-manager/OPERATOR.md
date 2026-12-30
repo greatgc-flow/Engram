@@ -6,7 +6,11 @@ The screens below describe the target. See [the current pilot](README.md#try-the
 
 Run `engram apps inventory` for the current installation. To compare two installations and save a private JSON report to a new file in an existing folder, run `engram apps inventory --root ExampleA --root ExampleB --json --write-report components.json`.
 
-Review the environment table for package counts and each component's evidence, owner, and available actions. Check coverage limits before relying on a candidate. The scan skips linked targets and private folders, and leaves package-manager storage, recovery copies, and provisioner npm peers with their owners. Inventory runs offline and performs no installs or updates.
+The summary starts with future takeover candidates, holds, and unconfirmed top-level packages excluded from consideration. It groups the other environments by known and unknown owners, then shows package totals and scan limits. A matching npm peer stays with its recorded owner when its installed version changes. Use `--details` for component membership, evidence, and individual limits. Engram's temp and cache environments appear as one line with their count and observed size, and `--json` lists each environment.
+
+Run inventory from your own Engram installation in the normal case. The offline scan skips links and private folders, imports or starts nothing from another inspected root, assumes paths stay stable during the scan, and writes only an explicitly requested report.
+
+The [filesystem scan](../../../_sys/core/apps_inventory_scan.py) supplies observed paths and bounded reads. The [environment inventory](../../../_sys/core/apps_environments.py) uses package-root evidence, interpreter records, and owner records to assess candidates.
 
 ## First-move decisions
 

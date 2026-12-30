@@ -183,8 +183,40 @@ def _extract(zip_path: Path, dest: Path) -> None:
     print(f"  [OK] Extracted to {dest.name}")
 
 
-def _load_tool_catalog(sys_dir: Path) -> dict:
-    return load_json_with_fallback(resolve_declared_config(sys_dir, TOOL_CATALOG_FILENAME))
+def _load_tool_catalog(sys_dir: Path, *, read=None) -> dict:
+    if read is None:
+        return load_json_with_fallback(resolve_declared_config(sys_dir, TOOL_CATALOG_FILENAME))
+    live = sys_dir / TOOL_CATALOG_FILENAME
+    try:
+        return read(live)
+    except FileNotFoundError:
+        return read(sys_dir / "defaults" / live.name)
+
+
+def npm_peer_package(entry: dict) -> str | None:
+    if entry.get("install", {}).get("mechanism") == "npm_peer":
+        return entry.get("source", {}).get("discovery_id")
+    return None
+
+
+def read_install_receipt(path: Path, *, read=None) -> dict:
+    receipt = json.loads(path.read_text(encoding="utf-8")) if read is None else read(path)
+    if not isinstance(receipt, dict):
+        raise ValueError("Malformed install receipt")
+    return receipt
+
+
+def install_receipt_status(receipt: dict, name: str, *, kind="tool", package=None) -> str:
+    identity = receipt.get(kind)
+    declared = receipt.get("declared_version")
+    if not isinstance(identity, str) or not identity or not isinstance(declared, str) or not declared.strip():
+        return "malformed"
+    if package is not None and (not isinstance(receipt.get("url"), str)
+                                or not re.fullmatch(r"[vV]?[0-9][0-9A-Za-z.+!_~-]{0,89}", declared)):
+        return "malformed"
+    if identity != name or (package is not None and receipt["url"] != f"npm:{package}"):
+        return "conflicting"
+    return "valid"
 
 
 def _check_python_version(V: dict) -> None:
@@ -906,8 +938,8 @@ def _already_current(dest_dir: Path, manifest_path: Path, cfg: dict, declared_ve
     if not manifest_path.exists():
         return False
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        manifest = read_install_receipt(manifest_path)
+    except (OSError, ValueError):
         return False
     if manifest.get("declared_version") != declared_version:
         return False
@@ -1211,7 +1243,7 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         return _install_atomic(tool_id, tool_cfg, manifest_path, tools_dir, sys_dir, force=force)
 
     if mechanism == "npm_peer":
-        pkg = source.get("discovery_id")
+        pkg = npm_peer_package(tool_entry)
         if not pkg:
             return {"status": "error", "detail": f"Tool {tool_id!r} has mechanism=npm_peer but no discovery_id in source"}
 
@@ -1235,13 +1267,13 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         is_update = manifest_path.exists()
         if is_update:
             try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest = read_install_receipt(manifest_path)
                 old_version = manifest.get("declared_version")
                 if (not force and old_version == declared_version
                         and manifest.get("source_config_hash") == _canon_hash(tool_entry)
                         and peer_cmd.exists()):
                     return {"status": "already_current", "detail": "Version matches manifest"}
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 pass
 
             if not force and _is_peer_leased(sys_dir, tool_id):

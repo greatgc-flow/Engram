@@ -37,7 +37,11 @@ def _unique(pairs):
 
 
 def read(path):
-    return json.loads(Path(path).read_text("utf-8-sig"), object_pairs_hook=_unique)
+    return decode(Path(path).read_text("utf-8-sig"))
+
+
+def decode(text):
+    return json.loads(text, object_pairs_hook=_unique)
 
 
 def normalize(records):
