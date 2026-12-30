@@ -38,7 +38,8 @@ def test_update_retains_existing_exact_app_and_old_build(existing, monkeypatch):
     doc = python_registry.inventory(root)["registry"]
     assert doc["revision"] == 2 and doc["builds"]["build-a"]["state"] == "RETAINED"
     assert doc["bindings"] == old["bindings"] and doc["environments"] == old["environments"]
-    assert doc["builds"][doc["series"]["3.14"]["active_build"]]["version"] == "3.14.10"
+    expected, = [a.version for a in python_install.offline_artifacts() if a.version.startswith("3.14.")]
+    assert doc["builds"][doc["series"]["3.14"]["active_build"]]["version"] == expected
     again = python_install.plan_update(root, [], True, cache)
     assert not again.staged
     assert python_install.apply(root, again)["revision"] == 2

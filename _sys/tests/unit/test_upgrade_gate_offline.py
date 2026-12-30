@@ -11,6 +11,7 @@ Covers EN-GAP-P1-003 STEP 1 of 2:
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import subprocess
@@ -604,3 +605,378 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+
+def test_unexpected_rollback_reports_only_safe_diagnostics(tmp_path, monkeypatch):
+    journal = tmp_path / "_sys/data/temp/core-update/1.0.1/journal.json"
+
+    def run(*args, **kwargs):
+        journal.parent.mkdir(parents=True)
+        journal.write_text(json.dumps({"status": "FAILED_ROLLED_BACK", "failure_phase": "replace",
+                                       "failure_code": -2147024864, "reason": "private path"}))
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError) as failure:
+        upgrade_harness.public_update(tmp_path, tmp_path, tmp_path, {}, "1.0.1", "COMPLETED")
+    assert "phase=replace code=-2147024864" in str(failure.value)
+    assert "private path" not in str(failure.value)
+
+
+_ROLLBACK_HELPER = "_sys/core/core_update_helper.ps1"
+_EXACT_TREE_FAULT = r"""
+param($Helper, $PlanPath)
+$global:fixturePlan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
+function Copy-Item {
+    param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
+    if ($LiteralPath) {
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force -Recurse:$Recurse
+    } else {
+        Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse
+    }
+    if ([string]$Path -eq (Join-Path $global:fixturePlan.staged_dir '*')) {
+        $created = Join-Path $global:fixturePlan.target_dir '_sys\core\fixture-new\entry.txt'
+        if (Test-Path -LiteralPath $created -PathType Leaf) {
+            Set-Content -LiteralPath ($PlanPath + '.fault') 'candidate file copied'
+            throw 'injected replacement failure'
+        }
+    }
+}
+& $Helper -PlanPath $PlanPath
+exit $LASTEXITCODE
+"""
+
+
+def _rollback_snapshot(root, update_scratch):
+    return {
+        path.relative_to(root).as_posix(): None if path.is_dir() else path.read_bytes()
+        for path in root.rglob("*")
+        if not path.is_relative_to(update_scratch)
+    }
+
+
+@pytest.mark.skipif(os.name != "nt", reason="native PowerShell helper")
+@pytest.mark.parametrize("source", ["released", "checkout"], ids=["released-helper", "checkout-helper"])
+def test_rollback_restores_directory_names_and_file_bytes(tmp_path, source):
+    tags = subprocess.check_output(
+        ["git", "tag", "--list", "v[0-9]*", "--sort=-version:refname"],
+        cwd=_SYS_DIR.parent, text=True, timeout=10,
+    ).splitlines()
+    tag = next(tag for tag in tags if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag))
+    version = tag.removeprefix("v")
+    major, minor, patch = map(int, version.split("."))
+    next_version = f"{major}.{minor}.{patch + 1}"
+    target = tmp_path / "installed"
+    sys_dir = target / "_sys"
+    core = sys_dir / "core"
+    core.mkdir(parents=True)
+    (core / "version.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+    (sys_dir / "env.json").write_bytes(b'{"env_vars":{"FIXTURE_LABEL":"custom"}}')
+    (target / "Engram.exe").write_bytes(b"installed wrapper fixture")
+    (target / "shell.cmd").write_bytes(b"@echo retained")
+    (core / "fixture-existing").mkdir()
+    update_scratch = sys_dir / "data/temp/core-update" / next_version
+    staged = update_scratch / "staged"
+    new_dir = staged / "_sys/core/fixture-new"
+    new_dir.mkdir(parents=True)
+    (new_dir / "entry.txt").write_bytes(b"candidate-only bytes")
+    (new_dir / "nested-empty" / "deeper").mkdir(parents=True)
+    (new_dir.parent / "fixture-existing" / "new-empty").mkdir(parents=True)
+    (new_dir.parent / "version.json").write_text(
+        json.dumps({"version": next_version}), encoding="utf-8"
+    )
+    (staged / "_sys/env.json").write_bytes(b'{"env_vars":{}}')
+    (staged / "Engram.exe").write_bytes(b"candidate wrapper fixture")
+
+    helper = update_scratch / "helper.ps1"
+    if source == "released":
+        helper.write_bytes(subprocess.check_output(
+            ["git", "show", f"{tag}:{_ROLLBACK_HELPER}"], cwd=_SYS_DIR.parent, timeout=10
+        ))
+    else:
+        helper.write_bytes((_SYS_DIR.parent / _ROLLBACK_HELPER).read_bytes())
+    fault = update_scratch / "fault.ps1"
+    fault.write_text(_EXACT_TREE_FAULT, encoding="utf-8")
+    plan = update_scratch / "plan.json"
+    journal = update_scratch / "journal.json"
+    plan.write_text(json.dumps({
+        "target_dir": str(target),
+        "staged_dir": str(staged),
+        "backup_dir": str(update_scratch / "backup"),
+        "journal_path": str(journal),
+        "current_version": version,
+        "target_version": next_version,
+        "sys_dir_name": "_sys",
+        "skip_process_wait": True,
+    }), encoding="utf-8")
+    before = _rollback_snapshot(target, update_scratch)
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", str(fault), "-Helper", str(helper), "-PlanPath", str(plan)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 1, result.stderr
+    assert plan.with_suffix(".json.fault").is_file(), result.stderr
+    result_journal = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert result_journal["status"] == "FAILED_ROLLED_BACK"
+    after = _rollback_snapshot(target, update_scratch)
+    assert {key: value for key, value in after.items() if value is not None} == {
+        key: value for key, value in before.items() if value is not None
+    }
+    staged_dirs = {path.relative_to(staged).as_posix() for path in staged.rglob("*")
+                   if path.is_dir()}
+    expected_leftovers = staged_dirs - before.keys() if source == "released" else set()
+    assert before.keys() <= after.keys()
+    assert after.keys() - before.keys() == expected_leftovers
+    for name in expected_leftovers:
+        assert not any(path.is_file() for path in (target / name).rglob("*"))
+    if source == "checkout":
+        assert {Path(p).as_posix() for p in result_journal["created_directories"]} == staged_dirs - before.keys()
+
+
+def test_continuity_workflow_selects_equal_stable_release():
+    workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    selector = re.search(
+        r"(?ms)^      - name: Select and download the latest published stable portable baseline\n(.*?)(?=^      - |\Z)",
+        workflow,
+    ).group(1)
+    assert re.search(r"(?m)^        id: continuity-baseline$", selector)
+    assert "releases?per_page=100" in selector
+    assert "--paginate" in selector
+    assert "select-baseline" in selector
+    assert "sameVersionTag" not in selector
+
+    release = {"tag_name": "v7.2.3", "draft": False, "prerelease": False,
+               "published_at": "2026-01-03T00:00:00Z"}
+    assert upgrade_harness.select_baseline([
+        [dict(release, tag_name="v8.0.0", draft=True),
+         dict(release, tag_name="v7.3.0", prerelease=True)],
+        [dict(release, tag_name="v7.2.2", published_at="2026-01-02T00:00:00Z"), release],
+    ], checkout_version="7.2.3") == release
+
+
+def test_continuity_workflow_baseline_requires_gate_success():
+    workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    selector = re.search(
+        r"(?ms)^      - name: Select and download the latest published stable portable baseline\n(.*?)(?=^      - |\Z)",
+        workflow,
+    ).group(1)
+    receipt = re.search(
+        r"(?ms)^      - name: Ensure continuity receipt on failure\n(.*?)(?=^      - |\Z)",
+        workflow,
+    ).group(1)
+    assert re.search(r"(?m)^        if: \$\{\{ success\(\) && github\.ref_type != 'tag' \}\}$", selector)
+    assert re.search(r"(?m)^        if: always\(\) && github\.ref_type != 'tag'$", receipt)
+
+
+def test_continuity_baseline_ignores_noncanonical_tags():
+    release = {"tag_name": "v0.2.3", "draft": False, "prerelease": False,
+               "published_at": "2026-01-03T00:00:00Z"}
+    invalid = dict(release, tag_name="v00.02.03", published_at="2026-01-04T00:00:00Z")
+    assert upgrade_harness.select_baseline([[release, invalid]], "0.2.3") == release
+
+
+@pytest.mark.parametrize("assets", [[], [{"name": "Engram-v7.2.3-portable-x64.zip"}] * 2],
+                         ids=["missing", "duplicate"])
+def test_continuity_baseline_requires_one_portable_asset(tmp_path, assets):
+    pages = tmp_path / "releases.json"
+    pages.write_text(json.dumps([[
+        {"tag_name": "v7.2.3", "draft": False, "prerelease": False,
+         "published_at": "2026-01-03T00:00:00Z", "assets": assets}
+    ]]), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"expected one published portable asset Engram-v7\.2\.3-portable-x64\.zip"):
+        upgrade_harness.main(["select-baseline", str(pages)])
+
+
+@pytest.fixture
+def continuity_guest(tmp_path, monkeypatch):
+    kit = tmp_path / "kit"
+    media = kit / "media"
+    managed = media / "managed-python"
+    managed.mkdir(parents=True)
+    archive = managed / "python-fixture.tar.gz"
+    archive.write_bytes(b"reviewed managed Python")
+    engine = media / "engine.zip"
+    releases = media / "releases.zip"
+    baseline = kit / "baseline.zip"
+    candidate = kit / "candidate.zip"
+    with zipfile.ZipFile(engine, "w") as bundle:
+        bundle.writestr("python399._pth", "#import site")
+    with zipfile.ZipFile(releases, "w") as bundle:
+        bundle.writestr("contentflow-v7.2.3/contentflow-7.2.3.zip", "Lite media")
+    with zipfile.ZipFile(baseline, "w") as bundle:
+        bundle.writestr("_sys/env.json", b"baseline")
+        bundle.writestr("_sys/runtimes.json", json.dumps({
+            "runtimes": {"python": {"sha256": upgrade_harness.digest_file(engine)}}
+        }))
+        for filename in ("version_resolver.py", "provisioner.py", "core_update_helper.ps1"):
+            bundle.writestr(f"_sys/core/{filename}", "ENGRAM_UPDATE_CANDIDATE_SHA256")
+    payload = {"_sys/env.json": b"candidate", "_sys/new/payload.txt": b"new payload"}
+    with zipfile.ZipFile(candidate, "w") as bundle:
+        for filename, content in payload.items():
+            bundle.writestr(filename, content)
+    (kit / "inputs.json").write_text(json.dumps({
+        "baseline_version": "7.2.3", "baseline_sha256": upgrade_harness.digest_file(baseline),
+        "candidate_version": "7.2.4", "candidate_zip": candidate.name,
+        "candidate_sha256": upgrade_harness.digest_file(candidate),
+        "pack_media_sha256": upgrade_harness.digest_file(releases),
+        "managed_python_sha256s": {archive.name: upgrade_harness.digest_file(archive).upper()},
+    }), encoding="utf-8")
+
+    pack = {"package": "contentflow", "profile": "lite", "version": "7.2.3",
+            "installed_version": "7.2.3", "state": "installed"}
+    monkeypatch.setattr(upgrade_harness, "verify_portable_zip", lambda *args, **kwargs: {
+        name: hashlib.sha256(content).hexdigest() for name, content in payload.items()
+    } if kwargs.get("manifest") else {})
+    monkeypatch.setattr(upgrade_harness, "disconnected_check", lambda *args: None)
+    monkeypatch.setattr(upgrade_harness, "seed_continuity_root", lambda *args, **kwargs: None)
+    monkeypatch.setattr(upgrade_harness, "installed_command", lambda *args: json.dumps([pack]))
+    monkeypatch.setattr(upgrade_harness, "require_idle_install", lambda *args: None)
+    monkeypatch.setattr(upgrade_harness, "launcher_probe", lambda *args, **kwargs: {})
+    monkeypatch.setattr(upgrade_harness, "verify_env_backup", lambda *args: {})
+    monkeypatch.setattr(upgrade_harness, "continuity_smoke", lambda *args: None)
+    return kit, archive, payload
+
+
+@pytest.mark.parametrize("extra", ["unexpected.txt", "unexpected-directory", None],
+                         ids=["file", "directory", "expected-only"])
+def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, continuity_guest, extra):
+    kit, _, payload = continuity_guest
+
+    def update(root, sys_dir, fault, env, version, expected, *, continuity):
+        scratch = sys_dir / "data/temp/core-update" / version
+        if expected == "FAILED_ROLLED_BACK":
+            handoff = upgrade_harness.tree_inventory(root)
+            for parent in scratch.relative_to(root).parents:
+                if parent != Path("."):
+                    handoff[parent.as_posix()] = None
+            fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
+            (scratch / "staged").mkdir(parents=True)
+            return
+        scratch.mkdir(parents=True)
+        (scratch / "plan.json").touch()
+        for path, content in payload.items():
+            dest = root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+        if extra == "unexpected.txt":
+            (root / extra).touch()
+        elif extra:
+            (root / extra).mkdir()
+
+    monkeypatch.setattr(upgrade_harness, "public_update", update)
+    out = tmp_path / "receipt.json"
+    result = upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)])
+    receipt = json.loads(out.read_bytes())
+    if extra:
+        assert result == 1, receipt
+        assert receipt["status"] == "HOLD"
+        assert receipt["customised"]["unexpected_paths"] == [extra]
+        assert extra in receipt["error"]
+    else:
+        assert result == 0, receipt
+        assert receipt["status"] == "PASS"
+
+
+def test_continuity_verifies_managed_python_before_provisioning(tmp_path, monkeypatch, continuity_guest):
+    kit, archive, _ = continuity_guest
+    archive.write_bytes(b"tampered managed Python")
+
+    def extract(package, destination):
+        pytest.fail(f"provisioning started before managed Python was verified: {package.name}")
+
+    monkeypatch.setattr(upgrade_harness.provisioner, "_extract", extract)
+    out = tmp_path / "receipt.json"
+    assert upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)]) == 1
+    receipt = json.loads(out.read_bytes())
+    assert receipt["pack"] == "NOT_RUN"
+    assert receipt["error"] == f"reviewed managed Python digest mismatch inside guest: {archive.name}"
+
+
+@pytest.mark.parametrize("baseline,expected", [("7.2.3", "7.2.4"), ("7.3.8", "7.3.9")])
+def test_continuity_candidate_is_built_with_newer_embedded_version(tmp_path, baseline, expected):
+    build = tmp_path / "source"
+    core_dir = build / "_sys/core"
+    core_dir.mkdir(parents=True)
+    original = b'{"version":"7.2.3","fixture":true}'
+    (core_dir / "version.json").write_bytes(original)
+    (build / "Engram.exe").write_bytes(b"wrapper fixture")
+    original_checkout = (_SYS_DIR / "core/version.json").read_bytes()
+    package, version, digest = upgrade_harness.build_continuity_candidate(
+        build, tmp_path / "output", baseline
+    )
+    assert version == expected
+    assert hashlib.sha256(package.read_bytes()).hexdigest() == digest
+    assert upgrade_harness.verify_portable_zip(package, version, digest, manifest=True)
+    with zipfile.ZipFile(package) as archive:
+        assert json.loads(archive.read("_sys/core/version.json"))["fixture"] is True
+    assert (_SYS_DIR / "core/version.json").read_bytes() == original_checkout
+
+
+@pytest.mark.parametrize("custom", [True, False])
+def test_continuity_seed_and_receipt(tmp_path, custom):
+    root = tmp_path / "installed"
+    sys_dir = root / "_sys"
+    for filename in ("env.json", "defaults/runtimes.json", "defaults/tool-catalog.v1.json"):
+        dest = sys_dir / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_SYS_DIR / filename, dest)
+    stock_env = (sys_dir / "env.json").read_bytes()
+    upgrade_harness.seed_continuity_root(root, custom=custom)
+    seeded_env = (sys_dir / "env.json").read_bytes()
+    scripts = sorted(p.name for p in (sys_dir / "cli").glob("*.cmd"))
+    assert len(scripts) == (2 if custom else 1)
+    assert root.joinpath("shell.cmd").is_file() == custom
+    assert root.joinpath(".peerhub").is_dir()
+    assert root.joinpath(".engram/codex/sessions/fixture.jsonl").is_file()
+    assert (seeded_env != stock_env) == custom
+    assert json.loads((sys_dir / "tool-catalog.v1.json").read_bytes())["tools"][-1]["tool_id"] == "fixture-tool"
+    assert (sys_dir / "tool-catalog.v1.json.bak-fixture").read_bytes() == (
+        sys_dir / "tool-catalog.v1.json").read_bytes()
+    assert (sys_dir / "tools/fixture-tool/.install_manifest.json").is_file()
+    assert (sys_dir / "local.config.bat").is_file() == custom
+
+    scratch = sys_dir / "data/temp/core-update/7.2.4"
+    backup = scratch / "backup"
+    backup_env = backup / "_sys/env.json"
+    backup_env.parent.mkdir(parents=True)
+    backup_env.write_bytes(seeded_env)
+    journal = scratch / "journal.json"
+    journal.write_text('{"status":"COMPLETED"}', encoding="utf-8")
+    (scratch / "plan.json").write_text(json.dumps({
+        "backup_dir": str(backup), "journal_path": str(journal)
+    }), encoding="utf-8")
+    (sys_dir / "env.json").write_bytes(stock_env)
+    receipt = upgrade_harness.verify_env_backup(root, scratch, seeded_env, stock_env)
+    assert receipt == {
+        "backup_path": backup_env.relative_to(root).as_posix(),
+        "backup_bytes_equal": True,
+        "candidate_bytes_equal": True,
+        "journal_status": "COMPLETED",
+    }
+    backup_env.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="backup"):
+        upgrade_harness.verify_env_backup(root, scratch, seeded_env, stock_env)
+
+
+def test_continuity_rejects_mutated_seeded_user_file(tmp_path):
+    user_file = tmp_path / ".engram/codex/sessions/fixture.jsonl"
+    user_file.parent.mkdir(parents=True)
+    user_file.write_bytes(b"before")
+    before = upgrade_harness.tree_inventory(tmp_path)
+    user_file.write_bytes(b"after")
+    with pytest.raises(ValueError, match="fixture.jsonl"):
+        upgrade_harness.verify_rollback_tree(before, upgrade_harness.tree_inventory(tmp_path), set())
+
+
+def test_continuity_rollback_receipt_lists_only_expected_empty_directories(tmp_path):
+    before = upgrade_harness.tree_inventory(tmp_path)
+    (tmp_path / "candidate-only").mkdir()
+    assert upgrade_harness.verify_rollback_tree(
+        before, upgrade_harness.tree_inventory(tmp_path), {"candidate-only"}
+    ) == ["candidate-only"]
+    (tmp_path / "candidate-only/extra.txt").touch()
+    with pytest.raises(ValueError, match="extra.txt"):
+        upgrade_harness.verify_rollback_tree(
+            before, upgrade_harness.tree_inventory(tmp_path), {"candidate-only"}
+        )

@@ -162,7 +162,13 @@ def test_install_shim_and_reinstall(update_root, make_release, provision, tmp_pa
     monkeypatch.setattr(dispatcher, "base_dir", update_root.parent)
     monkeypatch.setattr(dispatcher, "_load_json", lambda path: json.loads(path.read_text(encoding="utf-8")))
     monkeypatch.setenv("ENGRAM_CALLER_CWD", str(tmp_path))
-    dispatcher.run_pipeline("pack", ["install", package, "--from", pack.source.name, "--yes"])
+    if package == "ai":
+        # T070. Installing the AI wheel never fetches the workflow pack or a model service.
+        monkeypatch.setattr(pack_artifact, "download_exact", lambda *a, **kw: pytest.fail("unexpected download"))
+        dispatcher.run_pipeline("pack", ["install", package, "--offline", "--from", pack.source.name, "--yes"])
+        assert not (update_root / "ContentFlow").exists()
+    else:
+        dispatcher.run_pipeline("pack", ["install", package, "--from", pack.source.name, "--yes"])
     assert provision == ["3.12.16"]
     registry = pack.registry.read_bytes()
     document = json.loads(registry)
@@ -524,6 +530,8 @@ def _assert_shim_version(shim, version, cwd):
     assert result.returncode == 0 and result.stdout.strip() == version, (result.stdout, result.stderr)
 
 
+# Initial install, interrupted build and retry each create a real Windows venv.
+@pytest.mark.timeout(120)
 def test_patch_builds_venv_before_publication_and_rolls_it_back(update_root, make_release, provision):
     old = make_release()
     assert _install(update_root, old)["exit_code"] == 0
@@ -546,6 +554,8 @@ def test_patch_builds_venv_before_publication_and_rolls_it_back(update_root, mak
     _assert_shim_version(new.shim, "1.2.4", update_root.parent)
 
 
+# Initial install, interrupted build and retry each create a real Windows venv.
+@pytest.mark.timeout(120)
 def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_release, provision):
     pack = make_release()
     assert _install(update_root, pack)["exit_code"] == 0
@@ -564,7 +574,13 @@ def test_restore_builds_venv_and_rollback_keeps_original(update_root, make_relea
     _assert_shim_version(pack.shim, "1.2.3", update_root.parent)
 
 
-@pytest.mark.parametrize("recovery", [None, "resume", "rollback"], ids=["move", "copy-resume", "copy-rollback"])
+# Moving and copying both build a real Windows pack venv before and after relocation.
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("recovery", [
+    pytest.param(None, id="move"),
+    pytest.param("resume", id="copy-resume"),
+    pytest.param("rollback", id="copy-rollback"),
+])
 def test_relocate_rebuilds_pack_venv_offline(update_root, make_release, provision, monkeypatch, recovery, capsys):
     pack = make_release()
     portable = update_root.parent
@@ -657,3 +673,19 @@ def test_relocate_rebuilds_pack_venv_offline(update_root, make_release, provisio
         assert (update_root / runtime_rel).read_bytes() == runtime
     else:
         assert copied_registry.read_bytes() == registry
+
+
+def test_T071_shipped_catalog_accepts_recovered_archives_offline(update_root, tmp_path, monkeypatch):
+    shutil.copytree(SYS / "defaults/packages", update_root / "defaults/packages")
+    shutil.copytree(SYS / "core/pack-verifier", update_root / "core/pack-verifier")
+    monkeypatch.setattr(pack_artifact, "download_exact", lambda *a, **kw: pytest.fail("unexpected download"))
+    catalog = pack_update_catalog.verify_shipped_catalog(update_root, now=datetime.now(timezone.utc))
+    with ZipFile(SYS.parent / "packs/recovery/releases.zip") as recovery:
+        for package in ("ai", "contentflow"):
+            release = pack_installed._release(update_root, catalog.candidates[package, "lite"])
+            name = f"{package}-{release.version}.zip"
+            source = tmp_path / name
+            source.write_bytes(recovery.read(f"{package}-v{release.version}/{name}"))
+            result = _run(update_root, "install", package, "--offline", "--verify-only", "--from", str(source))
+            assert result["exit_code"] == 0, result
+    assert not (update_root / "data/state/package-registry.json").exists()

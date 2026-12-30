@@ -48,7 +48,8 @@ def test_batch_publishes_only_selected_builds_once(root, tmp_path, monkeypatch):
     assert registry["revision"] == 1 and set(registry["series"]) == {"3.14", "3.13"}
     assert registry["default_binding"] == "legacy-default"
     assert python_install.apply(root, python_install.plan(root, ["3.14"], False, True, cache))["status"] == "success"
-    assert observed == ["3.14.10", "3.13.18"]
+    pins = {a.version.rsplit(".", 1)[0]: a.version for a in python_install.offline_artifacts()}
+    assert observed == [pins["3.14"], pins["3.13"]]
     assert python_registry.inventory(root)["revision"] == 1
 
 
@@ -119,3 +120,25 @@ def test_stale_plan_refuses_before_staging(root, tmp_path, monkeypatch):
     monkeypatch.setattr(python_install, "_stage", unexpected)
     assert python_install.apply(root, stale)["exit_code"] == 1
     assert not (root / "env").exists()
+
+
+def test_T099_offline_install_names_missing_archive_and_retry(root, tmp_path, capsys, monkeypatch):
+    from core import python_cli, python_install, python_provider
+
+    monkeypatch.setattr(python_install, "_download", lambda *args: pytest.fail("online fallback"))
+    cache = tmp_path / "offline media"
+    pin = next(item for item in python_install.offline_artifacts() if item.version.startswith("3.12."))
+    archive = python_provider.asset_name(pin)
+    before = set(root.rglob("*"))
+    args = ["install", "3.12", "--offline", "--cache-dir", str(cache), "--yes"]
+    result = python_cli.run({"sys_dir": root, "args": args})
+    out, err = capsys.readouterr()
+    assert result["exit_code"] == 1 and "MISSING_CACHE" in out
+    assert archive in err and "--cache-dir" in err and "--offline" in err
+    assert set(root.rglob("*")) == before and not cache.exists()
+    cache.mkdir()
+    (cache / archive).touch()
+    preview = python_cli.run({"sys_dir": root, "args": [*args, "--dry-run"]})
+    out, err = capsys.readouterr()
+    assert preview["exit_code"] == 0 and "READY" in out and not err
+    assert set(root.rglob("*")) == before

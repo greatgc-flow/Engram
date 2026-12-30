@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engram-ai-pack"
+version = "0.1.0"
+license = "MIT"
+description = "Local AI inference and provider qualification tools"
+requires-python = ">=3.12,<3.15"
+dependencies = []
+
+[project.scripts]
+engram-ai = "engram_ai.__main__:main"
+
+[tool.setuptools]
+packages = ["engram_ai"]

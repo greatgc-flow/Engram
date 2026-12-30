@@ -241,3 +241,27 @@ def test_hidden_invalid_target_logs_without_printing(launch_setup, monkeypatch, 
     assert capsys.readouterr() == ("", "")
     start_log, = log_dir.glob("start_*.log")
     assert "Path not found" in start_log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("choice", ["cmd", "app"])
+def test_default_startup_override(launch_setup, monkeypatch, choice):
+    ctx, vscode, _, launches = launch_setup
+    app = vscode.with_name("Other App.exe")
+    app.touch()
+    monkeypatch.setenv("ENGRAM_STARTUP", "cmd" if choice == "cmd" else str(app))
+    if choice == "cmd":
+        calls = []
+        def shell(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0)
+        monkeypatch.setattr(subprocess, "run", shell)
+        with pytest.raises(SystemExit) as result:
+            launcher.main(ctx)
+        assert result.value.code == 0 and calls == [["cmd.exe", "/d", "/k"]]
+        assert not launches
+    else:
+        launcher.main(ctx)
+        assert launches[0][0] == [str(app)]
+    ctx["args"] = [str(ctx["base_dir"])]
+    launcher.main(ctx)
+    assert launches[-1][0] == [str(vscode), "."]

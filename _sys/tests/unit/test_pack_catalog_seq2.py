@@ -73,7 +73,7 @@ def seq2(update_root, catalog_inputs, signing, tmp_path):
     ("expiry", "catalog has expired"),
     ("sequence", "catalog sequence is stale or invalid"),
 ])
-def test_seq2_rejects_bad_signature_expiry_or_sequence(update_root, catalog_inputs, seq2, fault, message):
+def test_seq2_rejects_bad_signature_expiry_or_sequence(update_root, catalog_inputs, seq2, fault, message, monkeypatch):
     defaults, _, write_catalog = catalog_inputs
     now, expiry, _, _, _ = seq2
     assert verify_shipped_catalog(update_root, now=now).sequence == 2
@@ -90,6 +90,21 @@ def test_seq2_rejects_bad_signature_expiry_or_sequence(update_root, catalog_inpu
         write_catalog(doc | {"sequence": 1}, policy=policy)
     with pytest.raises(ValueError, match=message):
         verify_shipped_catalog(update_root, now=now)
+
+    # T065. The public offline route must stop before provisioning or publishing.
+    from core import pack_cli, pack_install
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return now
+
+    monkeypatch.setattr(pack_install, "datetime", Clock)
+    for flag in ("--dry-run", "--yes"):
+        result = pack_cli.run({"sys_dir": update_root, "args": ["install", "contentflow", "--offline", flag]})
+        assert result["exit_code"] == 1 and message in result["detail"]
+        assert not (update_root / "data/state/package-registry.json").exists()
+        assert not (update_root / "ContentFlow").exists()
 
 
 def check_packaged_catalog_manifest_inventory(defaults, references):

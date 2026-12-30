@@ -1,0 +1,10 @@
+id,engram,portakit,same_digest,decision
+ripgrep,15.2.0,15.2.0,True,One payload after layout and probe verification
+bat,0.26.1,0.26.1,True,One payload after layout and probe verification
+fd,10.5.0,10.5.0,False,"GNU default, retain MSVC as separate variant"
+delta,0.20.1,0.20.1,True,One payload after layout and probe verification
+fzf,0.74.5,0.74.5,True,One payload after layout and probe verification
+jq,jq-1.8.2,1.7.1,False,"KEEP Engram default, preserve previous pin for import and user review"
+yq,4.54.1,4.54.1,False,"EXE default, retain ZIP and old executable alias"
+sd,1.1.0,1.1.0,True,One payload after layout and probe verification
+hyperfine,2.0.0,2.0.0,True,One payload after layout and probe verification

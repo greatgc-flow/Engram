@@ -202,6 +202,9 @@ def run(ctx):
         else:
             for row in result.get("plan", []):
                 print(f"{row['series']} {row.get('version', '')} {row['status']}")
+                if row["status"] == "MISSING_CACHE":
+                    print(f"Missing {row['asset']}. Copy the verified archive into the cache "
+                          "and retry with --offline --cache-dir PATH.", file=sys.stderr)
             if result.get("detail"):
                 print(result["detail"], file=sys.stderr)
         return {**result, "quiet": True}

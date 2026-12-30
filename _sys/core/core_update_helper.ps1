@@ -44,9 +44,27 @@ function Get-Sha256 {
 
 function Write-Journal {
     param([string]$Status, [string]$Reason)
-    $journal = @{ status = $Status; created_files = @($CreatedFiles) }
+    $journal = @{
+        status = $Status
+        created_files = @($CreatedFiles)
+        created_directories = @($CreatedDirectories)
+    }
     if ($Reason) { $journal.reason = $Reason }
-    $journal | ConvertTo-Json | Set-Content -Path $JournalPath -Encoding UTF8
+    if ($FailurePhase) {
+        $journal.failure_phase = $FailurePhase
+        $journal.failure_code = $FailureCode
+    }
+    $json = $journal | ConvertTo-Json
+    # A short-lived journal reader must not force a second file replacement.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            $json | Set-Content -LiteralPath $JournalPath -Encoding UTF8
+            return
+        } catch [System.IO.IOException] {
+            if ($attempt -ge 2) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
 }
 
 function ConvertTo-CoreVersion {
@@ -68,10 +86,22 @@ function Read-CoreVersion {
     }
 }
 
+function Get-TargetRelativePath {
+    param([string]$StagedPath)
+    $relative = $StagedPath.Substring($StagedDir.Length + 1)
+    if ($SysDirName -ne "_sys" -and
+        ($relative -eq "_sys" -or $relative -like "_sys\*" -or $relative -like "_sys/*")) {
+        return $SysDirName + $relative.Substring(4)
+    }
+    return $relative
+}
+
 $CreatedFiles = @()
+$CreatedDirectories = @()
 $OriginalHashes = @{}
 $BackedUpFiles = @()
 $ExeRenamed = $false
+$FailurePhase = $null
 
 # Recheck independently after the parent exits and before touching the live tree.
 try {
@@ -113,15 +143,19 @@ try {
 Write-Journal "IN_PROGRESS"
 
 try {
+    $Phase = 'backup'
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     
-    foreach ($File in $StagedFiles) {
-        $RelPath = $File.FullName.Substring($StagedDir.Length + 1)
-        if ($SysDirName -ne "_sys" -and ($RelPath -like "_sys\*" -or $RelPath -like "_sys/*")) {
-            $TargetRelPath = $SysDirName + $RelPath.Substring(4)
-        } else {
-            $TargetRelPath = $RelPath
+    $CreatedDirectories = @(
+        Get-ChildItem -LiteralPath $StagedDir -Recurse -Directory -Force | ForEach-Object {
+            $relative = Get-TargetRelativePath $_.FullName
+            if (-not (Test-Path -LiteralPath (Join-Path $TargetDir $relative))) {
+                $relative
+            }
         }
+    )
+    foreach ($File in $StagedFiles) {
+        $TargetRelPath = Get-TargetRelativePath $File.FullName
         $TargetPath = Join-Path $TargetDir $TargetRelPath
         if (Test-Path -LiteralPath $TargetPath -PathType Container) {
             throw "Candidate file conflicts with directory: $TargetRelPath"
@@ -140,13 +174,16 @@ try {
         }
     }
     
+    $Phase = 'inventory_journal'
     Write-Journal "IN_PROGRESS"
+    $Phase = 'launcher'
     $EngramExe = Join-Path $TargetDir "Engram.exe"
     if (Test-Path $EngramExe) {
         Rename-Item -Path $EngramExe -NewName "Engram.exe.old" -Force
         $ExeRenamed = $true
     }
     
+    $Phase = 'replace'
     if ($SysDirName -ne "_sys") {
         Get-ChildItem -Path $StagedDir | Where-Object { $_.Name -ne "_sys" } | ForEach-Object {
             if ($_.PSIsContainer) {
@@ -171,9 +208,17 @@ try {
         Copy-Item -Path "$StagedDir\*" -Destination $TargetDir -Recurse -Force
     }
     
+    $Phase = 'commit_journal'
     Write-Journal "COMPLETED"
 } catch {
-    Write-Journal "ROLLBACK_IN_PROGRESS"
+    $FailurePhase = $Phase
+    $FailureCode = $_.Exception.HResult
+    # Losing the progress marker must never prevent restoration of user files.
+    try {
+        Write-Journal "ROLLBACK_IN_PROGRESS"
+    } catch {
+        Write-Warning 'Could not record rollback progress. Continuing restoration.'
+    }
     try {
         foreach ($RelPath in $CreatedFiles) {
             $CreatedPath = Join-Path $TargetDir $RelPath
@@ -199,10 +244,20 @@ try {
                 throw "Rollback left candidate file: $RelPath"
             }
         }
-        Write-Journal "FAILED_ROLLED_BACK"
+        if ($Phase -in @('replace', 'commit_journal')) {
+            foreach ($RelPath in ($CreatedDirectories | Sort-Object { ($_ -split '[\\/]').Count } -Descending)) {
+                $CreatedPath = Join-Path $TargetDir $RelPath
+                if ((Test-Path -LiteralPath $CreatedPath -PathType Container) -and
+                    -not (Get-ChildItem -LiteralPath $CreatedPath -Force | Select-Object -First 1)) {
+                    [System.IO.Directory]::Delete($CreatedPath, $false)
+                }
+            }
+        }
+        $Outcome = 'FAILED_ROLLED_BACK'
     } catch {
-        Write-Journal "FAILED_ROLLBACK_FAILED"
+        $Outcome = 'FAILED_ROLLBACK_FAILED'
     }
+    Write-Journal $Outcome
     exit 1
 }
 exit 0

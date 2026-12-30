@@ -42,6 +42,11 @@ def tree_hash(root: Path, skip=(), marker: str | None = None) -> dict:
     return out
 
 
+@pytest.fixture(autouse=True)
+def reviewed_fixture_bootstrap(monkeypatch):
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(b"# fake").hexdigest())
+
+
 class World:
     """A fake install: interpreter 'python.exe' files hold their own version string."""
 
@@ -394,6 +399,8 @@ def add_editable(world):
     ("get_requires_for_build_editable: installing build dependencies failed", False, "editable build backend unavailable"),
     ("ResolutionImpossible: conflicting dependencies runtime-dep", False, "no compatible dependency set"),
     ("No matching distribution found for runtime-dep", True, "required artifacts unavailable offline"),
+    ("ERROR: Failed to build 'file:///private/project' when installing build dependencies",
+     True, "offline build dependencies unavailable. Check build-system.requires in pyproject.toml and the local wheelhouse"),
 ])
 def test_minor_restore_preflight_faults_do_not_mutate_managed_state(minor_world, capsys, output, offline, reason):
     w = minor_world
@@ -670,3 +677,106 @@ def test_swap_post_write_failure_stays_committed_and_retries_only_pending(patch_
     assert json.loads((w.sys / "runtimes.json").read_text())["runtimes"]["python"]["version"] == TARGET_PATCH
     assert env_manifest.read_manifest(w.sys).data["python"]["version"] == TARGET_PATCH
     assert env_ops.active_journal(w.sys) is None
+
+
+@pytest.mark.parametrize("mode", ["online", "offline", "bad-digest", "missing-module"])
+def test_patch_requires_bootstrap_before_swap(patch_world, monkeypatch, mode):
+    w = patch_world
+    before = w.snapshot()
+    script = w.sys / "data/setup-files/get-pip.py"
+    script.unlink()
+    data = b"# PyPA fixture"
+    monkeypatch.setattr(python_manager, "GET_PIP_SHA256", hashlib.sha256(data).hexdigest(), raising=False)
+    calls = []
+
+    def download(url, destination):
+        calls.append(url)
+        destination.write_bytes(b"truncated" if mode == "bad-digest" else data)
+
+    w.downloader = download
+    original = w.runner
+
+    def runner(argv, timeout):
+        if mode == "missing-module" and "import pip, virtualenv" in argv:
+            return 1, "No module named virtualenv"
+        return original(argv, timeout)
+
+    w.runner = runner
+    result = run(w, w.plan(offline=mode == "offline"))
+    assert calls == ([] if mode == "offline" else ["https://bootstrap.pypa.io/get-pip.py"])
+    if mode == "online":
+        assert result["status"] == "success"
+        assert script.read_bytes() == data
+        assert any("import pip, virtualenv" in argv for argv in w.calls)
+    else:
+        assert result["failed_step"] == "stage"
+        assert w.snapshot() == before
+        assert not any(r.get("name") == "swap" for r in env_ops.read_journal(w.sys))
+        if mode != "missing-module":
+            assert not script.exists()
+
+
+def test_patch_reports_holder_pid_without_local_path(patch_world):
+    w = patch_world
+    steps = python_manager.plan_python_update(
+        w.sys, w.target, url="https://example.invalid/p.zip", installed=w.installed,
+        holders=lambda _: [{"pid": 4352, "exe": "private-location/python.exe"}])
+    result = repair._cli_result(run(w, steps), mode="apply", sys_dir=w.sys)
+    assert "preflight" in result["detail"] and "4352" in result["detail"]
+    assert "private-location" not in str(result)
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_patch_preserves_unrecognized_bootstrap(patch_world, offline):
+    w = patch_world
+    script = w.sys / "data/setup-files/get-pip.py"
+    script.write_bytes(b"local override")
+    before = w.snapshot()
+    calls = []
+
+    def download(url, candidate):
+        calls.append(url)
+        candidate.write_bytes(b"# fake")
+
+    w.downloader = download
+    result = run(w, w.plan(offline=offline))
+    assert script.read_bytes() == b"local override"
+    if offline:
+        assert not calls and result["failed_step"] == "stage"
+        assert w.snapshot() == before
+        assert not any(r.get("name") == "swap" for r in env_ops.read_journal(w.sys))
+        assert "Bootstrap checksum mismatch" in repair._cli_result(result, mode="apply", sys_dir=w.sys)["detail"]
+    else:
+        assert result["status"] == "success"
+        assert calls == ["https://bootstrap.pypa.io/get-pip.py"]
+        temporary = next(Path(argv[1]) for argv in w.calls if "--no-warn-script-location" in argv)
+        assert temporary != script and not temporary.exists()
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_minor_update_uses_local_wheels_only_offline(minor_world, offline):
+    w = minor_world
+    wheels = w.sys / "data/cache/wheelhouse"
+    wheels.mkdir(parents=True)
+    add_editable(w)
+    assert run(w, w.plan(offline=offline))["phase"] == "COMMITTED"
+    installs = [args for args in w.calls if "install" in args or "--no-warn-script-location" in args]
+    assert any("--no-warn-script-location" in args for args in installs)
+    assert any("virtualenv" in args for args in installs)
+    assert any("--dry-run" in args for args in installs)
+    assert any("-e" in args and "--dry-run" not in args for args in installs)
+    for args in installs:
+        assert ("--no-index" in args) == offline
+        assert ("--find-links" in args) == offline
+        if offline:
+            assert args[args.index("--find-links") + 1] == str(wheels)
+
+
+def test_minor_rebuild_reports_missing_editable_without_exposing_source(minor_world, capsys):
+    w = minor_world
+    source = add_editable(w)
+    source.rename(w.root / "unavailable")
+    assert run(w, w.plan(offline=True))["phase"] == "COMMITTED"
+    report = capsys.readouterr().out
+    assert "Skipped 1 editable install" in report and "pip install -e" in report
+    assert str(source) not in report and "editable-project" not in report

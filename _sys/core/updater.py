@@ -91,6 +91,9 @@ def _env_update_args(args_list: list[str]) -> list[str]:
 def _parse_args(args: list[str]) -> argparse.Namespace:
     parser = cli_help.CliParser("update")
     parser.add_argument("--yes", "-y", action="store_true")
+    parser.add_argument("--sync", action="store_true")
+    parser.add_argument("--manual", action="store_true")
+    parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--refresh", "-r", action="store_true")
@@ -108,6 +111,9 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--json", action="store_true")
     parsed = parser.parse_args(args)
     only = check_tool_updates.normalize_only_list(parsed.only) or []
+    if parsed.sync and (not parsed.manual or len(only) != 1 or parsed.rollback
+                        or parsed.to_version is not None or parsed.latest or parsed.refresh):
+        parser.error("--sync requires --manual --only TOOL with no update target")
     if parsed.without_pack and only:
         parser.error("--without-pack applies to an unscoped update")
     if parsed.without_python_versions and only:
@@ -128,6 +134,12 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
         if parsed.json and (not parsed.only or not set(only) <= _ENV_COMPONENTS):
             parser.error("--json requires --only python, venv, packages or python-versions")
     return parsed
+
+
+def manual_scope(args):
+    from core.manual_update import TOOLS
+    names = check_tool_updates.normalize_only_list(args.only) or []
+    return args.manual or args.rollback or (args.to_version is not None and bool(set(names) & set(TOOLS)))
 
 
 def run(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -280,6 +292,9 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     normalized_only = check_tool_updates.normalize_only_list(getattr(args, "only", None))
     only_set = set(normalized_only) if normalized_only is not None else None
+    from core import manual_update
+    if manual_scope(args):
+        return manual_update.run(_SYS_DIR, args, normalized_only)
     if only_set == {_EXTRA_PYTHON}:
         from core import python_cli
         flags = ["update"]
@@ -435,6 +450,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             ai_clis_updates.append(update)
             
     repairs_needed = check_components(sys_dir).get("missing", [])
+    if only_set is None:
+        repairs_needed = [r for r in repairs_needed if r.split("/")[-1] not in manual_update.TOOLS]
     if only_set is not None:
         alias_map = {}
         for tool in catalog.get("tools", []):
@@ -571,7 +588,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         if not isinstance(tool, dict):
             continue
         tid = tool.get("tool_id")
-        if not tid:
+        if not tid or tid in manual_update.TOOLS:
             continue
         u_cfg = tool.get("update", {})
         if u_cfg.get("mechanism") == "self_update":
@@ -687,6 +704,9 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                     line.strip(), width=80, initial_indent="  ",
                     subsequent_indent="    "))
             print(line)
+        if any(n.get("reason") == "manual" and n.get("component") in manual_update.TOOLS
+               for n in not_checked):
+            print("  Check manual tools: engram update --manual --check")
 
     if has_actionable or python_commands or pack_changes or python_changes:
         print("\nNext steps:")
@@ -839,6 +859,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         deploy_ctx = dict(ctx)
         if only_set is not None:
             deploy_ctx["only"] = only_set
+        else:
+            deploy_ctx["exclude"] = manual_update.TOOLS
         deploy_result = provisioner.deploy(deploy_ctx)
         if deploy_result.get("status") == "error":
             print(f"Provisioner deploy error: {deploy_result.get('detail')}")

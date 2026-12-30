@@ -8,9 +8,9 @@
                 "claude",
                 "cc"
             ],
-            "version": "2.1.302",
+            "version": "2.1.358",
             "source": {
-                "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.302.tgz",
+                "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.358.tgz",
                 "archive_type": "npm_peer",
                 "discovery_provider": "manual",
                 "discovery_id": "@anthropic-ai/claude-code"
@@ -38,9 +38,9 @@
                 "codex",
                 "cx"
             ],
-            "version": "0.163.0",
+            "version": "0.180.0",
             "source": {
-                "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.163.0.tgz",
+                "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0.tgz",
                 "archive_type": "npm_peer",
                 "discovery_provider": "manual",
                 "discovery_id": "@openai/codex"
@@ -70,15 +70,15 @@
                 "ag",
                 "antigravity"
             ],
-            "version": "1.1.5",
+            "version": "1.6.4",
             "source": {
-                "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.1.5-5958982624477184/windows-x64/cli_windows_x64.exe",
+                "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/windows-x64/cli_windows_x64.exe",
                 "archive_type": "exe",
                 "discovery_provider": "manual"
             },
             "digest": {
                 "algorithm": "sha512",
-                "value": "200a3814bbc775ea9e479dd00cc2d7315f471c0cf31a46d376c6e7248d5803ded8c9bc92dde677afe25cce23143b5b4348495e5e908ad6efb5c3516d99843510"
+                "value": "23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c"
             },
             "install": {
                 "mechanism": "exe_tool",

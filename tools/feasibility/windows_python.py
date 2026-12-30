@@ -57,13 +57,13 @@ def check(condition, name):
         raise RuntimeError('runtime mismatch: ' + name)
 check(Path(sys.executable).samefile(env / 'Scripts' / 'python.exe'), 'executable')
 check(Path(sys.prefix).samefile(env) and Path(sys.base_prefix).samefile(base), 'prefixes')
-check(sys.version_info[:3] == (3, 14, 10) and sysconfig.get_platform() == 'win-amd64', 'version or platform')
+check(sys.version_info[:3] == (3, 14, 11) and sysconfig.get_platform() == 'win-amd64', 'version or platform')
 check(Path(_speedups.__file__).resolve().is_relative_to(env.resolve()), 'wheel location')
 with sqlite3.connect(':memory:') as db:
     check(db.execute('SELECT 17').fetchone() == (17,), 'SQLite query')
 check(bool(ssl.OPENSSL_VERSION) and ctypes.sizeof(ctypes.c_void_p) == 8, 'OpenSSL or pointer size')
 print(json.dumps({'python': sys.version.split()[0], 'abi': sys.implementation.cache_tag,
-                  'sqlite': sqlite3.sqlite_version, 'ssl': ssl.OPENSSL_VERSION, 'wheel': 'MarkupSafe 3.0.3'}))
+                  'sqlite': sqlite3.sqlite_version, 'ssl': ssl.OPENSSL_VERSION, 'wheel': 'MarkupSafe 3.0.4'}))
 """
 
 
@@ -138,7 +138,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="engram-wp0-") as temp:
         root = Path(temp)
         pin = lock["archive"]
-        artifact = Artifact("20261124", "3.14.10", pin["asset_id"], pin["sha256"], pin["size"])
+        artifact = Artifact("20261215", "3.14.11", pin["asset_id"], pin["sha256"], pin["size"])
         wheel = stage(args.wheel, lock["wheel"], root)
         if args.inventory_only or sys.platform != "win32":
             receipt = verify_cached(args.archive, artifact, artifact.identity())

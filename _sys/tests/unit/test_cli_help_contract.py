@@ -44,14 +44,16 @@ def _rows(index_text):
 
 
 def test_all_public_verbs_have_a_help_file():
-    assert set(VERBS) == {"python", "pack", "open", "update", "doctor", "isolation", "media", "menu", "tidy", "snapshots", "repair", "relocate",
+    assert set(VERBS) == {"apps", "python", "pack", "open", "update", "doctor", "isolation", "media", "menu", "tidy", "snapshots", "repair", "relocate",
                           "uninstall", "backup", "restore", "reset", "version"}
 
 
 def test_every_public_verb_in_engram_cmd_has_help_and_vice_versa():
     cmd = ENGRAM_CMD.read_text(encoding="utf-8")
     routed = set(re.findall(r'^if /i "%SUBCMD%"=="(\w+)" goto :cmd_\w+$', cmd, re.M)) | {"version"}
-    assert routed == set(VERBS)
+    assert routed == set(VERBS) | {"rollback"}
+    assert 'if /i "%SUBCMD%"=="rollback" set "_HELPVERB=update"' in cmd
+    assert "engram rollback --only codex" in _text("update")
 
 
 @pytest.mark.parametrize("verb", VERBS)

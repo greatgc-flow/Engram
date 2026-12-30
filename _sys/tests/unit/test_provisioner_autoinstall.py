@@ -1062,6 +1062,7 @@ class TestNpmPeerCanaryAndRetry:
         assert res["status"] == "success"
 
     def test_canary_direct_binary_claude_bypasses_cmd_exe(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         sys_dir, _ = self._base_setup(tmp_path, canary={"argv": ["claude.cmd", "--version"], "expect_regex": "2\\.1\\.206"})
         npm_global = sys_dir / "env" / "nodejs" / "npm-global"
         real_exe = npm_global / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
@@ -1091,6 +1092,7 @@ class TestNpmPeerCanaryAndRetry:
         assert recorded_canary["shell"] is False
 
     def test_canary_direct_binary_codex_bypasses_cmd_exe(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         catalog_entry = {
             "tool_id": "codex",
             "enabled": True,
@@ -1144,6 +1146,7 @@ class TestNpmPeerCanaryAndRetry:
         assert recorded_canary["shell"] is False
 
     def test_canary_direct_binary_fallback_when_underlying_missing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         sys_dir, _ = self._base_setup(tmp_path, canary={"argv": ["claude.cmd", "--version"], "expect_regex": "2\\.1\\.206"})
         npm_global = sys_dir / "env" / "nodejs" / "npm-global"
 
@@ -1169,7 +1172,8 @@ class TestNpmPeerCanaryAndRetry:
         assert recorded_canary["argv"] == ["claude.cmd", "--version"]
         assert recorded_canary["shell"] is True
 
-    def test_resolve_canary_direct_binary_unit(self, tmp_path):
+    def test_resolve_canary_direct_binary_unit(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "win32")
         target = tmp_path / "claude.cmd"
         target.write_text("@echo off\n", encoding="utf-8")
 
@@ -1531,3 +1535,86 @@ class TestShippedCanaryPatterns:
         import re
         tools = json.loads((SYS_DIR / "defaults" / "runtimes.json").read_text(encoding="utf-8"))["tools"]
         assert re.search(tools[name]["canary"]["expect_regex"], self.SAMPLES[name])
+
+
+def test_official_exiftool_archive_keeps_runtime_and_command(tmp_path, monkeypatch):
+    import hashlib
+    import shutil
+
+    cfg = json.loads((SYS_DIR / "defaults/runtimes.json").read_bytes())["tools"]["exiftool"]
+    archive = tmp_path / "vendor.zip"
+    prefix = f"exiftool-{cfg['version']}_64/"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(prefix + "exiftool(-k).exe", b"launcher")
+        z.writestr(prefix + "exiftool_files/perl.exe", b"runtime")
+    cfg["sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    system = _make_sys_dir(tmp_path, {"exiftool": cfg})
+    monkeypatch.setattr(pv, "_secure_download", lambda url, path: shutil.copyfile(archive, path))
+    monkeypatch.setattr(pv, "_run_canary", lambda folder, canary: (
+        (folder / canary["argv"][0]).is_file(), "fixture"))
+    result = pv.ensure_tool("exiftool", sys_dir=system)
+    assert result["status"] == "success", result
+    installed = system / "tools/exiftool"
+    assert (installed / "ExifTool.exe").read_bytes() == b"launcher"
+    assert (installed / "exiftool_files/perl.exe").read_bytes() == b"runtime"
+
+
+def test_exiftool_mirror_preserves_exact_https_asset():
+    from urllib.request import Request
+    from urllib.error import URLError
+
+    asset = "/project/exiftool/exiftool-13.70_64.zip"
+    request = Request("https://downloads.sourceforge.net" + asset)
+    handler = pv._SameHostRedirectHandler()
+    mirror = "https://example.dl.sourceforge.net" + asset
+    assert handler.redirect_request(request, None, 302, "", {}, mirror).full_url == mirror
+    for other in (mirror + ".exe", mirror.replace("https:", "http:"),
+                  mirror.replace(".dl.sourceforge.net", ".dl.sourceforge.net.invalid")):
+        with pytest.raises(URLError):
+            handler.redirect_request(request, None, 302, "", {}, other)
+
+
+@pytest.mark.parametrize("status,recovers", [(503, True), (503, False), (403, False)])
+def test_download_retries_one_transient_http_failure_before_writing(tmp_path, monkeypatch, status, recovers):
+    from io import BytesIO
+    from unittest.mock import Mock
+    from urllib.error import HTTPError
+
+    url = "https://downloads.sourceforge.net/project/exiftool/exiftool-13.70_64.zip"
+    target = tmp_path / "tool.zip"
+    target.write_bytes(b"previous")
+    response = BytesIO(b"verified later")
+    response.headers = {"Content-Length": "14"}
+    opener = Mock()
+    errors = [HTTPError(url, status, "unavailable", {}, None) for _ in range(2)]
+    opener.open.side_effect = [errors[0], response if recovers else errors[1]]
+    monkeypatch.setattr(pv.urllib.request, "build_opener", lambda handler: opener)
+    delays = []
+    monkeypatch.setattr(pv.time, "sleep", delays.append)
+    if recovers:
+        assert pv._secure_download(url, target) == {"bytes_written": 14, "expected_length": 14}
+        assert target.read_bytes() == b"verified later"
+    else:
+        with pytest.raises(HTTPError):
+            pv._secure_download(url, target)
+        assert target.read_bytes() == b"previous"
+    assert [call.args[0].full_url for call in opener.open.call_args_list] == [url] * (2 if status == 503 else 1)
+    assert len(delays) == (1 if status == 503 else 0)
+
+
+@pytest.mark.parametrize("reason,attempts", [(ConnectionResetError(10054, "reset"), 2),
+                                             ("redirect refused", 1)])
+def test_download_retry_distinguishes_reset_from_policy_failure(tmp_path, monkeypatch, reason, attempts):
+    from unittest.mock import Mock
+    from urllib.error import URLError
+
+    target = tmp_path / "sqlite.zip"
+    target.write_bytes(b"prior")
+    opener = Mock()
+    opener.open.side_effect = URLError(reason)
+    monkeypatch.setattr(pv.urllib.request, "build_opener", lambda handler: opener)
+    monkeypatch.setattr(pv.time, "sleep", lambda seconds: None)
+    with pytest.raises(URLError):
+        pv._secure_download("https://www.sqlite.org/2026/sqlite-tools-win-x64-3550000.zip", target)
+    assert opener.open.call_count == attempts
+    assert target.read_bytes() == b"prior"

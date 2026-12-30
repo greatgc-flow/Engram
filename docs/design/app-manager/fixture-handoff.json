@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "platform": "windows-x64",
+  "intent": {
+    "operation": "install",
+    "scope": "selection",
+    "target_refs": [],
+    "requested": [
+      "espeak-ng"
+    ],
+    "features": [],
+    "choices": [],
+    "offline": false,
+    "portable_only": false
+  },
+  "root_id": "fixture-root",
+  "host_binding": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+  "catalog_sha256": "652f55016243bf1b9f1bbea46d5749ef892dbe394e46de9d66ab1aacf0b4af57",
+  "facts_sha256": "0694aacb66d62e742a92e8d5f1e82bd9d2a8ca1be88744201fbe63d0f5007502",
+  "policy_sha256": "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812",
+  "actions": [
+    {
+      "id": "espeak-ng",
+      "owner": "handoff",
+      "route": "S",
+      "operation": "guide",
+      "needs": [],
+      "reason": "missing-trusted-digest",
+      "variant": "1.52.0-msi",
+      "release_ref": "8ee68d9a41108f07845315b9e66fc7394e57f771ab870546635a9f40058d59aa",
+      "download_bytes": 0,
+      "space_floor": 0,
+      "rollback": "none"
+    }
+  ],
+  "status": "MANUAL_REQUIRED"
+}

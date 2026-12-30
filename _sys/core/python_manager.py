@@ -7,14 +7,40 @@ import shutil
 import tempfile
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
 from core.baseline_packages import BASELINE_PACKAGES
+from core.bootstrap_pip import GET_PIP_SHA256
 from core import backups, env_manifest, env_ops, provisioner, venv_manager, venv_repair
 
 Runner = Callable[[list[str], float], tuple[int, str]]
 Downloader = Callable[[str, Path], None]
+
+
+@contextmanager
+def _verified_bootstrap(script: Path, offline: bool, downloader: Downloader):
+    """Keep nonempty operator files intact and run only the reviewed PyPA script."""
+    preserve = script.is_file() and script.stat().st_size > 0
+    if preserve and provisioner._hash_file(script, "sha256") == GET_PIP_SHA256:
+        yield script
+        return
+    if offline:
+        if preserve:
+            raise RuntimeError("Bootstrap checksum mismatch. Supply the reviewed get-pip.py before retrying offline.")
+        raise RuntimeError("Offline bootstrap missing. Restore get-pip.py in data/setup-files.")
+    with tempfile.TemporaryDirectory(dir=script.parent) as folder:
+        candidate = Path(folder) / script.name
+        try:
+            downloader("https://bootstrap.pypa.io/get-pip.py", candidate)
+            if provisioner._hash_file(candidate, "sha256") != GET_PIP_SHA256:
+                raise RuntimeError("Bootstrap checksum mismatch. Review the PyPA get-pip.py release.")
+            if not preserve:
+                candidate.replace(script)
+        except OSError as exc:
+            raise RuntimeError("Bootstrap download failed. Check access to bootstrap.pypa.io.") from exc
+        yield candidate if preserve else script
 
 
 def failure_reason(value) -> str:
@@ -98,8 +124,23 @@ def dependency_failure_reason(output: str) -> str:
     return failure_reason(f"{reason}: {detail}")
 
 
+def _pip_sources(offline: bool, wheelhouse: Path | None) -> list[str]:
+    if not offline:
+        return []
+    options = ["--no-index"]
+    if wheelhouse is not None and wheelhouse.is_dir():
+        options.extend(["--find-links", str(wheelhouse)])
+    return options
+
+
+_OFFLINE_BUILD_HINT = (
+    "offline build dependencies unavailable. Check build-system.requires in pyproject.toml "
+    "and the local wheelhouse"
+)
+
+
 def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
-                      offline=False, parent: Path | None = None) -> None:
+                      offline=False, parent: Path | None = None, wheelhouse: Path | None = None) -> None:
     """Resolve on the target interpreter, with isolated editable metadata builds.
 
     A fresh disposable venv prevents the old environment's backends or installed
@@ -125,8 +166,7 @@ def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
         constraints.write_text(plan["constraints_text"], encoding="utf-8")
         command = [str(probe_python), "-m", "pip", "install",
                    "--dry-run", "--ignore-installed", f"--constraint={constraints}"]
-        if offline:
-            command.append("--no-index")
+        command.extend(_pip_sources(offline, wheelhouse))
         command += baseline_install_specs(snapshot) + plan["t2"]
         for source in plan["t3"]:
             command += ["-e", source]
@@ -135,6 +175,8 @@ def preflight_restore(executable: Path, snapshot: dict, *, runner: Runner,
             lower = output.lower()
             if offline:
                 reason = "required artifacts unavailable offline"
+                if "when installing build dependencies" in lower:
+                    reason = _OFFLINE_BUILD_HINT
             elif any(token in lower for token in (
                     "backendunavailable", "cannot import", "build dependencies",
                     "get_requires_for_build_editable", "get_requires_for_build_wheel")):
@@ -305,6 +347,7 @@ def plan_python_update(
     had_venv: bool | None = None,
 ) -> list[env_ops.Step]:
     sys_dir = Path(sys_dir)
+    wheelhouse = sys_dir / "data/cache/wheelhouse"
     env_dir = sys_dir / "env"
     py_dir = env_dir / "python"
     new_dir = env_dir / "python.new"
@@ -518,7 +561,8 @@ def plan_python_update(
             raise RuntimeError(f"Low disk space: need {required}")
         busy = holders([py_dir, venv_dir])
         if busy:
-            raise RuntimeError(f"Holders active: {busy}")
+            pids = ", ".join(str(item["pid"]) for item in busy if str(item.get("pid", "")).isdigit())
+            raise RuntimeError(f"Holders active: PID {pids or 'unknown'}. Close these processes and retry.")
         ctx.data["classification"] = change
         ctx.data["python_update"] = {
             "target_version": target_version,
@@ -611,27 +655,30 @@ def plan_python_update(
 
         executable = staged_python / "python.exe"
         pip_script = sys_dir / "data" / "setup-files" / "get-pip.py"
-        if pip_script.exists():
-            bootstrap = [str(executable), str(pip_script), "--no-warn-script-location"]
-            if offline:
-                bootstrap.append("--no-index")
-            rc, output = runner(bootstrap, 60.0)
+        if refresh or rebuild or pip_script.exists():
+            with _verified_bootstrap(pip_script, offline, downloader) as verified:
+                bootstrap = [str(executable), str(verified), "--no-warn-script-location"]
+                bootstrap.extend(_pip_sources(offline, wheelhouse))
+                rc, output = runner(bootstrap, 60.0)
             if rc != 0:
                 raise RuntimeError(f"get-pip failed: {output}")
             command = [str(executable), "-m", "pip", "install"]
-            if offline:
-                command.append("--no-index")
+            command.extend(_pip_sources(offline, wheelhouse))
             rc, output = runner(command + ["virtualenv"], 60.0)
             if rc != 0:
                 raise RuntimeError(f"virtualenv install failed: {output}")
 
+        if refresh or rebuild:
+            rc, _ = runner([str(executable), "-c", "import pip, virtualenv"], 30.0)
+            if rc:
+                raise RuntimeError("Staged Python cannot import pip or virtualenv. Check bootstrap files.")
         check_version(executable, "Staged python")
         if prepare_only:
             snapshot = venv_manager.build_snapshot(
                 sys_dir, now=now(), python_version=installed
             )
             preflight_restore(executable, snapshot, runner=runner,
-                              offline=offline, parent=work)
+                              offline=offline, parent=work, wheelhouse=wheelhouse)
             ctx.data["preflight_snapshot"] = snapshot
             return
         write_text(ready, f"{target_version}\n")
@@ -647,8 +694,9 @@ def plan_python_update(
         try:
             action(ctx)
         except Exception as exc:
-            reason = ("required artifacts unavailable offline" if offline
-                      else failure_reason(exc))
+            reason = failure_reason(exc)
+            if offline and reason != _OFFLINE_BUILD_HINT:
+                reason = "required artifacts unavailable offline"
             message = (f"[Warning] Python minor update preflight failed: {reason}. "
                        "Managed Python and venv unchanged.")
             print(message)
@@ -817,8 +865,7 @@ def plan_python_update(
             command = [str(executable), "-m", "pip", "install"]
             constraints = destination(ctx, "freeze_backup") / backups.PAYLOAD / "constraints.txt"
             command.append(f"--constraint={constraints}")
-            if offline:
-                command.append("--no-index")
+            command.extend(_pip_sources(offline, wheelhouse))
             return runner(command + arguments, timeout)
 
         baseline = baseline_install_specs(snapshot)
@@ -852,6 +899,10 @@ def plan_python_update(
             if rc != 0:
                 raise RuntimeError(f"editable package restore failed: {output}")
         ctx.data["skipped_editable"] = plan["skipped_editable"]
+        if plan["skipped_editable"]:
+            count = len(plan["skipped_editable"])
+            print(f"[Warning] Skipped {count} editable install(s) with unavailable sources. "
+                  "Restore the source folders and run python -m pip install -e . in each project.")
 
     def do_regenerate(ctx):
         result = venv_repair.regenerate_console_scripts(venv_dir, runner=runner)

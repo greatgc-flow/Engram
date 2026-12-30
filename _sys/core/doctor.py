@@ -220,7 +220,7 @@ def check_components(sys_dir: Path) -> dict:
         tool_entry = next((t for t in catalog.get("tools", []) if isinstance(t, dict) and t.get("tool_id") == tid), None)
         decl_ver = tool_entry.get("version") if tool_entry else None
         if decl_ver and obs_ver != decl_ver:
-            obs_notes.append(f"{tid}: active {obs_ver}")
+            obs_notes.append(f"{tid}: recorded {obs_ver}, declared {decl_ver}")
 
     # Missing components are advisory (many runtimes/tools are optional); only
     # python (checked separately) is a hard gate. Report but do not fail here.

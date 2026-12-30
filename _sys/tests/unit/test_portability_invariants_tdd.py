@@ -72,6 +72,8 @@ class TestVSCodePortableMode:
 
     def test_vscode_upgrade_preserves_data_directory(self, monkeypatch, tmp_path):
         """Upgrading VS Code must preserve existing data/ contents (user-data, extensions)."""
+        import hashlib
+
         sys_dir = tmp_path / "_sys"
         vscode_dir = sys_dir / "env" / "vscode"
         data_dir = vscode_dir / "data"
@@ -84,6 +86,12 @@ class TestVSCodePortableMode:
         extensions_dir.mkdir(parents=True)
         ext_file = extensions_dir / "test.ext"
         ext_file.write_text("ext_payload", encoding="utf-8")
+        keybindings = user_data / "keybindings.json"
+        keybindings.write_bytes(b"[]\r\n")
+        preserved = {
+            path: hashlib.sha256(path.read_bytes()).digest()
+            for path in (ext_file, keybindings)
+        }
 
         manifest_path = vscode_dir / ".install_manifest.json"
         manifest_path.write_text(json.dumps({
@@ -127,6 +135,8 @@ class TestVSCodePortableMode:
         settings = json.loads((user_data / "settings.json").read_text(encoding="utf-8"))
         assert settings == {"editor.fontSize": 14, "update.mode": "none"}
         assert (extensions_dir / "test.ext").read_text(encoding="utf-8") == "ext_payload"
+        for path, expected in preserved.items():
+            assert hashlib.sha256(path.read_bytes()).digest() == expected
 
     def test_launcher_creates_data_directory_if_missing(self, tmp_path, monkeypatch):
         """Launcher ensures data/ directory exists before launching VS Code."""

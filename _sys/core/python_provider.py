@@ -7,6 +7,8 @@ from datetime import date, datetime, timezone
 import http.client
 import json
 import re
+import time
+import urllib.error
 import urllib.request
 
 from core.python_artifact import Artifact, DIGEST, ProviderError, VERSION, require
@@ -42,19 +44,34 @@ class _FixedOrigin(urllib.request.HTTPRedirectHandler):
         raise ProviderError("unexpected provider metadata redirect")
 
 
+def _open_metadata(request):
+    opener = urllib.request.build_opener(_FixedOrigin())
+    try:
+        return opener.open(request, timeout=15)
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (502, 503, 504) or exc.headers.get("Retry-After"):
+            raise
+        exc.close()
+    time.sleep(1)
+    return opener.open(request, timeout=15)
+
+
 def _read_api(url):
     install_urllib_platform_trust()
     request = urllib.request.Request(
         url, headers={"Accept": "application/vnd.github+json", "User-Agent": "engram-python-provider"}
     )
     try:
-        with urllib.request.build_opener(_FixedOrigin()).open(request, timeout=15) as response:
+        with _open_metadata(request) as response:
             require(response.status == 200 and response.geturl() == url, "unexpected publisher response")
             raw = response.read(_MAX_RESPONSE + 1)
             require(len(raw) <= _MAX_RESPONSE, "publisher response too large")
             return json.loads(raw.decode("utf-8"))
     except ProviderError:
         raise
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ProviderError(f"publisher metadata unavailable: HTTP {exc.code}") from None
     except (OSError, ValueError, RecursionError, http.client.HTTPException) as exc:
         raise ProviderError(f"publisher metadata unavailable: {type(exc).__name__}") from exc
 

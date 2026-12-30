@@ -463,3 +463,15 @@ def test_cli_resume_reports_committed_write_failure_then_recovers(tmp_path, monk
     broken[0] = False
     assert repair.repair_main(ctx)["exit_code"] == 0
     assert calls == ["swap", "write-pin", "write-manifest", "write-manifest", "write-manifest"]
+
+
+def test_kept_pip_only_plan_explains_no_change(tmp_path):
+    site = tmp_path / "env/venv/Lib/site-packages"
+    (site / "~ydantic_core").mkdir(parents=True)
+    plan = repair.build_plan(tmp_path, tmp_path.parent, {
+        "manifest": "ok", "drift": {"status": "consistent"},
+        "findings": [{"name": "pip_leftovers", "level": "warning", "detail": "kept"}]
+    }, only={"venv"})
+    assert not plan["steps"]
+    assert "kept" in " ".join(plan["summary"])
+    assert "engram doctor" in " ".join(plan["summary"])

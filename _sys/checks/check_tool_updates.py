@@ -147,6 +147,9 @@ def _iter_discoverable_entries(runtimes: dict[str, Any], only: list[str] | None 
         if only is not None and name not in only and not any(a in only for a in aliases):
             continue
         u_cfg = tool.get("update", {})
+        if name in ("claude", "codex", "agy"):
+            yield "catalog", name, tool, None, None, "manual"
+            continue
         if u_cfg.get("mechanism") == "self_update":
             continue
         source = tool.get("source", {})

@@ -30,7 +30,7 @@ _CATALOG_FIELDS = {"fixture_only", "schema_version", "sequence", "expires_at", "
 _PUBLISHER_FIELDS = {"package_id", "profile", "publisher_key_id"}
 _RELEASE_FIELDS = _PUBLISHER_FIELDS | {"manifest_sha256"}
 _RELEASE_OPTIONAL_FIELDS = {"source_url"}
-_SOURCE_PREFIX = "/greatgc-flow/ContentFlow/releases/download/"
+_SOURCE_PREFIXES = ("/greatgc-flow/ContentFlow/releases/download/", "/greatgc-flow/Engram/releases/download/")
 _SOURCE_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 
 
@@ -65,7 +65,8 @@ def validate_source_url(url, *, redirect=False):
         _require(host in _SOURCE_HOSTS, error)
     else:
         path = unquote(parts.path)
-        _require(host == "github.com" and "?" not in url and parts.path.startswith(_SOURCE_PREFIX)
+        _require(host == "github.com" and "?" not in url and parts.path.startswith(_SOURCE_PREFIXES)
+                 and "%" not in path and path == parts.path
                  and "\\" not in path and not {".", ".."}.intersection(path.split("/")), error)
 
 

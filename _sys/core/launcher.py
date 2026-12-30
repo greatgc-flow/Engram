@@ -280,6 +280,21 @@ def _launch(ctx: dict, *, hidden: bool, log_dir: Path, log) -> None:
 
     os.chdir(target_dir)
 
+    startup = os.environ.get("ENGRAM_STARTUP", "").strip() if not raw_target else ""
+    if startup.lower() == "cmd":
+        argv = ["cmd.exe", "/d", "/k"]
+        if hidden:
+            subprocess.Popen(argv, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            return
+        sys.exit(subprocess.run(argv, env=env).returncode)
+    if startup and startup.lower() != "vscode":
+        app = Path(startup)
+        if not app.is_absolute() or app.suffix.lower() != ".exe" or not app.is_file():
+            log("[Error] ENGRAM_STARTUP requires cmd, vscode or an absolute .exe path.")
+            sys.exit(2)
+        subprocess.Popen([str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        return
+
     if run_mode == "DEV":
         vscode_exe = provisioner.vscode_exe(sys_dir)
         if vscode_exe.exists():
