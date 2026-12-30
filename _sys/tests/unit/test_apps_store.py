@@ -1398,7 +1398,8 @@ def test_T103_failed_run_does_not_switch_or_overwrite_edits(pilot, tmp_path, mon
     assert previous.read_bytes() == b"first"
     assert edit.read_bytes() == b"unpublished changes"
 
-from apps_pip_fixture import apply as pip_apply, offline_pip, preview as pip_preview, wheel as pip_wheel
+from apps_pip_fixture import apply as pip_apply, mutable_original, offline_pip, pip_source
+from apps_pip_fixture import preview as pip_preview, wheel as pip_wheel
 
 
 @pytest.mark.timeout(180)
@@ -1453,27 +1454,27 @@ def test_damaged_generation_rebuilds_offline_from_retained_wheels(offline_pip, c
     pip_apply(offline_pip)
     row = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
     abandoned = apps_environment_ops.generation_path(root, "sample", row)
-    (abandoned / "damaged").touch()
+    (abandoned / "pyvenv.cfg").unlink()
     index.rename(index.with_name("disconnected"))
     (root / "data/temp/apps-resolver").rename(root / "data/temp/disconnected-resolver")
     pip_apply(offline_pip, operation="rollback", generation="1")
     rebuilt = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
     assert rebuilt["path"] != row["path"]
-    assert (abandoned / "damaged").is_file()
+    assert abandoned.is_dir()
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
     assert "hello 1.0" in capfd.readouterr().out
 
 
 @pytest.mark.timeout(180)
-def test_original_rollback_requires_matching_payload_and_runtime(offline_pip):
-    root, original, _ = offline_pip
-    pip_apply(offline_pip)
-    approved = pip_preview(offline_pip, operation="rollback", generation="original")
+def test_original_rollback_requires_matching_payload_and_runtime(mutable_original):
+    root, original, _ = mutable_original
+    pip_apply(mutable_original)
+    approved = pip_preview(mutable_original, operation="rollback", generation="original")
     assert approved["body"]["status"] == "READY"
-    (original / "new-file").touch()
-    with pytest.raises(ValueError, match="original|changed"):
+    (original / "pyvenv.cfg").unlink()
+    with pytest.raises(ValueError, match="pyvenv.cfg"):
         store.apply(root, approved, approved["digest"])
-    assert pip_preview(offline_pip, operation="rollback", generation="original")["body"]["status"] == "BLOCKED"
+    assert pip_preview(mutable_original, operation="rollback", generation="original")["body"]["status"] == "BLOCKED"
 
 
 @pytest.mark.timeout(180)
@@ -1528,7 +1529,7 @@ def test_candidate_digest_change_prevents_publication(offline_pip, monkeypatch):
     build = apps_environment_ops.build_generation
     def change(*args, **kwargs):
         result = build(*args, **kwargs)
-        args[0].joinpath("changed").write_text("changed", encoding="utf-8")
+        args[0].joinpath("pyvenv.cfg").write_text("changed", encoding="utf-8")
         return result
     monkeypatch.setattr(apps_environment_ops, "build_generation", change)
     with pytest.raises(ValueError, match="changed"):
@@ -1537,10 +1538,10 @@ def test_candidate_digest_change_prevents_publication(offline_pip, monkeypatch):
 
 
 @pytest.mark.timeout(180)
-def test_approval_rejects_changed_target_before_build(offline_pip):
-    root, original, _ = offline_pip
-    plan = pip_preview(offline_pip)
-    (original / "extra").touch()
+def test_approval_rejects_changed_target_before_build(mutable_original):
+    root, original, _ = mutable_original
+    plan = pip_preview(mutable_original)
+    (original / "pyvenv.cfg").write_text("changed", encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         store.apply(root, plan, plan["digest"])
     assert env_ops.active_journal(root) is None
@@ -1647,9 +1648,29 @@ def test_resume_undoes_switch_when_after_image_fails_static_verification(offline
     with pytest.raises(env_ops.SimulatedCrash):
         pip_apply(offline_pip)
     path = root / env_ops.active_journal(root)["data"]["attempt"]["candidate"]
-    (path / "changed").touch()
+    (path / "pyvenv.cfg").write_text("changed", encoding="utf-8")
     with pytest.raises(env_ops.SimulatedCrash):
         env_ops.resume(root, lambda j: store.recovery_steps(root, j))
     assert not apps_environment_ops.receipt(root)
     monkeypatch.setattr(apps_environment_ops, "publish", publish)
     assert env_ops.resume(root, lambda j: store.recovery_steps(root, j))["phase"] == "ROLLED_BACK"
+
+
+@pytest.mark.timeout(180)
+def test_rollback_recovers_with_generation_history_larger_than_journal_limit(offline_pip):
+    from core import apps_environment_ops as environments
+
+    root, _, _ = offline_pip
+    pip_apply(offline_pip)
+    before = environments._index(root)
+    record = before["sample"]
+    history = {str(number): {"metadata": "x" * (128 << 10)} for number in range(2, 70)}
+    expanded = {"sample": {**record, "active": "original", "generations": record["generations"] | history}}
+    environments.publish(root, before, expanded)
+    assert (root / environments.ENVIRONMENT_STATE).stat().st_size > 8 << 20
+    approved = pip_preview(offline_pip, operation="rollback", generation="1")
+    with pytest.raises(env_ops.SimulatedCrash):
+        store.apply(root, approved, approved["digest"], crash_after="environment-switch")
+    assert env_ops.journal_path(root).stat().st_size < 16 << 10
+    assert env_ops.rollback(root, lambda j: store.recovery_steps(root, j))["phase"] == "ROLLED_BACK"
+    assert environments._index(root) == expanded

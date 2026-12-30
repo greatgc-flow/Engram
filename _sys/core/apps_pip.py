@@ -1,4 +1,4 @@
-"""Offline pip preview and wheel replay with trusted, site-disabled Python."""
+"""Wheel-only pip preview and offline replay from trusted Python."""
 
 import configparser
 from email import policy
@@ -14,10 +14,10 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 import zipfile
 
-from core import apps_artifact, apps_environment_ops as environments, python_registry
+from core import apps_artifact, apps_environment_ops as environments, apps_pip_index, provisioner, python_registry
 from core.apps_pip_runtime import (
     _cfg, _env_python, _inputs_path, _run, _runtime_folder, _site, _tools,
-    check_ownership, select_retained_runtime, verify_build_runtime,
+    check_ownership, environment_seal, retain_runtime, select_retained_runtime, verify_runtime_seal,
 )
 
 
@@ -25,10 +25,12 @@ _BOOTSTRAP = {"pip", "setuptools", "wheel"}
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _OBJECT = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 _VERSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.!+_-]*")
+_EXTRAS = r"\[\s*[A-Za-z0-9._-]+(?:\s*,\s*[A-Za-z0-9._-]+)*\s*\]"
+_WITH_EXTRAS = re.compile(rf"({_NAME.pattern})\s*({_EXTRAS})?")
 _PIP = """
 import sys
-assert sys.flags.no_site and 'site' not in sys.modules
-manager, interpreter, *arguments = sys.argv[1:]
+manager, interpreter, mode, *arguments = sys.argv[1:]
+assert mode == 'embedded' or (sys.flags.no_site and 'site' not in sys.modules)
 sys.path.insert(0, manager)
 from pip._internal.cli.main import main
 if interpreter:
@@ -47,8 +49,6 @@ else:
         for line in path.read_text(encoding='utf-8').splitlines():
             if line and Requirement(line).url is not None:
                 sys.exit('Package source references require a reviewed wheel.')
-assert sys.flags.no_site
-sys.exit(main(arguments))
 """
 _LAUNCH = """
 import importlib, sys
@@ -89,7 +89,8 @@ def _bindings(raw, package):
         if group not in parser:
             continue
         for name, target in parser[group].items():
-            module, colon, attribute = target.strip().partition(":")
+            module, colon, attribute = re.sub(rf"\s*{_EXTRAS}\s*$", "", target).strip().partition(":")
+            module, attribute = module.strip(), attribute.strip()
             if (not colon or not _OBJECT.fullmatch(module) or not _OBJECT.fullmatch(attribute)
                     or not _NAME.fullmatch(name) or name.casefold() == "python" or name.casefold() in result):
                 raise ValueError(f"Unsupported entry point {name} in {package}.")
@@ -189,6 +190,8 @@ def _stage_index(index, stage, manager, approved):
         raise ValueError("An approved file is missing or is outside the supported wheel format.")
     paths = [manager, *approved_paths]
     if index:
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]+:", str(index)):
+            raise ValueError("Custom or credentialed indexes are blocked. Use pip's default HTTPS index or a wheel directory.")
         folder = environments.absolute_plain(index)
         paths += [path for _, path, size in environments._tree_members(folder) if size is not None]
     for path in paths:
@@ -220,15 +223,17 @@ def _stage_index(index, stage, manager, approved):
     return wheelhouse, candidates, rejected
 
 
-def _pip(exe, manager, args, *, interpreter=""):
+def _pip(exe, manager, args, *, interpreter="", embedded=False, online=()):
+    script = _PIP + (apps_pip_index.SCRIPT if online else "") + "\nsys.exit(main(arguments))\n"
     return _run(
-        exe, ["-c", _PIP, manager, interpreter, "--isolated", "--disable-pip-version-check",
-              "--no-cache-dir", "--no-input", *args],
-        label="Wheel resolution or installation",
+        exe, ["-c", script, manager, interpreter, "embedded" if embedded else "full",
+              *online, "--isolated", "--disable-pip-version-check", "--no-cache-dir", "--no-input", *args],
+        label="Wheel resolution or installation", embedded=embedded, private_errors=bool(online),
     )
 
 
-def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, rejected):
+def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, rejected, *,
+                embedded=False, online=False):
     if not requested:
         return {}, {}, {}
     stage = wheelhouse.parent
@@ -237,25 +242,46 @@ def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, re
     requirements.write_text("\n".join(requested) + "\n", encoding="utf-8")
     pins.write_text("\n".join(constraints) + "\n", encoding="utf-8")
     report = stage / "report.json"
+    downloads = Path(tempfile.mkdtemp(prefix="downloads-", dir=stage)) if online else None
+    index_options = ["--no-index"]
+    if downloads is not None:
+        index_options = ["--index-url", apps_pip_index.DEFAULT_URL, "--retries", "0", "--timeout", "10"]
     try:
         _pip(exe, manager, [
             "install", "--dry-run", "--ignore-installed", "--report", report, "--only-binary=:all:",
-            "--no-index", "--find-links", wheelhouse, "-r", requirements, "-c", pins,
-        ])
+            *index_options, "--find-links", wheelhouse, "-r", requirements, "-c", pins,
+        ], embedded=embedded, online=(apps_pip_index.DEFAULT_URL, downloads, os.environ.get("PIP_CONFIG_FILE", ""))
+        if downloads is not None else ())
     except ValueError as error:
         rejected_details = [detail for name in sorted(rejected) for detail in rejected[name]]
         raise ValueError(
-            "Resolution needs compatible wheels from the reviewed index. "
-            + str(error) + (" Rejected wheels: " + " ".join(rejected_details) if rejected_details else "")
+            "Resolution needs compatible wheels from the reviewed index. Source distributions are blocked. "
+            + str(error) + (" Requested packages: " + ", ".join(map(_requirement_name, requested)) if online else "")
+            + (" Rejected wheels: " + " ".join(rejected_details) if rejected_details else "")
         ) from error
     packages, bindings, artifacts = {}, {}, {}
     for item in json.loads(report.read_text("utf-8"))["install"]:
         info = item["download_info"]
         url = urlsplit(info["url"])
-        path = Path(url2pathname(url.path))
-        if url.scheme != "file" or url.netloc or path.parent != wheelhouse or path.name not in candidates:
-            raise ValueError("Pip selected a file outside the reviewed wheelhouse.")
-        row = candidates[path.name]
+        if url.scheme == "file":
+            path = Path(url2pathname(url.path))
+            if url.netloc or path.parent != wheelhouse or path.name not in candidates:
+                raise ValueError("Pip selected a file outside the reviewed wheelhouse.")
+            row = candidates[path.name]
+        else:
+            path, address = apps_pip_index.acquired_wheel(downloads, url)
+            filename = path.name
+            name, metadata, scripts = _wheel(path)
+            for requirement in metadata["dependencies"]:
+                _gate_requirement(requirement, name)
+            row = {"name": name, **metadata, "bindings": scripts,
+                   "sha256": apps_artifact.hashed(path), "origin": address}
+            dest = wheelhouse / filename
+            # A resumed resolution can prefer the remote copy over a previously staged wheel.
+            if dest.exists() and apps_artifact.hashed(dest) != row["sha256"]:
+                raise ValueError(f"{filename} differs from a reviewed local wheel.")
+            if not dest.exists():
+                path.rename(dest)
         name = row["name"]
         if (name != _name(item["metadata"]["name"]) or row["version"] != item["metadata"]["version"]
                 or info.get("archive_info", {}).get("hashes", {}).get("sha256") != row["sha256"]):
@@ -281,23 +307,33 @@ def _reachable(packages, names):
 
 # WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def preview(root, request, previous, notes):
-    stage_parent = python_registry._plain(root, "data/temp/apps-resolver")
+    stage_parent = python_registry._plain(root, environments.PREVIEW_HOME)
     stage_parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix="preview-", dir=stage_parent))
+    try:
+        return _preview(root, request, previous, notes, stage)
+    finally:
+        (stage / "scope").write_text(request["scope"], encoding="utf-8")
+
+
+def _preview(root, request, previous, notes, stage):
     operation = request["operation"]
     original = None
     if operation == "takeover":
         folder = environments.absolute_plain(request["original"])
         check_ownership(root, folder)
-        seal = environments.generation_digests(folder)
         runtime, original_runtime = select_retained_runtime(root, folder, request.get("runtime"), stage)
+        seal = environment_seal(root, folder, original_runtime)
         packages, bindings, requested, origins = _installed(folder, runtime["identity"]["version"])
         direct, inferred = read_desired_set(packages, requested)
         if request.get("direct"):
-            names = {_name(item) for item in request["direct"]}
-            if names - packages.keys() or names & _BOOTSTRAP:
-                raise ValueError("Choose direct packages from the installed set, excluding the pinned bootstrap tools.")
-            direct = {name: f"{name}=={packages[name]['version']}" for name in sorted(names)}
+            direct = {}
+            for item in request["direct"]:
+                selection = _WITH_EXTRAS.fullmatch(item.strip())
+                name = _name(selection[1]) if selection else ""
+                if name not in packages or name in _BOOTSTRAP:
+                    raise ValueError("Choose direct packages from the installed set, excluding the pinned bootstrap tools.")
+                direct[name] = f"{name}{selection[2] or ''}=={packages[name]['version']}"
         if inferred or packages.keys() - _reachable(packages, direct.keys() | _BOOTSTRAP):
             notes.append("Some direct packages were inferred. Review the editable direct set and dependency edges.")
         original = {
@@ -326,8 +362,13 @@ def preview(root, request, previous, notes):
         if name in changes:
             raise ValueError(f"{name} appears more than once in the direct request.")
         changes.add(name)
-        direct[name] = requirement.strip()
-    runtime_folder = _runtime_folder(root, runtime)
+        spec = requirement.strip()
+        if operation == "update":
+            old, new = _WITH_EXTRAS.match(direct[name]), _WITH_EXTRAS.match(spec)
+            if old and new and old[2] and not new[2]:
+                spec = new[1] + old[2] + spec[new.end():]
+        direct[name] = spec
+    runtime_folder = verify_runtime_seal(root, runtime) if runtime.get("embedded") else _runtime_folder(root, runtime)
     exe, manager = _tools(runtime_folder, runtime)
     wheelhouse, candidates, rejected = _stage_index(
         request.get("index"), stage, manager, request.get("wheels", []),
@@ -346,24 +387,28 @@ def preview(root, request, previous, notes):
             shutil.copyfile(source, wheelhouse / file)
             _, row, scripts = _wheel(wheelhouse / file)
             candidates[file] = {**row, **artifact, "name": name, "bindings": scripts}
-    bootstrap = [f"{name}=={packages[name]['version']}" for name in sorted(_BOOTSTRAP & packages.keys())]
-    pinned = lambda except_names: [f"{name}=={row['version']}" for name, row in sorted(packages.items())
-                                    if name not in except_names]
-    requested_specs = list(direct.values()) + bootstrap
-    if operation == "takeover":
-        requested_specs = sorted(set(requested_specs) | set(pinned(set())))
     release = changes if operation == "update" else set()
-    try:
-        resolved, scripts, artifacts = resolve_pip(
-            exe, manager, wheelhouse, requested_specs, pinned(release), candidates, rejected,
+
+    def resolve(unpinned):
+        pins = [f"{name}=={row['version']}" for name, row in sorted(packages.items()) if name not in unpinned]
+        specs = sorted(set(direct.values()) | {name for name in packages if name not in direct})
+        return resolve_pip(
+            exe, manager, wheelhouse, specs, pins, candidates, rejected,
+            embedded=bool(runtime.get("embedded")), online=online,
         )
+
+    online = request.get("index") is None
+    if online:
+        apps_pip_index.checked_environment()
+    try:
+        resolved, scripts, artifacts = resolve(release)
     except ValueError:
         reachable = _reachable(packages, release)
         if reachable == release:
             raise
-        resolved, scripts, artifacts = resolve_pip(
-            exe, manager, wheelhouse, requested_specs, pinned(reachable - _BOOTSTRAP), candidates, rejected,
-        )
+        resolved, scripts, artifacts = resolve(reachable - _BOOTSTRAP)
+    if missing := packages.keys() - resolved.keys():
+        raise ValueError("The proposed change omits installed packages: " + ", ".join(sorted(missing)))
     if operation == "takeover":
         differences = sorted(name for name in packages.keys() | resolved.keys()
                              if packages.get(name) != resolved.get(name))
@@ -380,6 +425,8 @@ def preview(root, request, previous, notes):
     return {
         "adapter": "pip", "direct": direct, "packages": resolved, "bindings": scripts, "artifacts": artifacts,
         "runtime": runtime, "staged_wheels": str(wheelhouse),
+        "index": {"url": apps_pip_index.DEFAULT_URL} if online else {"wheel_directory": str(request["index"])},
+        "removed": {},
         "changes": {name: [packages.get(name), resolved.get(name)] for name in sorted(packages.keys() | resolved.keys())
                     if packages.get(name) != resolved.get(name)},
         **({"original": original} if original else {}),
@@ -407,9 +454,7 @@ def verify_staged(target, root=None):
         raise ValueError("The approved wheels are missing. Create a fresh preview.") from error
     if root is not None:
         runtime = target["runtime"]
-        folder = _runtime_folder(root, runtime)
-        if environments.generation_digests(folder, runtime=True) != runtime["seal"]:
-            raise ValueError("The reviewed Python runtime changed. Create a fresh preview.")
+        folder = verify_runtime_seal(root, runtime)
         _tools(folder, runtime)
 
 
@@ -417,13 +462,6 @@ def inputs_match(root, target, ref):
     try:
         folder = _inputs_path(root, ref)
         _checked_wheels(folder / "wheels", target)
-        runtime = target["runtime"]
-        # An interrupted first build may already have retained the exact runtime.
-        local_runtime = folder / "runtime"
-        if local_runtime.is_dir():
-            _tools(local_runtime, runtime)
-            return environments.generation_digests(local_runtime, runtime=True) == runtime["seal"]
-        verify_build_runtime(root, target)
     except (KeyError, OSError, ValueError):
         return False
     return True
@@ -432,49 +470,37 @@ def inputs_match(root, target, ref):
 # WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def verify_inputs(root, target):
     if not inputs_match(root, target, target["inputs"]):
-        raise ValueError("Offline replay requires the verified retained wheels and runtime. Restore them before rollback.")
+        raise ValueError("Offline replay requires the verified retained wheels. Restore them before rollback.")
+    verify_runtime_seal(root, target["runtime"])
 
 
 # WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
-def recover_inputs(root, target, previous):
-    runtime = target["runtime"]
-    for ref in (previous.get("runtime"), previous.get("inputs")):
-        if not ref or runtime.get("inputs"):
-            continue
-        folder = _inputs_path(root, ref) / "runtime"
+def validate_rebuild(root, target, runtime):
+    exe, manager = _tools(_runtime_folder(root, runtime), runtime)
+    wheels = _inputs_path(root, target["inputs"]) / "wheels"
+    pins = [f"{name}=={row['version']}" for name, row in target["packages"].items()]
+    if not pins:
+        return
+    stage_parent = python_registry._plain(root, "data/temp/apps-resolver")
+    stage_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rebuild-", dir=stage_parent) as stage:
+        requirements = Path(stage) / "requirements.txt"
+        requirements.write_text("\n".join([*pins, *target["direct"].values()]) + "\n", encoding="utf-8")
+        constraints = Path(stage) / "constraints.txt"
+        constraints.touch()
         try:
-            _tools(folder, runtime)
-            if environments.generation_digests(folder, runtime=True) == runtime["seal"]:
-                runtime = {key: value for key, value in runtime.items() if key != "source"} | {"inputs": ref}
-        except (OSError, ValueError):
-            continue
-    target = {**target, "runtime": runtime}
-    if previous.get("inputs"):
-        staged = _inputs_path(root, previous["inputs"]) / "wheels"
-        try:
-            _checked_wheels(staged, target)
-        except (OSError, ValueError):
-            pass
-        else:
-            target["staged_wheels"] = str(staged)
-    return target
-
-
-# WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
-def attempt_inputs(target, attempt):
-    return {**attempt, "runtime": target["runtime"].get("inputs", attempt["inputs"])}
+            _pip(exe, manager, [
+                "install", "--dry-run", "--ignore-installed", "--only-binary=:all:", "--no-index",
+                "--find-links", wheels, "-r", requirements, "-c", constraints,
+            ], embedded=True)
+        except ValueError as error:
+            raise ValueError("The retained wheels cannot reproduce this generation with the current Python. "
+                             "Restore the prior runtime or review compatible wheels. " + str(error)) from error
 
 
 # WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def retain_inputs(destination, root, target):
     destination.mkdir()
-    runtime = target["runtime"]
-    if not runtime.get("inputs"):
-        source = _runtime_folder(root, runtime)
-        staging = python_registry._plain(root, "data/temp/apps-resolver")
-        if source.parent.parent != staging or not source.parent.name.startswith("preview-") or source.name != "runtime":
-            raise ValueError("The approved runtime needs a verified Engram preview folder. Create a fresh preview.")
-        source.rename(destination / "runtime")
     wheels = destination / "wheels"
     wheels.mkdir()
     staged = environments.absolute_plain(target["staged_wheels"])
@@ -489,19 +515,28 @@ def build_generation(folder, root, target, inputs):
     if not inputs_match(root, target, inputs):
         raise ValueError("Exact approved replay inputs are missing or changed. Create a fresh preview.")
     inputs_folder = _inputs_path(root, inputs)
-    runtime = {key: value for key, value in target["runtime"].items() if key != "source"}
-    if (inputs_folder / "runtime").is_dir():
-        runtime["inputs"] = inputs
+    runtime = retain_runtime(root, target["runtime"])
     runtime_folder = _runtime_folder(root, runtime)
     exe, manager = _tools(runtime_folder, runtime)
     interpreter = _env_python(folder)
     if os.name == "nt" and len(str(interpreter)) >= 240:
         raise ValueError("The generation path is too long for Windows launchers. Use a shorter installation path.")
     folder.mkdir()
-    _run(exe, ["-m", "venv", "--copies", "--without-pip", folder], label="Candidate virtual environment creation")
-    bootstrap = {
-        name: apps_artifact.hashed(path)
-        for name, path, size in environments._tree_members(folder)
+    if runtime.get("embedded"):
+        command = provisioner.virtualenv_command(exe, folder, seed=False)
+        with tempfile.TemporaryDirectory(prefix="v-", dir=folder.parent) as app_data:
+            _run(exe, [*command[1:], "--app-data", app_data], label="Candidate virtualenv creation", embedded=True)
+    else:
+        _run(exe, ["-m", "venv", "--copies", "--without-pip", folder], label="Candidate virtual environment creation")
+    script_names = {item.name.casefold() for item in interpreter.parent.iterdir()}
+    for binding in target["bindings"].values():
+        filename = binding["name"] + (".exe" if os.name == "nt" else "")
+        if filename.casefold() in script_names:
+            raise ValueError(f"The entry point {binding['name']} would replace a Python environment file.")
+    links = runtime_folder if runtime.get("embedded") else None
+    bootstrap_files = {
+        name: os.readlink(path) if path.is_symlink() else apps_artifact.hashed(path)
+        for name, path, size in environments._tree_members(folder, runtime_links=links)
         if size is not None
     }
     replay = inputs_folder / "wheels"
@@ -517,11 +552,15 @@ def build_generation(folder, root, target, inputs):
         _pip(exe, manager, [
             "install", "--prefix", folder, "--ignore-installed", "--only-binary=:all:", "--no-index",
             "--require-hashes", "--no-deps", "--no-compile", "-r", requirement_file,
-        ], interpreter=str(interpreter))
-    for name, checksum in bootstrap.items():
-        path = python_registry._plain(folder, name)
-        if not path.is_file() or apps_artifact.hashed(path) != checksum:
+        ], interpreter=str(interpreter), embedded=bool(runtime.get("embedded")))
+    for name, path, size in environments._tree_members(folder, runtime_links=links):
+        if size is not None and name in bootstrap_files:
+            actual = os.readlink(path) if path.is_symlink() else apps_artifact.hashed(path)
+            if bootstrap_files.pop(name) == actual:
+                continue
             raise ValueError(f"A wheel replaced a Python environment file ({name}). Review the approved bindings.")
+    if bootstrap_files:
+        raise ValueError("A wheel removed Python environment files. Review the approved bindings.")
     installed, bindings, _, _ = _installed(folder, runtime["identity"]["version"])
     if installed != target["packages"] or bindings != target["bindings"]:
         raise ValueError("The installed closure or entry points differ from the approved plan.")
@@ -530,7 +569,7 @@ def build_generation(folder, root, target, inputs):
         raise ValueError("The candidate virtual environment points to a different Python runtime.")
     keep = ("adapter", "direct", "packages", "bindings", "artifacts")
     return {key: target[key] for key in keep} | {
-        "seal": environments.generation_digests(folder), "runtime": runtime,
+        "seal": environment_seal(root, folder, runtime), "runtime": runtime,
     }
 
 
@@ -540,7 +579,7 @@ def resolve_entry_point(folder, row, entry, *, launcher_only=False):
     if not python.is_file():
         raise ValueError("The selected Python executable is missing.")
     if entry.casefold() == "python":
-        return python, ["-I", "-B"]
+        return python, ["-I"]
     binding = row["bindings"].get(entry.casefold())
     if not binding:
         raise ValueError("Choose an entry point from the selected environment.")
@@ -554,4 +593,4 @@ def resolve_entry_point(folder, row, entry, *, launcher_only=False):
         python = python.with_name("pythonw.exe")
         if not python.is_file():
             raise ValueError("The selected Python GUI executable is missing.")
-    return python, ["-I", "-B", "-c", _LAUNCH, binding["module"], binding["attribute"], binding["name"]]
+    return python, ["-I", "-c", _LAUNCH, binding["module"], binding["attribute"], binding["name"]]

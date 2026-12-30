@@ -263,7 +263,8 @@ def test_T078_registration_is_per_format(c, monkeypatch, capsys):
     assert rows["visio"]["operation"] == "block"
     assert rows["winmerge"]["operation"] != "block"
 
-from apps_pip_fixture import offline_pip, preview as pip_preview, wheel as pip_wheel
+from apps_pip_fixture import mutable_original, offline_pip, pip_source, preview as pip_preview
+from apps_pip_fixture import runtime_home, wheel as pip_wheel
 
 
 @pytest.mark.timeout(180)
@@ -303,16 +304,16 @@ def test_pip_source_only_preview_names_package_without_running_backend(offline_p
 
 
 @pytest.mark.timeout(180)
-def test_takeover_names_exact_closure_mismatch_and_missing_runtime(offline_pip):
-    _, original, index = offline_pip
+def test_takeover_names_exact_closure_mismatch_and_missing_runtime(mutable_original):
+    _, original, index = mutable_original
     (index / "helper-1.0-py3-none-any.whl").rename(index / "withheld")
     pip_wheel(index, "helper", "2.0")
-    body = pip_preview(offline_pip)["body"]
+    body = pip_preview(mutable_original)["body"]
     assert body["status"] == "BLOCKED"
     assert "helper" in str(body["notes"])
     config = original / "pyvenv.cfg"
     config.write_text("home = " + str(original / "missing-runtime") + "\nversion = 3.13.0\n")
-    body = pip_preview(offline_pip)["body"]
+    body = pip_preview(mutable_original)["body"]
     assert body["status"] == "BLOCKED"
     assert "runtime" in str(body["notes"]).lower()
 
@@ -320,14 +321,12 @@ def test_takeover_names_exact_closure_mismatch_and_missing_runtime(offline_pip):
 @pytest.mark.timeout(180)
 def test_private_preview_diagnostics_stay_local(offline_pip, capsys):
     import json
-    import os
-    import sys
     from core import apps_cli
     root, original, index = offline_pip
     private = root.parent / "private-preview.json"
     assert apps_cli._main(root, [
         "environment", "preview", "sample", "--takeover", str(original),
-        "--runtime", str(Path(os.environ.get("ENGRAM_TEST_PYTHON", sys._base_executable)).parent),
+        "--runtime", runtime_home(original),
         "--index", str(index), "--write-plan", str(private),
     ]) == 0
     assert json.loads(private.read_text("utf-8"))["body"]["target"]["original"]["path"] == str(original)

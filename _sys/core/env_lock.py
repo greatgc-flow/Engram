@@ -233,6 +233,7 @@ def acquire(
     start_time: Optional[float] = None,
     process_probe: ProcessProbe = default_process_probe,
     path: Optional[Path] = None,
+    wait: float = 0,
 ) -> LockHandle:
     path = lock_path(sys_dir) if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,12 +243,19 @@ def acquire(
         start_time = probed if probed and probed > 0 else time.time()
     record = json.dumps({"pid": pid, "start_time": start_time, "op_id": op_id})
 
-    for _ in range(5):
+    deadline = time.monotonic() + wait
+    stale_attempts = 0
+    while stale_attempts < 5:
         if _create_exclusive(path, record):
             return LockHandle(path, op_id, pid)
         owner = _read_owner(path)
         if _owner_is_stale(owner, process_probe, path):
             _break_stale(path, owner)
+            stale_attempts += 1
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.02, remaining))
             continue
         raise EnvLockBusy(owner or {})
     raise EnvLockBusy(_read_owner(path) or {})

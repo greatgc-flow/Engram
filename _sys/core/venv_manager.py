@@ -78,6 +78,16 @@ def launcher_embedded_path(exe_path: Path) -> str | None:
         return None
 
 
+def interpreter_version_skew(venv_version: str, base_version: str) -> str:
+    current = venv_version.split(".")
+    base = base_version.split(".")
+    if current[:2] != base[:2]:
+        return "minor-skew"
+    if current != base:
+        return "patch-skew"
+    return ""
+
+
 def interpreter_file_set(venv_dir: Path) -> list[Path]:
     venv_dir = Path(venv_dir)
     scripts = venv_dir / "Scripts"
@@ -437,14 +447,8 @@ def probe_venv(
         elif not venv_ver:
             findings.append(Finding("venv_interpreter_skew", "info", "venv version unknown"))
         else:
-            v1 = managed_ver.split(".")
-            v2 = venv_ver.split(".")
-            if v1[:2] != v2[:2]:
-                findings.append(Finding("venv_interpreter_skew", "warning", "minor-skew"))
-            elif v1 != v2:
-                findings.append(Finding("venv_interpreter_skew", "warning", "patch-skew"))
-            else:
-                findings.append(Finding("venv_interpreter_skew", "ok", ""))
+            skew = interpreter_version_skew(venv_ver, managed_ver)
+            findings.append(Finding("venv_interpreter_skew", "warning" if skew else "ok", skew))
 
     if manifest and "venv" in manifest and "interpreter_hashes" in manifest["venv"]:
         expected = manifest["venv"]["interpreter_hashes"]

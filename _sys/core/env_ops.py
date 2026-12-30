@@ -10,7 +10,6 @@ from typing import Callable, Optional
 
 JOURNAL_FILENAME = "env-op.journal.jsonl"
 ENVIRONMENT_KIND = "apps-environment"
-ENVIRONMENT_JOURNAL_LIMIT = 8 << 20
 # A step with one of these records was part of the journaled plan: resume/rollback must find it again.
 _RECORDED_STATES = ("started", "done", "failed")
 
@@ -244,12 +243,8 @@ def _verify_plan_identity(records: list[dict], steps: list[Step], op_id: Optiona
             f"the rebuilt plan does not match journal {op_id}: recorded step(s) missing from it: "
             f"{', '.join(str(n) for n in missing)}; nothing was touched")
 
-def _record_checkpoint(ctx: OpContext, path: Path, append_record: Callable) -> None:
+def _record_checkpoint(ctx: OpContext, append_record: Callable) -> None:
     def checkpoint(data: dict) -> None:
-        # Reserve space for completion and rollback records even at the limit.
-        size = len(_encode_record(0, utc_now(), "ATTEMPT", data=data))
-        if path.stat().st_size + size > ENVIRONMENT_JOURNAL_LIMIT - (16 << 10):
-            raise JournalError("Environment journal is full. Roll back the pending operation.")
         append_record("ATTEMPT", data=data)
         ctx.data.update(data)
 
@@ -264,10 +259,11 @@ def _check_environment_opening(records, active, path, now) -> dict | None:
     if (
         isinstance(intent, dict)
         and type(intent.get("version")) is int
-        and intent["version"] == 1
-        and isinstance(intent.get("before"), dict)
+        and intent["version"] == 2
+        and isinstance(intent.get("before"), str)
         and isinstance(intent.get("plan"), dict)
-        and {"scope", "operation", "target", "adapter"} <= intent["plan"].keys()
+        and {"scope", "operation", "adapter"} <= intent["plan"].keys()
+        and {"previous", "replaced"} <= intent.keys()
         and isinstance(intent.get("root_id"), str)
     ):
         return None
@@ -398,7 +394,7 @@ def execute(
         ctx = OpContext(sys_dir, op_id, kind, paths, data, intent)
         seq = [0]
         append_record = _append_record_fn(jpath, seq, now)
-        _record_checkpoint(ctx, jpath, append_record)
+        _record_checkpoint(ctx, append_record)
 
         for event, fields in opening:
             append_record(event, **fields)
@@ -502,7 +498,7 @@ def resume(
         jpath = journal_path(sys_dir)
         _truncate_torn_tail(jpath)
         append_record = _append_record_fn(jpath, seq, now)
-        _record_checkpoint(ctx, jpath, append_record)
+        _record_checkpoint(ctx, append_record)
 
         group_a = [s for s in steps if s.group == "A"]
         group_b = [s for s in steps if s.group == "B"]
@@ -619,7 +615,7 @@ def rollback(
         jpath = journal_path(sys_dir)
         _truncate_torn_tail(jpath)
         append_record = _append_record_fn(jpath, seq, now)
-        _record_checkpoint(ctx, jpath, append_record)
+        _record_checkpoint(ctx, append_record)
 
         group_a = [s for s in steps if s.group == "A"]
         steps_state = active["steps"].copy()

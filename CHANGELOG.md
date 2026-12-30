@@ -9,7 +9,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 ### Added
 
 - `engram apps inventory` reports installed components, environment package counts, ownership evidence and coverage limits in text or JSON. It can scan multiple installations and save an explicitly requested local report.
-- `engram apps environment` previews wheel-only pip takeover and package changes from a reviewed local index. Approved changes build a separate generation with offline rollback, managed launch, journal recovery, and explicit retirement.
+- `engram apps environment` previews wheel-only pip takeover and package changes from the default HTTPS index or reviewed local wheels. Independent venvs created with Engram's embedded Python can use the provisioned runtime, and doctor identifies generations that need an offline rebuild after it changes. Approved changes build a separate generation with offline rollback, managed launch, journal recovery, and explicit retirement.
 
 ### Changed
 
@@ -17,6 +17,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ### Fixed
 
+- Managed Python environments stay usable after ordinary imports and local file additions. Package changes preserve previously installed packages and extras, and rollback can rebuild a damaged retained full runtime from its verified base. Environment listings include preview sizes and support explicit preview cleanup.
 - Core-only updates leave unrelated setup, app, and virtual environment directories untouched.
 - Core updates keep the previous launcher in the update backup folder and restore it from there on rollback.
 - Environment diagnostics allow an empty legacy venv folder when the install record has no venv evidence, and report a missing recorded interpreter or a linked venv path as an error.
