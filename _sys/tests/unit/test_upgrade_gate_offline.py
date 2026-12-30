@@ -29,7 +29,7 @@ if str(_SYS_DIR) not in sys.path:
 if str(_SYS_DIR / "core") not in sys.path:
     sys.path.insert(0, str(_SYS_DIR / "core"))
 
-from core import env_manifest, provisioner, python_registry, updater, version_resolver
+from core import env_manifest, provisioner, updater, version_resolver
 from checks import check_tool_updates
 from tools.release_gate import upgrade_harness
 
@@ -239,7 +239,8 @@ def test_helper_offline_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
     # 9. Assert program binaries updated and baseline backup kept
     assert (target_dir / "Engram.exe").read_bytes() == candidate_exe_bytes
-    assert (target_dir / "Engram.exe.old").read_bytes() == prev_exe_bytes
+    assert not (target_dir / "Engram.exe.old").exists()
+    assert (journal_path.parent / "backup" / "Engram.exe").read_bytes() == prev_exe_bytes
     assert (target_dir / "_sys" / "core" / "app.py").read_bytes() == candidate_app_bytes
 
 
@@ -738,13 +739,14 @@ def test_rollback_restores_directory_names_and_file_bytes(tmp_path, source):
 def test_continuity_workflow_selects_equal_stable_release():
     workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
     selector = re.search(
-        r"(?ms)^      - name: Select and download the latest published stable portable baseline\n(.*?)(?=^      - |\Z)",
+        r"(?ms)^      - name: Select and download the pinned stable portable baseline\n(.*?)(?=^      - |\Z)",
         workflow,
     ).group(1)
     assert re.search(r"(?m)^        id: continuity-baseline$", selector)
     assert "releases?per_page=100" in selector
     assert "--paginate" in selector
     assert "select-baseline" in selector
+    assert "--required-tag v3.13.2" in selector
     assert "sameVersionTag" not in selector
 
     release = {"tag_name": "v7.2.3", "draft": False, "prerelease": False,
@@ -759,7 +761,7 @@ def test_continuity_workflow_selects_equal_stable_release():
 def test_continuity_workflow_baseline_requires_gate_success():
     workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
     selector = re.search(
-        r"(?ms)^      - name: Select and download the latest published stable portable baseline\n(.*?)(?=^      - |\Z)",
+        r"(?ms)^      - name: Select and download the pinned stable portable baseline\n(.*?)(?=^      - |\Z)",
         workflow,
     ).group(1)
     receipt = re.search(
@@ -770,13 +772,40 @@ def test_continuity_workflow_baseline_requires_gate_success():
     assert re.search(r"(?m)^        if: always\(\) && github\.ref_type != 'tag'$", receipt)
 
 
+def test_continuity_workflow_freezes_connected_setup_before_offline_guests():
+    workflow = (_SYS_DIR.parent / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
+    setup = workflow.index("--network nat")
+    freeze = workflow.index("docker commit", setup)
+    offline = workflow.index("--network none", freeze)
+    assert "continuity-setup" in workflow[setup:freeze]
+    assert "setup unavailable" in workflow[setup:freeze]
+    assert all(name in workflow[freeze:offline] for name in ("customised", "unmodified", "rollback"))
+
+
+def copy_embeddable_engine(engine, *, enable_site):
+    interpreter = Path(getattr(sys, "_base_executable", sys.executable))
+    path_files = list(interpreter.parent.glob("python3*._pth"))
+    if len(path_files) != 1:
+        pytest.skip("Windows embeddable Python is not available locally")
+    path_file, = path_files
+    engine.mkdir(parents=True, exist_ok=True)
+    for pattern in ("python.exe", "*.dll", "*.pyd", "python3*.zip"):
+        for runtime_file in interpreter.parent.glob(pattern):
+            shutil.copyfile(runtime_file, engine / runtime_file.name)
+    site_line = b"import site" if enable_site else b"#import site"
+    (engine / path_file.name).write_bytes(
+        re.sub(rb"(?m)^#?import site(?=\r?$)", site_line, path_file.read_bytes())
+    )
+    return engine / interpreter.name
+
+
 @pytest.mark.parametrize("embeddable", (False, True), ids=("isolated", "embeddable"))
 def test_continuity_guest_start(tmp_path, embeddable):
     checkout = _SYS_DIR.parent
     workflow = (checkout / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
     guest = re.search(
-        r"(?m)^\s*\$container = docker create .* C:\\kit\\engine\\python\.exe "
-        r"(?P<flags>.*?) C:\\kit\\(?P<script>\S+\.py) (?P<command>continuity-run) ",
+        r"(?m)^\s*\$guest = @\('C:\\kit\\engine\\python\.exe', "
+        r"(?P<flags>.*?), 'C:\\kit\\(?P<script>\S+\.py)'\)$",
         workflow,
     )
     assert guest, "missing continuity guest command"
@@ -787,21 +816,7 @@ def test_continuity_guest_start(tmp_path, embeddable):
     interpreter = Path(sys.executable)
     flags = ["-I", "-S"]
     if embeddable:
-        interpreter = Path(getattr(sys, "_base_executable", sys.executable))
-        path_files = list(interpreter.parent.glob("python3*._pth"))
-        if len(path_files) != 1:
-            pytest.skip("Windows embeddable Python is not available locally")
-        path_file, = path_files
-        engine = kit / "engine"
-        engine.mkdir()
-        for pattern in ("python.exe", "*.dll", "*.pyd", "python3*.zip"):
-            for runtime_file in interpreter.parent.glob(pattern):
-                shutil.copyfile(runtime_file, engine / runtime_file.name)
-        # Reuse the distribution's path file with site left disabled as in the guest.
-        (engine / path_file.name).write_bytes(
-            re.sub(rb"(?m)^import site(?=\r?$)", b"#import site", path_file.read_bytes())
-        )
-        interpreter = engine / interpreter.name
+        interpreter = copy_embeddable_engine(kit / "engine", enable_site=False)
         flags = []
 
     from tools.winget.build_package import create_portable_archive
@@ -823,22 +838,19 @@ def test_continuity_guest_start(tmp_path, embeddable):
         "candidate_sha256": candidate_sha,
     }), encoding="utf-8")
 
-    # The real command verifies both archives before it creates the work path.
-    # Block that creation to stop just before the guest network check.
+    # A disconnected startup must reject a guest with no frozen setup receipt.
     work = tmp_path / "existing-work"
     work.mkdir()
     receipt_path = tmp_path / "continuity.json"
     result = subprocess.run(
-        [str(interpreter), *flags, *guest["flags"].split(), str(script),
-         guest["command"], str(kit), str(work), str(receipt_path)],
+        [str(interpreter), *flags, *re.findall(r"'([^']+)'", guest["flags"]), str(script),
+         "continuity-run", str(kit), str(work), str(receipt_path), "unmodified"],
         cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
     )
     assert result.returncode == 1, result.stderr
     assert receipt_path.is_file(), result.stderr
     receipt = json.loads(receipt_path.read_bytes())
-    with pytest.raises(FileExistsError) as error:
-        work.mkdir()
-    assert receipt["error"] == str(error.value)
+    assert "setup.json" in receipt["error"]
     assert receipt["status"] == "HOLD"
     assert receipt["pack"] == "NOT_RUN"
     assert receipt["candidate_sha256"] == candidate_sha
@@ -880,25 +892,29 @@ def continuity_guest(tmp_path, monkeypatch):
     with zipfile.ZipFile(releases, "w") as bundle:
         bundle.writestr("contentflow-v7.2.3/contentflow-7.2.3.zip", "Lite media")
     with zipfile.ZipFile(baseline, "w") as bundle:
+        bundle.writestr("Engram.exe", b"baseline launcher")
         bundle.writestr("_sys/env.json", b"baseline")
         bundle.writestr("_sys/core/version.json", '{"version": "7.2.3"}')
-        bundle.write(_SYS_DIR / "core/env_manifest.py", "_sys/core/env_manifest.py")
-        bundle.writestr("_sys/runtimes.json", json.dumps({
-            "runtimes": {"python": {"sha256": upgrade_harness.digest_file(engine)}}
+        bundle.writestr("_sys/defaults/runtimes.json", json.dumps({
+            "runtimes": {"python": {"version": "3.99.1", "sha256": upgrade_harness.digest_file(engine)}}
         }))
+        bundle.writestr("_sys/defaults/tool-catalog.v1.json", '{"tools":[{"tool_id":"fixture-ai"}]}')
         for filename in ("version_resolver.py", "provisioner.py", "core_update_helper.ps1"):
             bundle.writestr(f"_sys/core/{filename}", "ENGRAM_UPDATE_CANDIDATE_SHA256")
     payload = {"_sys/env.json": b"candidate", "_sys/new/payload.txt": b"new payload"}
     with zipfile.ZipFile(candidate, "w") as bundle:
         for filename, content in payload.items():
             bundle.writestr(filename, content)
-    (kit / "inputs.json").write_text(json.dumps({
+    inputs = {
+        "commit": "fixture",
         "baseline_version": "7.2.3", "baseline_sha256": upgrade_harness.digest_file(baseline),
         "candidate_version": "7.2.4", "candidate_zip": candidate.name,
         "candidate_sha256": upgrade_harness.digest_file(candidate),
         "pack_media_sha256": upgrade_harness.digest_file(releases),
+        "engine_sha256": upgrade_harness.digest_file(engine), "engine_version": "3.99.1",
         "managed_python_sha256s": {archive.name: upgrade_harness.digest_file(archive).upper()},
-    }), encoding="utf-8")
+    }
+    upgrade_harness.write_json(kit / "inputs.json", inputs)
 
     pack = {"package": "contentflow", "profile": "lite", "version": "7.2.3",
             "installed_version": "7.2.3", "state": "installed"}
@@ -907,49 +923,71 @@ def continuity_guest(tmp_path, monkeypatch):
     } if kwargs.get("manifest") else {})
     monkeypatch.setattr(upgrade_harness, "disconnected_check", lambda *args: None)
     monkeypatch.setattr(upgrade_harness, "seed_continuity_root", lambda *args, **kwargs: None)
-    run_command = upgrade_harness.run_command
-
-    def run_fixture_engine(argv, cwd, env, **kwargs):
-        # The engine ZIP is a fixture. Run the same script with local Python.
-        assert Path(argv[0]).relative_to(tmp_path).parts[2:] == ("_sys", "env", "python", "python.exe")
-        return run_command([sys.executable, *argv[1:]], cwd, env, **kwargs)
-
-    monkeypatch.setattr(upgrade_harness, "run_command", run_fixture_engine)
     monkeypatch.setattr(upgrade_harness, "installed_command", lambda *args: json.dumps([pack]))
     monkeypatch.setattr(upgrade_harness, "require_idle_install", lambda *args: None)
     monkeypatch.setattr(upgrade_harness, "launcher_probe", lambda *args, **kwargs: {})
-    monkeypatch.setattr(upgrade_harness, "verify_env_backup", lambda *args: {})
     monkeypatch.setattr(upgrade_harness, "continuity_smoke", lambda *args: None)
     return kit, archive, payload
 
 
-def test_continuity_commits_baseline_identity_before_managed_python(tmp_path, monkeypatch, continuity_guest):
+def freeze_fixture(kit, work):
+    upgrade_harness.provisioner._extract(kit / "baseline.zip", work / "installed")
+    (work / "outside").mkdir()
+    inputs = json.loads((kit / "inputs.json").read_bytes())
+    upgrade_harness.write_json(work / "setup.json", inputs | {"status": "PASS", "doctor": "PASS"})
+
+
+@pytest.mark.parametrize("download_fails", [False, True])
+def test_connected_setup_uses_released_bootstrap_and_records_doctor(tmp_path, monkeypatch,
+                                                                  continuity_guest, download_fails):
     kit, _, _ = continuity_guest
-    installed_command = upgrade_harness.installed_command
-    owners = set()
-
-    def check_owner(script, args, outside, env):
-        if args[:2] == ["python", "install"]:
-            sys_dir = script.parent / "_sys"
-            # The same registry ownership check used by the real install command.
-            owners.add(python_registry.new_document(sys_dir)["installation_id"])
-            manifest = env_manifest.read_manifest(sys_dir).data
-            assert manifest["engram_version"] == "7.2.3"
-            assert manifest["adopted_from_evidence"] is False
-            assert (sys_dir / "data/last_base_dir.txt").read_text(encoding="utf-8") == str(script.parent)
-        return installed_command(script, args, outside, env)
-
-    monkeypatch.setattr(upgrade_harness, "installed_command", check_owner)
-
-    def stop_at_handoff(*args, **kwargs):
-        raise ValueError("fixture reached update handoff")
-
-    monkeypatch.setattr(upgrade_harness, "public_update", stop_at_handoff)
+    work = tmp_path / "work"
     out = tmp_path / "receipt.json"
-    assert upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)]) == 1
+    calls = []
+
+    def installed_command(script, args, outside, env, **kwargs):
+        calls.append(script.name)
+        root = work / "installed"
+        sys_dir = root / "_sys"
+        if script.name == "bootstrap.bat":
+            assert script == sys_dir / "core/bootstrap.bat"
+            assert args == ["--skip-update", "--skip-ai", "--skip-vscode"]
+            assert env["CI"] == "1" and "PIP_NO_INDEX" not in env
+            archive = sys_dir / "data/setup-files/python-3.99.1-embed-amd64.zip"
+            assert archive.with_suffix(".zip.sha256").read_text().strip() == upgrade_harness.digest_file(archive)
+            if download_fails:
+                raise ValueError("fixture download failed")
+            venv = sys_dir / "env/venv"
+            (venv / "Scripts").mkdir(parents=True)
+            (venv / "Scripts/python.exe").touch()
+            (venv / "pyvenv.cfg").write_text("version = 3.99.1\n", encoding="utf-8")
+            state = sys_dir / "data/state"
+            assert env_manifest.commit_install({"sys_dir": sys_dir, "base_dir": root,
+                                                "paths": {"state": state}})["status"] == "success"
+            (state / "install.state.json").write_text("{}", encoding="utf-8")
+            return ""
+        assert args == ["doctor", "--json"]
+        return json.dumps({"status": "success", "checks": [
+            {"name": "venv_interpreter", "ok": True, "level": "ok"},
+        ]})
+
+    monkeypatch.setattr(upgrade_harness, "installed_command", installed_command)
+    monkeypatch.setattr(upgrade_harness.venv_manager, "latest_snapshot", lambda *_: {})
+    result = upgrade_harness.main(["continuity-setup", str(kit), str(work), str(out)])
     receipt = json.loads(out.read_bytes())
-    assert receipt["error"] == "fixture reached update handoff", receipt
-    assert len(owners) == 3
+    assert receipt["setup_omissions"] == ["AI CLIs", "VS Code"]
+    assert receipt["skipped_ai_cli_ids"] == ["fixture-ai"]
+    if download_fails:
+        assert result == 1 and receipt["status"] == "HOLD"
+        assert receipt["error"] == "setup unavailable: fixture download failed"
+        assert calls == ["bootstrap.bat"]
+        assert not (work / "setup.json").exists()
+    else:
+        assert result == 0, receipt
+        assert calls == ["bootstrap.bat", "engram.cmd"]
+        assert receipt["doctor"] == "PASS"
+        assert receipt["doctor_checks"][0]["name"] == "venv_interpreter"
+        assert json.loads((work / "setup.json").read_bytes())["status"] == "PASS"
 
 
 @pytest.mark.parametrize("fault_kind, diagnostic", [
@@ -966,12 +1004,18 @@ def test_continuity_commits_baseline_identity_before_managed_python(tmp_path, mo
     ("wrong candidate", "core update plan version mismatch"),
     ("wrong run", "invalid core update receipt"),
     ("missing proposal", "invalid core update proposal"),
+    ("declaration change", "invalid core update live declaration"),
+    ("proposed declaration change", "invalid core update proposal artifact"),
+    ("pre-handoff loss", "rollback tree differs"),
+    ("rollback", None),
+    ("untouched setup", None),
+    ("late smoke failure", "fixture smoke failure"),
 ])
 def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, continuity_guest,
                                                   fault_kind, diagnostic):
     kit, _, payload = continuity_guest
     released = fault_kind in {"released launcher", "missing released launcher",
-                              "wrong released launcher", "another old file"}
+                              "wrong released launcher", "another old file", "late smoke failure"}
     inputs_path = kit / "inputs.json"
     inputs = json.loads(inputs_path.read_bytes())
     if released:
@@ -981,23 +1025,25 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
     launcher = b"baseline launcher"
 
     def seed_declarations(root, *, custom):
-        (root / "Engram.exe").write_bytes(launcher)
+        assert custom
+        (root / "user-file.txt").write_bytes(b"user data")
         engine_sha = upgrade_harness.digest_file(kit / "media/engine.zip")
-        check_tool_updates._write_json(root / "_sys/runtimes.json", {"runtimes": {"python": {"sha256": engine_sha}}})
-        check_tool_updates._write_json(root / "_sys/tool-catalog.v1.json", {"tools": []})
+        (root / "_sys/runtimes.json").write_bytes(json.dumps(
+            {"runtimes": {"python": {"sha256": engine_sha}}}, separators=(",", ":"),
+        ).encode("utf-8"))
+        (root / "_sys/tool-catalog.v1.json").write_bytes(b'{"tools":[]}')
 
     def update(root, sys_dir, fault, env, version, expected, *, continuity):
         scratch = sys_dir / "data/temp/core-update" / version
-        if expected == "FAILED_ROLLED_BACK":
-            handoff = upgrade_harness.tree_inventory(root)
-            for parent in scratch.relative_to(root).parents:
-                if parent != Path("."):
-                    handoff[parent.as_posix()] = None
-            fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
-            (scratch / "staged").mkdir(parents=True)
-            return
+        if fault_kind == "untouched setup":
+            assert not (root / "user-file.txt").exists()
+            assert not (sys_dir / "runtimes.json").exists()
+            assert not (sys_dir / "tool-catalog.v1.json").exists()
         scratch.mkdir(parents=True)
-        plan = {"current_version": inputs["baseline_version"], "target_version": version}
+        backup = scratch / "backup"
+        journal = scratch / "journal.json"
+        plan = {"current_version": inputs["baseline_version"], "target_version": version,
+                "backup_dir": str(backup), "journal_path": str(journal)}
         if fault_kind == "wrong baseline":
             plan["current_version"] = "7.1.0"
         if fault_kind == "wrong candidate":
@@ -1032,6 +1078,21 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             (root / "another.exe.old").write_bytes(launcher)
         if fault_kind == "missing proposal":
             (artifact / "proposal.json").unlink()
+        if fault_kind == "declaration change":
+            upgrade_harness.write_json(sys_dir / "tool-catalog.v1.json", {"tools": [{"tool_id": "changed"}]})
+        if fault_kind == "proposed declaration change":
+            upgrade_harness.write_json(artifact / "tool-catalog.proposed.json", {"tools": [{"tool_id": "changed"}]})
+        if expected == "FAILED_ROLLED_BACK":
+            if fault_kind == "pre-handoff loss":
+                (root / "user-file.txt").unlink()
+            handoff = upgrade_harness.tree_inventory(root, scratch)
+            fault.with_suffix(".inventory.json").write_text(json.dumps(handoff), encoding="utf-8")
+            (scratch / "staged/new").mkdir(parents=True)
+            (root / "new").mkdir()
+            return applied["artifact_dir"]
+        (backup / "_sys").mkdir(parents=True)
+        shutil.copyfile(sys_dir / "env.json", backup / "_sys/env.json")
+        upgrade_harness.write_json(journal, {"status": "COMPLETED"})
         for path, content in payload.items():
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1040,13 +1101,28 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
 
     monkeypatch.setattr(upgrade_harness, "seed_continuity_root", seed_declarations)
     monkeypatch.setattr(upgrade_harness, "public_update", update)
+    if fault_kind == "late smoke failure":
+        def fail_smoke(*args, **kwargs):
+            raise ValueError("fixture smoke failure")
+        monkeypatch.setattr(upgrade_harness, "continuity_smoke", fail_smoke)
     out = tmp_path / "receipt.json"
-    result = upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)])
+    work = tmp_path / "work"
+    freeze_fixture(kit, work)
+    scenario = {"pre-handoff loss": "rollback", "rollback": "rollback",
+                "untouched setup": "unmodified"}.get(fault_kind, "customised")
+    result = upgrade_harness.main(["continuity-run", str(kit), str(work), str(out), scenario])
     receipt = json.loads(out.read_bytes())
     if diagnostic:
         assert result == 1, receipt
         assert receipt["status"] == "HOLD"
         assert diagnostic in receipt["error"], receipt
+        if fault_kind == "late smoke failure":
+            verified = receipt["customised"]["verified_files"]
+            assert len(verified) == 12
+            assert verified["Engram.exe.old"] == hashlib.sha256(launcher).hexdigest()
+            assert all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in verified.values())
+        if fault_kind == "pre-handoff loss":
+            assert receipt["rollback"]["helper_undo"]["status"] == "PASS"
         extra_name = {"neighbor": "unexpected.txt", "directory": "unexpected-directory",
                       "another old file": "another.exe.old",
                       "old launcher": "Engram.exe.old"}.get(fault_kind)
@@ -1056,24 +1132,108 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
     else:
         assert result == 0, receipt
         assert receipt["status"] == "PASS"
+        if scenario == "rollback":
+            assert receipt[scenario]["pre_update_inventory"] == "PASS"
+            assert receipt[scenario]["helper_undo"]["leftover_empty_directories"] == ["new"]
+        if scenario == "unmodified":
+            assert receipt["pack"] == "NOT_RUN"
+            assert receipt[scenario]["lite"] is None
         if released:
-            for name in ("customised", "unmodified"):
-                assert receipt[name]["released_updater_residue"] == ["Engram.exe.old"]
+            assert receipt[scenario]["verified_files"]["Engram.exe.old"] == hashlib.sha256(launcher).hexdigest()
 
 
 def test_continuity_verifies_managed_python_before_provisioning(tmp_path, monkeypatch, continuity_guest):
     kit, archive, _ = continuity_guest
     archive.write_bytes(b"tampered managed Python")
+    work = tmp_path / "work"
+    freeze_fixture(kit, work)
 
     def extract(package, destination):
         pytest.fail(f"provisioning started before managed Python was verified: {package.name}")
 
     monkeypatch.setattr(upgrade_harness.provisioner, "_extract", extract)
     out = tmp_path / "receipt.json"
-    assert upgrade_harness.main(["continuity-run", str(kit), str(tmp_path / "work"), str(out)]) == 1
+    assert upgrade_harness.main(["continuity-run", str(kit), str(work), str(out), "customised"]) == 1
     receipt = json.loads(out.read_bytes())
     assert receipt["pack"] == "NOT_RUN"
     assert receipt["error"] == f"reviewed managed Python digest mismatch inside guest: {archive.name}"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the public release command is a Windows batch file")
+@pytest.mark.parametrize(("mode", "embeddable"), [
+    ("matching", False), ("missing", False), ("wrong invocation", False), ("matching", True),
+])
+def test_public_update_transports_artifact_from_installed_command(tmp_path, mode, embeddable):
+    root = tmp_path / "installed"
+    sys_dir = root / "_sys"
+    core = sys_dir / "core"
+    site_packages = sys_dir / "env/python/Lib/site-packages"
+    site_packages.mkdir(parents=True)
+    if embeddable:
+        interpreter = copy_embeddable_engine(sys_dir / "env/python", enable_site=True)
+        flags = "-B -X utf8"
+        load_hook = ""
+    else:
+        interpreter = Path(sys.executable)
+        flags = "-I -S -B"
+        load_hook = f"site.addsitedir({str(site_packages)!r})"
+    core.mkdir()
+    (core / "__init__.py").touch()
+    (core / "root.py").write_text("def bootstrap_root_package(path): pass\n", encoding="utf-8")
+    helper = core / "core_update_helper.ps1"
+    helper.write_bytes(b"fixture released helper")
+    (core / "provisioner.py").write_text(
+        "def _launch_detached_powershell_helper(helper, plan, workdir): pass\n", encoding="utf-8",
+    )
+    artifact_dir = "_sys/data/state/update/proposals/2026-01-01T00-00-00Z"
+    (core / "updater.py").write_text(
+        f"""from pathlib import Path
+import json, shutil
+from core import provisioner
+
+def run(ctx):
+    assert ctx["migration"] == "completed"
+    root = Path(__file__).resolve().parent
+    scratch = root.parent / "data/temp/core-update/7.2.4"
+    scratch.mkdir(parents=True)
+    helper = scratch / "core_update_helper.ps1"
+    shutil.copyfile(root / helper.name, helper)
+    plan = scratch / "plan.json"
+    plan.touch()
+    provisioner._launch_detached_powershell_helper(helper, plan, scratch)
+    (scratch / "journal.json").write_text(json.dumps({{"status": "COMPLETED"}}))
+    return {{"status": "success", "apply_result": {{"artifact_dir": {artifact_dir!r}}}}}
+""", encoding="utf-8",
+    )
+    dispatcher = root / "test_dispatcher.py"
+    dispatcher.write_text(
+        f"""import json, site, sys
+from pathlib import Path
+assert sys.argv[1:] == ["update", "--only", "core", "--yes"]
+{load_hook}
+from core import updater
+assert updater.run({{"migration": "completed"}})["status"] == "success"
+scratch = Path({str(sys_dir / "data/temp/core-update/7.2.4")!r})
+transport = scratch / "updater-artifact.json"
+if {mode!r} == "missing":
+    transport.unlink(missing_ok=True)
+elif {mode!r} == "wrong invocation":
+    transport.write_text(json.dumps({{"invocation": "another-run", "artifact_dir": {artifact_dir!r}}}))
+(scratch / "snapshot-ran").touch()
+""", encoding="utf-8",
+    )
+    (root / "engram.cmd").write_text(
+        f'@echo off\n"{interpreter}" {flags} "%~dp0test_dispatcher.py" %*\nexit /b %errorlevel%\n',
+        encoding="utf-8",
+    )
+    update_args = (root, sys_dir, tmp_path / "unused.ps1", dict(os.environ), "7.2.4", "COMPLETED")
+    if mode == "matching":
+        assert upgrade_harness.public_update(*update_args, continuity=True) == artifact_dir
+    else:
+        with pytest.raises(ValueError, match="updater-artifact.json for this invocation"):
+            upgrade_harness.public_update(*update_args, continuity=True)
+    assert (sys_dir / "data/temp/core-update/7.2.4/snapshot-ran").is_file()
+    assert not list(site_packages.iterdir())
 
 
 @pytest.mark.parametrize("relation", (-1, 0, 1))
@@ -1115,7 +1275,11 @@ def test_continuity_seed_and_receipt(tmp_path, custom):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(_SYS_DIR / filename, dest)
     stock_env = (sys_dir / "env.json").read_bytes()
+    stock_tree = upgrade_harness.tree_inventory(root)
     upgrade_harness.seed_continuity_root(root, custom=custom)
+    if not custom:
+        assert upgrade_harness.tree_inventory(root) == stock_tree
+        return
     seeded_env = (sys_dir / "env.json").read_bytes()
     scripts = sorted(p.name for p in (sys_dir / "cli").glob("*.cmd"))
     assert len(scripts) == (2 if custom else 1)
@@ -1133,7 +1297,7 @@ def test_continuity_seed_and_receipt(tmp_path, custom):
         live = sys_dir / filename
         proposed = tmp_path / filename
         check_tool_updates._write_json(proposed, json.loads(live.read_bytes()))
-        assert live.read_bytes() == proposed.read_bytes(), filename
+        assert live.read_bytes() != proposed.read_bytes(), filename
 
     scratch = sys_dir / "data/temp/core-update/7.2.4"
     backup = scratch / "backup"
@@ -1149,6 +1313,7 @@ def test_continuity_seed_and_receipt(tmp_path, custom):
     receipt = upgrade_harness.verify_env_backup(root, scratch, seeded_env, stock_env)
     assert receipt == {
         "backup_path": backup_env.relative_to(root).as_posix(),
+        "backup_sha256": hashlib.sha256(seeded_env).hexdigest(),
         "backup_bytes_equal": True,
         "candidate_bytes_equal": True,
         "journal_status": "COMPLETED",

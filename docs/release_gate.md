@@ -358,28 +358,44 @@ bookkeeping before handoff remains in that inventory. Success must install the
 candidate version and preserve seeded user data. Promotion requires both
 `scenarios: {upgrade: PASS, rollback: PASS}` and the recorded updater source.
 
-The offline continuity guest checks successful overlays against the inventory
-taken before the updater. For the released core-only updater, it accepts the
-current run's proposal, declaration copies, backups and diffs, and matching
-receipt at their exact paths under `_sys/data/state/update/`. The updater's
-returned proposal path binds the records to this invocation, and the helper
-plan supplies the baseline and candidate versions. The gate checks the JSON
-record shapes, handoff marker, original declaration hashes and unchanged
-declaration artifacts. The inventory permits the parent directories required by
-those files. For the 3.13.2 baseline, each successful scenario requires the
-root-level `Engram.exe.old` to match the pre-update `Engram.exe` and lists it in
-`released_updater_residue`. Missing or mismatched backup bytes fail the gate.
-Other additions, changes and deletions outside the candidate overlay and helper
-scratch fail the inventory. Rollback still compares against the handoff tree.
+The branch continuity rehearsal pins the published 3.13.2 portable ZIP and
+checks its SHA-256 and the pinned Python media. A connected Windows guest
+runs the release's `_sys/core/bootstrap.bat --skip-update --skip-ai --skip-vscode`
+with input closed. The setup receipt records that AI CLIs and VS Code were
+omitted, and records the released doctor's checks, install identity, core venv
+and venv snapshot before the guest is frozen. A failed setup produces
+`setup unavailable` and a HOLD. The workflow commits the stopped setup guest to
+a local image and starts fresh guests from it with `--network none`. Each guest
+checks for outbound interfaces before and after the rehearsal.
 
-Normal 3.13.2 setup creates `_sys/data/setup-files` and `_sys/tools/apps` and
-installs an interpreter in `_sys/env/venv`. The offline continuity guest currently
-commits install identity after staging the embedded engine and installing the
-pack prerequisites separately. It still needs released provisioning before the
-pre-update snapshot. An empty `_sys/env/venv` created by a core-only update fails
-the updated client's `doctor` check. Startup and core-only update in 3.13.3 do
-not repair it automatically. The gate treats this as a product blocker and
-keeps the directory and health checks strict.
+The unmodified scenario uses the installed tree produced by setup. The
+customised and rollback scenarios add user fixtures, differently formatted
+declarations and the Lite pack using the verified offline media. The staged
+media is detached before invoking released `engram.cmd update --only core --yes`.
+The harness observes the updater's result and verifies the released helper at
+handoff. A per-invocation identifier binds the transported proposal path to the
+update, and the helper plan supplies both versions.
+
+The success inventory checks the candidate overlay and all pre-update paths.
+The gate verifies the exact proposal and receipt records, declaration backup
+bytes from the actual pre-update source, empty diffs, and unchanged JSON values
+in both proposed and live declarations. This accounts for declaration creation
+from shipped defaults and reserialization. The released success handoff must
+leave `Engram.exe.old` with the original launcher digest. The gate writes each
+accepted file and SHA-256 into the scenario receipt as it verifies the file,
+including the original environment backup. Later HOLDs retain that evidence.
+
+Rollback independently compares the restored tree with the helper-handoff
+inventory and the pre-update inventory. The latter accounts for the verified
+released bookkeeping at its exact paths and the helper's empty directories.
+User data lost before helper handoff fails the pre-update comparison even when
+helper undo succeeds. Each guest's receipt is copied out before guest cleanup.
+The continuity step has a 40-minute budget within the 70-minute upgrade job.
+
+Doctor treats an empty legacy venv directory as absent when the installation
+record has no venv evidence. If the record shows a venv existed, a missing
+interpreter is an error. The continuity inventory still checks directory
+creation and the released setup must have a working core interpreter.
 
 ## Release notes source
 

@@ -198,7 +198,7 @@ jobs:
     needs: build-candidate
     # Match the Windows container base image used by the disconnected rehearsal.
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 70
     permissions:
       contents: read
     steps:
@@ -297,7 +297,7 @@ jobs:
           path: release/upgrade_evidence.json
           if-no-files-found: error
           retention-days: 30
-      - name: Select and download the latest published stable portable baseline
+      - name: Select and download the pinned stable portable baseline
         id: continuity-baseline
         if: ${{ success() && github.ref_type != 'tag' }}
         shell: pwsh
@@ -310,7 +310,7 @@ jobs:
           $pages = Join-Path $base 'releases.json'
           gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" > $pages
           if ($LASTEXITCODE) { throw 'HOLD: cannot list published baselines' }
-          $selection = python -B tools/release_gate/upgrade_harness.py select-baseline $pages
+          $selection = python -B tools/release_gate/upgrade_harness.py select-baseline $pages --required-tag v3.13.2
           if ($LASTEXITCODE) { throw 'HOLD: no verified portable baseline selection' }
           $baseline = $selection | ConvertFrom-Json
           "CONTINUITY_TAG=$($baseline.tag)" >> $env:GITHUB_ENV
@@ -329,9 +329,10 @@ jobs:
           $baseline = Join-Path $env:CONTINUITY_DIR 'baseline.zip'
           python -B tools/release_gate/upgrade_harness.py continuity-stage $env:CONTINUITY_DIR $baseline $env:CONTINUITY_TAG $env:CONTINUITY_BASELINE_SHA
           if ($LASTEXITCODE) { throw 'HOLD: could not stage reviewed continuity inputs' }
-      - name: Rehearse released installation continuity without an outbound interface
+      - name: Freeze released setup and rehearse continuity in disconnected guests
         id: continuity
         if: ${{ !cancelled() && steps.continuity-stage.outcome == 'success' }}
+        timeout-minutes: 40
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -340,29 +341,70 @@ jobs:
           if ($service.Status -ne 'Running') { Start-Service docker }
           $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
           $image = 'mcr.microsoft.com/windows/servercore:ltsc2022'
-          $container = docker create --isolation process --network none --env "GITHUB_RUN_ID=$env:GITHUB_RUN_ID" --env "GITHUB_RUN_ATTEMPT=$env:GITHUB_RUN_ATTEMPT" $image C:\kit\engine\python.exe -B -X utf8 C:\kit\tools\release_gate\upgrade_harness.py continuity-run C:\kit C:\rehearsal C:\continuity.json
-          if ($LASTEXITCODE) { throw 'HOLD: cannot create disconnected guest' }
-          $rehearsalSucceeded = $false
+          $frozen = "engram-continuity:$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $kit = Join-Path $env:CONTINUITY_DIR 'kit'
+          $runEnv = @('--env', "GITHUB_RUN_ID=$env:GITHUB_RUN_ID", '--env', "GITHUB_RUN_ATTEMPT=$env:GITHUB_RUN_ATTEMPT")
+          $guest = @('C:\kit\engine\python.exe', '-B', '-X', 'utf8', 'C:\kit\tools\release_gate\upgrade_harness.py')
+          $guestPaths = @('C:\kit', 'C:\rehearsal', 'C:\continuity.json')
+          $setup = docker create --isolation process --network nat @runEnv $image @guest continuity-setup @guestPaths
+          if ($LASTEXITCODE) { throw 'HOLD: setup unavailable (cannot create connected guest)' }
+          $committed = $false
+          $failed = $false
           try {
-            docker cp (Join-Path $env:CONTINUITY_DIR 'kit') "${container}:C:\kit"
-            if ($LASTEXITCODE) { throw 'HOLD: cannot transfer verified kit to guest' }
-            docker start --attach $container
-            $guestExit = $LASTEXITCODE
-            docker cp "${container}:C:\continuity.json" (Join-Path $env:CONTINUITY_DIR 'receipt.json')
-            $receiptExit = $LASTEXITCODE
-            if ($guestExit) {
-              if ($receiptExit) { Write-Warning "Could not recover the guest receipt (docker cp exit $receiptExit)" }
-              throw "HOLD: continuity rehearsal failed (guest exit $guestExit)"
-            }
-            if ($receiptExit) { throw "HOLD: could not recover the continuity receipt (docker cp exit $receiptExit)" }
-            $rehearsalSucceeded = $true
+            docker cp $kit "${setup}:C:\kit"
+            if ($LASTEXITCODE) { throw 'HOLD: setup unavailable (cannot transfer verified kit)' }
+            docker start --attach $setup
+            $setupExit = $LASTEXITCODE
+            docker cp "${setup}:C:\continuity.json" (Join-Path $env:CONTINUITY_DIR 'setup.json')
+            $copyExit = $LASTEXITCODE
+            if ($setupExit -or $copyExit) { throw "HOLD: setup unavailable (guest $setupExit, receipt $copyExit)" }
+            # The setup command has exited. Commit the stopped container with its installed root at the same path.
+            docker commit $setup $frozen
+            if ($LASTEXITCODE) { throw 'HOLD: setup unavailable (cannot freeze installed guest)' }
+            $committed = $true
           } finally {
-            docker rm $container
+            docker rm $setup
             if ($LASTEXITCODE) {
-              if ($rehearsalSucceeded) { throw 'HOLD: could not remove continuity guest' }
-              Write-Warning 'Could not remove continuity guest after failure'
+              Write-Warning 'Could not remove continuity setup guest'
+              $failed = $true
             }
           }
+          try {
+            foreach ($scenario in @('customised', 'unmodified', 'rollback')) {
+              $container = docker create --isolation process --network none @runEnv $frozen @guest continuity-run @guestPaths $scenario
+              if ($LASTEXITCODE) {
+                Write-Warning "Cannot create disconnected guest for $scenario"
+                $failed = $true
+                continue
+              }
+              try {
+                docker start --attach $container
+                $guestExit = $LASTEXITCODE
+                docker cp "${container}:C:\continuity.json" (Join-Path $env:CONTINUITY_DIR "$scenario.json")
+                $copyExit = $LASTEXITCODE
+                if ($guestExit -or $copyExit) {
+                  Write-Warning "Continuity $scenario held (guest $guestExit, receipt $copyExit)"
+                  $failed = $true
+                }
+              } finally {
+                docker rm $container
+                if ($LASTEXITCODE) {
+                  Write-Warning "Could not remove disconnected guest for $scenario"
+                  $failed = $true
+                }
+              }
+            }
+          } finally {
+            if ($committed) {
+              docker image rm $frozen
+              if ($LASTEXITCODE) {
+                Write-Warning 'Could not remove frozen continuity image'
+                $failed = $true
+              }
+            }
+          }
+          if ($failed) { throw 'HOLD: continuity rehearsal failed' }
+
       - name: Ensure continuity receipt on failure
         if: always() && github.ref_type != 'tag'
         shell: pwsh
@@ -372,21 +414,37 @@ jobs:
           CONTINUITY_OUTCOME: ${{ steps.continuity.outcome }}
         run: |
           $base = Join-Path $env:RUNNER_TEMP "continuity-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $receipt = Join-Path $base 'receipt.json'
-          if (!(Test-Path -LiteralPath $receipt)) {
-            New-Item -ItemType Directory -Force -Path $base | Out-Null
-            @{
-              status = 'HOLD'
-              pack = 'NOT_RUN'
-              run_id = $env:GITHUB_RUN_ID
-              run_attempt = $env:GITHUB_RUN_ATTEMPT
-              commit = $env:GITHUB_SHA
-              baseline_tag = $env:CONTINUITY_TAG
-              baseline_sha256 = $env:CONTINUITY_BASELINE_SHA
-              baseline_selection = $env:BASELINE_OUTCOME
-              staging = $env:STAGE_OUTCOME
-              rehearsal = $env:CONTINUITY_OUTCOME
-            } | ConvertTo-Json | Set-Content -LiteralPath $receipt -Encoding utf8
+          New-Item -ItemType Directory -Force -Path $base | Out-Null
+          $evidence = @{
+            status = 'HOLD'
+            run_id = $env:GITHUB_RUN_ID
+            run_attempt = $env:GITHUB_RUN_ATTEMPT
+            commit = $env:GITHUB_SHA
+            baseline_tag = $env:CONTINUITY_TAG
+            baseline_sha256 = $env:CONTINUITY_BASELINE_SHA
+            baseline_selection = $env:BASELINE_OUTCOME
+            staging = $env:STAGE_OUTCOME
+            rehearsal = $env:CONTINUITY_OUTCOME
+          }
+          foreach ($phase in @('setup', 'customised', 'unmodified', 'rollback')) {
+            $path = Join-Path $base "$phase.json"
+            try {
+              $evidence[$phase] = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+            } catch {
+              $evidence[$phase] = @{ status = 'NOT_RUN'; receipt = 'unavailable' }
+            }
+          }
+          if ($env:CONTINUITY_OUTCOME -eq 'success' -and $evidence.setup.status -eq 'PASS' -and
+              $evidence.customised.status -eq 'PASS' -and $evidence.unmodified.status -eq 'PASS' -and
+              $evidence.rollback.status -eq 'PASS') {
+            $evidence.status = 'PASS'
+          } elseif ($env:STAGE_OUTCOME -eq 'success' -and $evidence.setup.status -ne 'PASS') {
+            $evidence.setup.status = 'HOLD'
+            $evidence.setup.classification = 'setup unavailable'
+          }
+          $evidence | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $base 'receipt.json') -Encoding utf8
+          if ($env:CONTINUITY_OUTCOME -eq 'success' -and $evidence.status -ne 'PASS') {
+            throw 'HOLD: missing successful continuity receipts'
           }
       - name: Upload continuity receipt
         if: always() && github.ref_type != 'tag'
