@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "inputs": {
+    "baseline": null,
+    "live": null,
+    "candidate": null,
+    "override": null
+  },
+  "rows": [
+    {
+      "map": "env_vars",
+      "key": "DEMO_DELETE",
+      "baseline": "remove",
+      "live": null,
+      "candidate": "remove",
+      "saved": null,
+      "proposal": {"take": "live"},
+      "decision": {
+        "take": "live"
+      }
+    },
+    {
+      "map": "env_vars",
+      "key": "DEMO_EDIT",
+      "baseline": "original",
+      "live": "local",
+      "candidate": "updated",
+      "saved": null,
+      "proposal": null,
+      "decision": {
+        "take": "live"
+      }
+    },
+    {
+      "map": "env_vars",
+      "key": "DEMO_NEW",
+      "baseline": null,
+      "live": "new",
+      "candidate": null,
+      "saved": null,
+      "proposal": {"take": "live"},
+      "decision": {
+        "take": "live"
+      }
+    },
+    {
+      "map": "env_vars",
+      "key": "DEMO_RETAIN",
+      "baseline": "original",
+      "live": "local",
+      "candidate": null,
+      "saved": null,
+      "proposal": null,
+      "decision": {
+        "take": "add"
+      }
+    },
+    {
+      "map": "path_entries",
+      "key": null,
+      "baseline": [
+        {
+          "base": "sys",
+          "sub": "cli"
+        },
+        {
+          "base": "root",
+          "sub": "bin"
+        }
+      ],
+      "live": [
+        {
+          "base": "root",
+          "sub": "bin"
+        },
+        {
+          "base": "sys",
+          "sub": "cli"
+        }
+      ],
+      "candidate": [
+        {
+          "base": "sys",
+          "sub": "cli"
+        },
+        {
+          "base": "root",
+          "sub": "bin"
+        },
+        {
+          "base": "tools",
+          "sub": "extra"
+        }
+      ],
+      "saved": null,
+      "proposal": null,
+      "decision": {
+        "take": "value",
+        "value": [
+          {
+            "base": "root",
+            "sub": "bin"
+          },
+          {
+            "base": "tools",
+            "sub": "extra"
+          },
+          {
+            "base": "sys",
+            "sub": "cli"
+          }
+        ]
+      }
+    }
+  ]
+}

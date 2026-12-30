@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "env_vars": {
+    "DEMO_KEEP": {
+      "op": "replace",
+      "value": "saved"
+    },
+    "DEMO_DORMANT": {
+      "op": "replace",
+      "value": "saved"
+    }
+  }
+}

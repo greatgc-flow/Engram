@@ -6,18 +6,13 @@ Physical root is source of truth.
 import os
 import re
 import sys
-import json
 import subprocess
 import time
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
-from core import cli_help, provisioner
-
-
-def _load_json(path: Path) -> dict:
-    return provisioner.load_json_with_fallback(path)
+from core import cli_help, env_overrides, provisioner
 
 
 # The only 2 settings _sys/local.config.bat.template documents. Kept as an
@@ -71,73 +66,42 @@ def _load_local_config_overrides(sys_dir: Path) -> dict[str, str]:
     return overrides
 
 
-def _resolve_path_entry(base: str, sub: str, sys_dir: Path, base_dir: Path | None = None) -> Path:
-    # "engram" (dotdir consolidation, ratified 2026-09-09, item 6): the
-    # consolidated personal/durable-settings root for Engram-managed AI
-    # CLIs, at the portable root -- a sibling of _sys/, not under it, so
-    # `base_dir` (not `sys_dir`) anchors it. Falls back to sys_dir's parent
-    # if base_dir isn't supplied, so existing callers that only pass
-    # sys_dir don't break.
-    bases = {
-        "sys":    sys_dir,
-        "env":    sys_dir / "env",
-        "tools":  sys_dir / "tools",
-        "engram": (base_dir if base_dir is not None else sys_dir.parent) / ".engram",
-        # Portable root (engram.cmd folder): pack launch shims live in <root>in.
-        "root":   base_dir if base_dir is not None else sys_dir.parent,
-    }
-    return bases.get(base, sys_dir) / sub
+def build_env(
+    base_dir: Path, sys_dir: Path, env_cfg: env_overrides.EffectiveEnv | dict | None = None,
+) -> dict[str, str]:
+    """Build the sandboxed environment from the managed settings."""
+    if env_cfg is None:
+        env_cfg = _load_launch_settings(base_dir, sys_dir)
 
-
-def _path_entries(env_cfg, sys_dir, base_dir):
-    entries = []
-    for entry in env_cfg.get("path_entries", []):
-        base, sub = entry.get("base", "sys"), entry.get("sub", "")
-        path = _resolve_path_entry(base, sub, sys_dir, base_dir)
-        # An open Engram terminal must find shims created by a later first install.
-        if (base, sub) == ("root", "bin") or path.exists():
-            entries.append(str(path))
-    return entries
-
-
-def build_env(base_dir: Path, sys_dir: Path) -> dict:
-    """Build the sandboxed environment dict from env.json."""
-    env_cfg  = _load_json(sys_dir / "env.json")
-    env      = os.environ.copy()
+    env = os.environ.copy()
+    if isinstance(env_cfg, env_overrides.EffectiveEnv):
+        managed = {key.upper(): value for key, value in env_cfg.env_vars.items()}
+        for key, spec in env_cfg.tool_env_vars.items():
+            managed[key.upper()] = str(env_overrides.path_target(spec, base_dir, sys_dir))
+        managed.update(_load_local_config_overrides(sys_dir))
+        managed.update({
+            key.upper(): value for key, value in os.environ.items()
+            if key.upper() in env_overrides.LAUNCHER_CONTROLS
+        })
+        env = {key: value for key, value in env.items() if key.upper() not in managed}
+        env.update(managed)
 
     env["BASE_DIR"] = str(base_dir)
-    env["SYS_DIR"]  = str(sys_dir)
+    env["SYS_DIR"] = str(sys_dir)
 
     sandbox_temp = sys_dir / "data" / "temp"
     sandbox_temp.mkdir(parents=True, exist_ok=True)
     env["TEMP"] = env["TMP"] = str(sandbox_temp)
 
-    # Static env vars
-    for k, v in env_cfg.get("env_vars", {}).items():
-        env[k] = str(v)
-
-    # Tool env vars (path-based). A local.config.bat override for a given
-    # key wins over the computed portable-path default.
-    overrides = _load_local_config_overrides(sys_dir)
-    for k, spec in env_cfg.get("tool_env_vars", {}).items():
-        if k in overrides:
-            env[k] = overrides[k]
-        else:
-            env[k] = str(_resolve_path_entry(spec["base"], spec["sub"], sys_dir, base_dir))
-
-    # .engram/ subdirs (dotdir consolidation, item 6): created idempotently
-    # so a tool redirected there via the env vars above always finds a real
-    # directory on first launch, without needing a separate migration step.
-    # Derived directly from tool_env_vars (not a separately-hardcoded list)
-    # so a new "base": "engram" entry can't silently go uncreated.
-    for spec in env_cfg.get("tool_env_vars", {}).values():
-        if spec.get("base") == "engram":
-            _resolve_path_entry(spec["base"], spec["sub"], sys_dir, base_dir).mkdir(
-                parents=True, exist_ok=True
-            )
-
-    # PATH from env.json path_entries
-    env["PATH"] = ";".join(_path_entries(env_cfg, sys_dir, base_dir)) + ";" + env.get("PATH", "")
+    if isinstance(env_cfg, env_overrides.EffectiveEnv):
+        for spec in env_cfg.tool_env_vars.values():
+            if spec.base == "engram":
+                env_overrides.path_target(spec, base_dir, sys_dir).mkdir(parents=True, exist_ok=True)
+        env["PATH"] = env_overrides.prepend_path(
+            env_cfg.path_entries, env.get("PATH", ""), base_dir, sys_dir, ";",
+        )
+    else:
+        _apply_legacy_settings(env, env_cfg, base_dir, sys_dir)
 
     # Git config -- retargeted to .engram/git/.gitconfig (item 6). The
     # .exists() guard is deliberately kept: retargeting must not fabricate
@@ -153,6 +117,30 @@ def build_env(base_dir: Path, sys_dir: Path) -> dict:
         env.pop("PYTHONHOME", None)
 
     return env
+
+
+def _load_launch_settings(base_dir: Path, sys_dir: Path) -> env_overrides.EffectiveEnv | dict:
+    effective = env_overrides.load_override(base_dir, sys_dir)
+    return effective if effective is not None else env_overrides.read_legacy_defaults(sys_dir)
+
+
+def _apply_legacy_settings(env: dict[str, str], document: dict, base_dir: Path, sys_dir: Path) -> None:
+    for key, value in document.get("env_vars", {}).items():
+        env[key] = str(value)
+    overrides = _load_local_config_overrides(sys_dir)
+    tools = document.get("tool_env_vars", {})
+    for key, spec in tools.items():
+        if key in overrides:
+            env[key] = overrides[key]
+        else:
+            target = env_overrides.PathSpec(spec["base"], spec["sub"])
+            env[key] = str(env_overrides.legacy_path_target(target, base_dir, sys_dir))
+    for spec in tools.values():
+        if spec.get("base") == "engram":
+            target = env_overrides.PathSpec(spec["base"], spec["sub"])
+            env_overrides.legacy_path_target(target, base_dir, sys_dir).mkdir(parents=True, exist_ok=True)
+    entries = env_overrides.legacy_path_entries(document, base_dir, sys_dir)
+    env["PATH"] = ";".join(entries) + ";" + env.get("PATH", "")
 
 
 def _resolve_default_target(base_dir: Path, sys_dir: Path) -> Path:
@@ -201,9 +189,16 @@ def _note_root_drift(base_dir: Path, sys_dir: Path, print_fn=print) -> str:
 
 def main(ctx: dict) -> None:
     """Launch the sandbox: build env, open VS Code."""
+    sys_dir = ctx["sys_dir"]
+    env_cfg = _load_launch_settings(ctx["base_dir"], sys_dir)
+    hidden_default = None
+    if isinstance(env_cfg, env_overrides.EffectiveEnv):
+        hidden_default = next(
+            (value for key, value in env_cfg.env_vars.items() if key.upper() == "ENGRAM_HIDDEN_LAUNCH"),
+            None,
+        )
     # Consume the one-shot wrapper marker before any helper can spawn a child.
-    hidden = os.environ.pop("ENGRAM_HIDDEN_LAUNCH", None) == "1"
-    sys_dir  = ctx["sys_dir"]
+    hidden = os.environ.pop("ENGRAM_HIDDEN_LAUNCH", hidden_default) == "1"
 
     # Log setup
     import state_paths
@@ -233,7 +228,7 @@ def main(ctx: dict) -> None:
             stack.enter_context(redirect_stdout(output))
             stack.enter_context(redirect_stderr(output))
         try:
-            _launch(ctx, hidden=hidden, log_dir=log_dir, log=log)
+            _launch(ctx, env_cfg, hidden=hidden, log_dir=log_dir, log=log)
         except Exception as exc:
             # Hidden mode has no console: keep unexpected failures in the start log too.
             if hidden:
@@ -241,7 +236,9 @@ def main(ctx: dict) -> None:
             raise
 
 
-def _launch(ctx: dict, *, hidden: bool, log_dir: Path, log) -> None:
+def _launch(
+    ctx: dict, env_cfg: env_overrides.EffectiveEnv | dict, *, hidden: bool, log_dir: Path, log,
+) -> None:
     base_dir = ctx["base_dir"]
     sys_dir = ctx["sys_dir"]
     args = ctx["args"]
@@ -254,12 +251,16 @@ def _launch(ctx: dict, *, hidden: bool, log_dir: Path, log) -> None:
     log(f"Started : {datetime.now()}")
     log(f"BASE    : {base_dir}")
 
-    env = build_env(base_dir, sys_dir)
+    env = build_env(base_dir, sys_dir, env_cfg)
+    has_override = isinstance(env_cfg, env_overrides.EffectiveEnv)
+    if has_override:
+        env.pop("ENGRAM_HIDDEN_LAUNCH", None)
+    controls = env if has_override else os.environ
 
     # Determine target
     raw_target = args[0] if args else ""
     if raw_target:
-        caller_cwd = os.environ.get("ENGRAM_CALLER_CWD")
+        caller_cwd = controls.get("ENGRAM_CALLER_CWD")
         if caller_cwd:
             raw_target = str((Path(caller_cwd) / raw_target).resolve())
         else:
@@ -280,7 +281,7 @@ def _launch(ctx: dict, *, hidden: bool, log_dir: Path, log) -> None:
 
     os.chdir(target_dir)
 
-    startup = os.environ.get("ENGRAM_STARTUP", "").strip() if not raw_target else ""
+    startup = controls.get("ENGRAM_STARTUP", "").strip() if not raw_target else ""
     if startup.lower() == "cmd":
         argv = ["cmd.exe", "/d", "/k"]
         if hidden:

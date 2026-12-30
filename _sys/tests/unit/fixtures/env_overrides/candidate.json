@@ -1,0 +1,29 @@
+{
+  "_comment": "Synthetic candidate defaults",
+  "env_vars": {
+    "DEMO_KEEP": "common",
+    "DEMO_EDIT": "updated",
+    "DEMO_DELETE": "remove",
+    "DEMO_SHIPPED": "new"
+  },
+  "tool_env_vars": {
+    "NPM_CONFIG_PREFIX": {
+      "base": "tools",
+      "sub": "original"
+    }
+  },
+  "path_entries": [
+    {
+      "base": "sys",
+      "sub": "cli"
+    },
+    {
+      "base": "root",
+      "sub": "bin"
+    },
+    {
+      "base": "tools",
+      "sub": "extra"
+    }
+  ]
+}

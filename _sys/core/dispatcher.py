@@ -19,7 +19,7 @@ bootstrap_root_package(sys_dir)
 if str(sys_dir) not in sys.path:
     sys.path.insert(0, str(sys_dir))
 
-from core import cli_help, provisioner, state_paths
+from core import cli_help, env_overrides, provisioner, state_paths
 
 
 def _load_json(path: Path) -> dict:
@@ -30,6 +30,7 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
     """Load environment.json and resolve all aliases to absolute Paths."""
     from core.env_loader import EnvironmentLoader
     effective_sys = target_sys_dir if target_sys_dir is not None else sys_dir
+    env_cfg = env_overrides.load_override(base_dir, effective_sys)
     config_path = effective_sys / "config" / "environment.json"
     # The physical dispatcher directory overrides even an explicit paths.sys.
     loader = EnvironmentLoader(
@@ -44,22 +45,24 @@ def _resolve_paths(base_dir: Path, target_sys_dir: Path | None = None) -> dict:
     # Also inject root and sys for legacy compat
     resolved["root"] = base_dir
     resolved["sys"] = effective_sys
-    # Inject portable path_entries from env.json into os.environ["PATH"] so subcommands
-    # have access to bundled tools (gh, git, etc.) even when invoked outside launcher.py
-    env_json_path = effective_sys / "env.json"
-    if env_json_path.exists():
-        try:
-            from core.launcher import _path_entries
-
-            env_cfg = _load_json(env_json_path)
-            current_path = os.environ.get("PATH", "")
-            existing = current_path.split(os.pathsep)
-            valid_entries = [p for p in _path_entries(env_cfg, effective_sys, base_dir) if p not in existing]
-            if valid_entries:
-                os.environ["PATH"] = os.pathsep.join([*valid_entries, current_path])
-        except Exception:
-            pass
-
+    # Add portable tools for subcommands invoked outside the launcher.
+    inherited = os.environ.get("PATH", "")
+    path = inherited
+    if env_cfg is not None:
+        path = env_overrides.prepend_path(env_cfg.path_entries, inherited, base_dir, effective_sys, os.pathsep)
+    else:
+        env_json_path = effective_sys / "env.json"
+        if env_json_path.exists():
+            try:
+                entries = env_overrides.legacy_path_entries(_load_json(env_json_path), base_dir, effective_sys)
+                existing = inherited.split(os.pathsep)
+                valid_entries = [entry for entry in entries if entry not in existing]
+                if valid_entries:
+                    path = os.pathsep.join([*valid_entries, inherited])
+            except Exception:
+                pass
+    if path != inherited:
+        os.environ["PATH"] = path
     return resolved
 
 
@@ -272,6 +275,9 @@ def main(argv: list[str]) -> int:
         return 1
     try:
         run_pipeline(argv[1].lower(), argv[2:])
+    except env_overrides.SettingsError as exc:
+        print(f"[Error] {exc}")
+        return 1
     except PipelineHandoff:
         return 75
     except PipelineFailure as exc:
