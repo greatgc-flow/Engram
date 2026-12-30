@@ -549,3 +549,91 @@ kit.read_kit(sys.argv[1], pins, known)
     expected = set(json.loads(before)["lockedPins"]) | {"compareplus", "jsontools"}
     assert set(json.loads(profile.read_bytes())["requested"]) == expected
     assert source.read_bytes() == before and not (root / apps_store.STATE).exists()
+
+@pytest.fixture
+def retirement_candidate(tmp_path):
+    if os.name != "nt":
+        pytest.skip("Windows sharing")
+    from core import apps_environment_ops
+    root = tmp_path / "_sys"
+    first = {"path": "g1-" + "1" * 32}
+    second = {"path": "g2-" + "2" * 32}
+    folder = apps_environment_ops.generation_path(root, "sample", second)
+    folder.mkdir(parents=True)
+    (folder / "pyvenv.cfg").touch()
+    apps_environment_ops.publish(root, {}, {"sample": {"active": "1", "generations": {"1": first, "2": second}}})
+    return root, folder
+
+
+@pytest.mark.parametrize("hold_file", [False, True])
+def test_retire_refuses_running_in_tree_interpreter(retirement_candidate, hold_file):
+    from core import apps_environment_ops
+    root, folder = retirement_candidate
+    # Use a real executable inside the generation, independent of venv redirectors.
+    source = Path(sys._base_executable)
+    for name in (source.name, f"python{sys.version_info.major}{sys.version_info.minor}.dll",
+                 f"python{sys.version_info.major}{sys.version_info.minor}.zip"):
+        shutil.copyfile(source.with_name(name), folder / name)
+    program = "import sys; held = open(sys.argv[1]) if sys.argv[1] else None; print('ready', flush=True); sys.stdin.read()"
+    with subprocess.Popen(
+        [str(folder / source.name), "-I", "-S", "-c", program, str(folder / "pyvenv.cfg") if hold_file else ""],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as child:
+        try:
+            assert child.stdout and child.stdout.readline().strip() == "ready"
+            try:
+                retired = apps_environment_ops.retire_generation(root, "sample", "2")
+            except ValueError as error:
+                assert isinstance(error.__cause__, PermissionError)
+                assert folder.is_dir()
+            else:
+                assert retired.is_dir() and not folder.exists()
+                assert child.poll() is None
+                assert not hold_file
+                pytest.xfail("Windows allowed renaming the folder of a running interpreter without a blocking file handle.")
+        finally:
+            if child.stdin:
+                child.stdin.close()
+            child.wait(timeout=15)
+
+
+@pytest.mark.parametrize("delete_sharing", [False, True])
+def test_retire_refuses_open_file_without_delete_sharing(retirement_candidate, delete_sharing):
+    import ctypes
+    from ctypes import wintypes
+    from core import apps_environment_ops
+    root, folder = retirement_candidate
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    create.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = create(str(folder / "pyvenv.cfg"), 0x80000000, 7 if delete_sharing else 3, None, 3, 0, None)
+    assert handle != ctypes.c_void_p(-1).value
+    try:
+        if delete_sharing:
+            try:
+                retired = apps_environment_ops.retire_generation(root, "sample", "2")
+            except ValueError as error:
+                assert isinstance(error.__cause__, PermissionError)
+                assert folder.is_dir()
+            else:
+                assert retired.is_dir() and not folder.exists()
+        else:
+            with pytest.raises(ValueError, match="open|Close|sharing"):
+                apps_environment_ops.retire_generation(root, "sample", "2")
+            assert folder.is_dir()
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def test_retire_documents_external_runtime_and_delete_sharing_limits(tmp_path, capsys):
+    from core import apps_cli
+    with pytest.raises(SystemExit) as exit:
+        apps_cli._main(tmp_path, ["environment", "retire", "--help"])
+    assert exit.value.code == 0
+    output = capsys.readouterr().out.lower()
+    assert "external runtime" in output and "delete sharing" in output

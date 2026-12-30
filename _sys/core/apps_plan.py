@@ -1,4 +1,4 @@
-"""Pure app selection and effect planning. Never performs I/O."""
+"""Plan app selections and delegate package-environment resolution."""
 
 import hashlib
 import json
@@ -117,6 +117,10 @@ def limit(v):
 
 
 def resolve(c, request, facts):
+    if request.get("kind") == "apps-environment":
+        from core import apps_environment_ops
+
+        return apps_environment_ops.preview_environment(facts["sys_dir"], request)
     installed = facts.get("installed", {})
     mode = request["operation"]
     if mode not in ("remove", "rollback", "update", "install"):

@@ -35,11 +35,11 @@ def _matches(root, intent):
     )
 
 
-def _state(root, *, read=None):
+def _state(root, *, read=None, state_path=STATE):
     if read is None:
-        path = _plain(root, STATE)
+        path = _plain(root, state_path)
         return apps_catalog.read(path) if path.exists() else {}
-    state = read(root / STATE)
+    state = read(root / state_path)
     if not isinstance(state, dict):
         raise ValueError("Malformed active app state")
     return state
@@ -115,6 +115,10 @@ def _verify(folder, record):
 
 
 def location(root, key):
+    if ":" in key:
+        from core import apps_environment_ops
+
+        return apps_environment_ops.resolve_entry_point(root, *key.split(":", 1), launcher_only=True)[0]
     if env_ops.active_journal(root):
         raise ValueError("Repair pending")
     if key in apps_plan.PLUGINS:
@@ -343,9 +347,9 @@ def _stage(root, key, v, offline, after, catalog, settings):
     return row
 
 
-def _publish(root, old, new):
-    path = _plain(root, STATE)
-    current = _state(root)
+def _publish(root, old, new, *, state_path=STATE):
+    path = _plain(root, state_path)
+    current = _state(root, state_path=state_path)
     if current == new:
         return
     if current != old:
@@ -396,6 +400,10 @@ def _steps(root, preflight=True):
 
 
 def recovery_steps(root, active):
+    if active["kind"] == env_ops.ENVIRONMENT_KIND:
+        from core import apps_environment_ops
+
+        return apps_environment_ops.recovery_steps(root, active)
     if active["kind"] != KIND:
         raise env_ops.JournalError("Not an app transaction")
     intent = active["intent"]
@@ -412,6 +420,10 @@ def apply(root, envelope, approval, *, crash_after=None):
         raise Stale("Invalid approval digest")
     if body["status"] != "READY":
         raise ValueError("Resolve pending actions first")
+    if body.get("kind") == env_ops.ENVIRONMENT_KIND:
+        from core import apps_environment_ops
+
+        return apps_environment_ops.apply_environment(root, body, crash_after=crash_after)
 
     request = body["intent"]
     if (

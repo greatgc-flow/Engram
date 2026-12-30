@@ -824,3 +824,39 @@ def test_update_env_main_accepts_check_flag_and_exits_1_when_unchecked(tmp_path,
     res = repair.update_env_main(ctx, {"python"})
     assert res.get("exit_code") == 1
     assert res.get("status") == "failed"
+
+
+@pytest.mark.parametrize("mode", ["resume", "rollback"])
+@pytest.mark.parametrize("point", ["planned", "paths", "torn", "build", "published", "undone"])
+def test_repair_recovers_environment_journal(tmp_path, monkeypatch, mode, point):
+    from core import apps_environment_ops
+    from apps_environment_recovery_cases import interrupted_environment
+
+    root = tmp_path / "_sys"
+    before, after = interrupted_environment(root, monkeypatch, point)
+    monkeypatch.setattr(repair.layout_migration, "supported_layout", lambda *a, **k: True)
+    result = repair._repair_engine_run({
+        "sys_dir": root, "base_dir": tmp_path,
+        "args": ["--only", "python-envs", "--" + mode, "--json"],
+    }, lambda *a, **k: pytest.fail("Recovery must precede planning"))
+    forward = mode == "resume" and point in ("build", "published")
+    assert result["phase"] == ("COMMITTED" if forward else "ROLLED_BACK")
+    assert apps_environment_ops.receipt(root) == (after if forward else before)
+    assert env_ops.active_journal(root) is None
+
+
+def test_repair_keeps_legacy_file_journal(tmp_path, monkeypatch):
+    from core import apps_store
+    root = tmp_path / "_sys"
+    with pytest.raises(env_ops.SimulatedCrash):
+        env_ops.execute(
+            root, apps_store.KIND, apps_store._steps(root, False),
+            prepare_once=lambda: {"before": {}, "after": {}}, crash_after="apps-switch",
+        )
+    monkeypatch.setattr(repair.layout_migration, "supported_layout", lambda *a, **k: True)
+    result = repair._repair_engine_run({
+        "sys_dir": root, "base_dir": tmp_path,
+        "args": ["--only", "python-envs", "--rollback", "--json"],
+    }, lambda *a, **k: pytest.fail("Recovery must precede planning"))
+    assert result["phase"] == "ROLLED_BACK"
+    assert env_ops.active_journal(root) is None

@@ -788,7 +788,7 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
                 return python_rebind.recovery_steps(sys_dir, locked, mode)
             if kind == python_app_rollback.KIND:
                 return python_app_rollback.recovery_steps(sys_dir, locked, mode)
-            if kind == "apps-files":
+            if kind in ("apps-files", env_ops.ENVIRONMENT_KIND):
                 from core import apps_store
                 return apps_store.recovery_steps(sys_dir, locked)
             if kind in pack_apply.KINDS:

@@ -1397,3 +1397,259 @@ def test_T103_failed_run_does_not_switch_or_overwrite_edits(pilot, tmp_path, mon
     assert (pilot / store.STATE).read_bytes() == registry
     assert previous.read_bytes() == b"first"
     assert edit.read_bytes() == b"unpublished changes"
+
+from apps_pip_fixture import apply as pip_apply, offline_pip, preview as pip_preview, wheel as pip_wheel
+
+
+@pytest.mark.timeout(180)
+def test_legacy_pip_preview_stages_exact_runtime_with_empty_versioned_store(offline_pip):
+    from core import apps_environment_ops, python_registry
+    root, _, _ = offline_pip
+    assert python_registry.inventory(root)["registry"] is None
+    envelope = pip_preview(offline_pip)
+    assert envelope["body"]["status"] == "READY"
+    assert not (root / "data/apps/environments").exists()
+    assert store.apply(root, envelope, envelope["digest"])["phase"] == "COMMITTED"
+    target = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    assert str(root) in str(apps_environment_ops.generation_path(root, "sample", target))
+
+
+@pytest.mark.timeout(180)
+def test_pip_replay_installs_pinned_wheelhouse_without_resolving_dependency_urls(offline_pip):
+    from core import apps_environment_ops
+    root, _, index = offline_pip
+    envelope = pip_preview(offline_pip)
+    index.rename(index.with_name("unavailable-index"))
+    store.apply(root, envelope, envelope["digest"])
+    target = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    assert sorted(target["packages"]) == ["greeting", "helper", "pip"]
+
+
+@pytest.mark.timeout(180)
+def test_pip_takeover_add_update_and_offline_rollback_to_generation_one(offline_pip, capfd):
+    from core import apps_cli, apps_environment_ops
+    root, original, index = offline_pip
+    original_seal = apps_environment_ops.generation_digests(original)["digest"]
+    pip_apply(offline_pip)
+    pip_wheel(index, "extra", "1.0")
+    pip_apply(offline_pip, operation="add", requirements=["extra"])
+    pip_wheel(index, "greeting", "2.0", ("helper>=1",), entry=True)
+    pip_apply(offline_pip, operation="update", requirements=["greeting"])
+    assert store.location(root, "sample:hello").stem == "hello"
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert "hello 2.0" in capfd.readouterr().out
+    index.rename(index.with_name("disconnected"))
+    pip_apply(offline_pip, operation="rollback", generation="1")
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert "hello 1.0" in capfd.readouterr().out
+    assert apps_environment_ops.generation_digests(original)["digest"] == original_seal
+
+
+@pytest.mark.timeout(180)
+def test_damaged_generation_rebuilds_offline_from_retained_wheels(offline_pip, capfd):
+    from core import apps_cli, apps_environment_ops
+
+    root, _, index = offline_pip
+    pip_apply(offline_pip)
+    row = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    abandoned = apps_environment_ops.generation_path(root, "sample", row)
+    (abandoned / "damaged").touch()
+    index.rename(index.with_name("disconnected"))
+    (root / "data/temp/apps-resolver").rename(root / "data/temp/disconnected-resolver")
+    pip_apply(offline_pip, operation="rollback", generation="1")
+    rebuilt = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    assert rebuilt["path"] != row["path"]
+    assert (abandoned / "damaged").is_file()
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert "hello 1.0" in capfd.readouterr().out
+
+
+@pytest.mark.timeout(180)
+def test_original_rollback_requires_matching_payload_and_runtime(offline_pip):
+    root, original, _ = offline_pip
+    pip_apply(offline_pip)
+    approved = pip_preview(offline_pip, operation="rollback", generation="original")
+    assert approved["body"]["status"] == "READY"
+    (original / "new-file").touch()
+    with pytest.raises(ValueError, match="original|changed"):
+        store.apply(root, approved, approved["digest"])
+    assert pip_preview(offline_pip, operation="rollback", generation="original")["body"]["status"] == "BLOCKED"
+
+
+@pytest.mark.timeout(180)
+def test_generation_one_runs_after_runtime_update_repair_and_tidy(offline_pip, capfd):
+    from core import apps_cli, env_manifest, python_registry, repair, tidy_temp
+    from test_python_registry import candidate
+
+    root, _, index = offline_pip
+    pip_apply(offline_pip)
+    env_manifest.write_manifest(root, {"schema_version": 1, "install_id": "fixture-install",
+                                       "root": {"physical": str(root.parent), "logical": str(root.parent)}})
+    registry = candidate()
+    registry["environments"] = {}
+    registry["bindings"].pop("demo")
+    assert python_registry.publish(root, 0, registry)["phase"] == "COMMITTED"
+    first = registry["builds"]["build-a"]
+    first["state"] = "RETAINED"
+    registry["series"]["3.14"]["active_build"] = "build-b"
+    registry["builds"]["build-b"] = {**first, "version": "3.14.11", "state": "ACTIVE",
+                                    "executable_rel": "env/python-versions/3.14/build-b/python.exe"}
+    registry["revision"] += 1
+    assert python_registry.publish(root, 1, registry)["phase"] == "COMMITTED"
+    ctx = {"sys_dir": root, "base_dir": root.parent}
+    assert repair.repair_main({**ctx, "args": ["--only", "python-envs", "--offline", "--dry-run"]})["status"] == "success"
+    former = (tidy_temp.ROOT, tidy_temp._SYS_DIR, tidy_temp._SYS_DIR_EXPLICIT)
+    try:
+        assert tidy_temp.run({**ctx, "args": ["--only", "data_temp,pip_cache", "--apply", "--yes"]})["status"] == "success"
+    finally:
+        tidy_temp.configure_paths(root=former[0], sys_dir=former[1], explicit_sys_dir=former[2])
+    index.rename(index.with_name("disconnected"))
+    pip_apply(offline_pip, operation="rollback", generation="1")
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert "hello 1.0" in capfd.readouterr().out
+
+
+@pytest.mark.timeout(180)
+def test_preview_build_and_switch_never_start_package_code(offline_pip, monkeypatch):
+    from core import apps_cli
+    root, _, _ = offline_pip
+    marker = root / "ran"
+    monkeypatch.setenv("TEST_PACKAGE_STARTUP", str(marker))
+    pip_apply(offline_pip)
+    assert not marker.exists()
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert marker.exists()
+
+
+@pytest.mark.timeout(180)
+def test_candidate_digest_change_prevents_publication(offline_pip, monkeypatch):
+    from core import apps_environment_ops
+    root, _, _ = offline_pip
+    build = apps_environment_ops.build_generation
+    def change(*args, **kwargs):
+        result = build(*args, **kwargs)
+        args[0].joinpath("changed").write_text("changed", encoding="utf-8")
+        return result
+    monkeypatch.setattr(apps_environment_ops, "build_generation", change)
+    with pytest.raises(ValueError, match="changed"):
+        pip_apply(offline_pip)
+    assert not apps_environment_ops.receipt(root)
+
+
+@pytest.mark.timeout(180)
+def test_approval_rejects_changed_target_before_build(offline_pip):
+    root, original, _ = offline_pip
+    plan = pip_preview(offline_pip)
+    (original / "extra").touch()
+    with pytest.raises(ValueError, match="changed"):
+        store.apply(root, plan, plan["digest"])
+    assert env_ops.active_journal(root) is None
+    assert not (root / "data/apps/environments").exists()
+
+
+@pytest.mark.timeout(180)
+def test_replay_inputs_are_retained_only_after_build_start(offline_pip, monkeypatch):
+    from core import apps_environment_ops
+    root, _, _ = offline_pip
+    retain = apps_environment_ops.retain_inputs
+    def interrupt(*args, **kwargs):
+        assert env_ops.active_journal(root)["data"]["attempt"]["inputs"]
+        args[0].mkdir(parents=True)
+        (args[0] / "partial").touch()
+        raise env_ops.SimulatedCrash()
+    monkeypatch.setattr(apps_environment_ops, "retain_inputs", interrupt)
+    with pytest.raises(env_ops.SimulatedCrash):
+        pip_apply(offline_pip)
+    partial = env_ops.active_journal(root)["data"]["attempt"]["inputs"]
+    monkeypatch.setattr(apps_environment_ops, "retain_inputs", retain)
+    assert env_ops.resume(root, lambda journal: store.recovery_steps(root, journal))["status"] == "success"
+    assert (root / partial / "partial").is_file()
+
+
+@pytest.mark.timeout(180)
+def test_retirement_rename_alone_records_retired_generation(offline_pip):
+    from core import apps_environment_ops
+    root, _, index = offline_pip
+    pip_apply(offline_pip)
+    pip_wheel(index, "extra", "1.0")
+    pip_apply(offline_pip, operation="add", requirements=["extra"])
+    pip_apply(offline_pip, operation="rollback", generation="1")
+    before = apps_environment_ops.receipt(root)
+    with pytest.raises(ValueError):
+        apps_environment_ops.retire_generation(root, "sample", "1")
+    retired = apps_environment_ops.retire_generation(root, "sample", "2")
+    assert retired.is_dir()
+    assert apps_environment_ops.receipt(root) == before
+    assert pip_preview(offline_pip, operation="rollback", generation="2")["body"]["status"] == "BLOCKED"
+
+
+@pytest.mark.timeout(180)
+def test_resume_uses_fresh_path_with_live_abandoned_child(offline_pip, monkeypatch):
+    import subprocess
+    import sys
+    from core import apps_environment_ops
+    root, _, _ = offline_pip
+    build = apps_environment_ops.build_generation
+    def interrupt(folder, *args):
+        folder.mkdir()
+        (folder / "held").write_text("preserve", encoding="utf-8")
+        raise env_ops.SimulatedCrash()
+    monkeypatch.setattr(apps_environment_ops, "build_generation", interrupt)
+    with pytest.raises(env_ops.SimulatedCrash):
+        pip_apply(offline_pip)
+    first = root / env_ops.active_journal(root)["data"]["attempt"]["candidate"]
+    monkeypatch.setattr(apps_environment_ops, "build_generation", build)
+    with subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c",
+         "import sys; f=open(sys.argv[1]); print('held', flush=True); input()", str(first / "held")],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as child:
+        try:
+            assert child.stdout and child.stdout.readline().strip() == "held"
+            assert env_ops.resume(root, lambda j: store.recovery_steps(root, j))["status"] == "success"
+        finally:
+            if child.stdin:
+                child.stdin.close()
+            child.wait(timeout=15)
+    assert (first / "held").read_text("utf-8") == "preserve"
+    row = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    assert apps_environment_ops.generation_path(root, "sample", row) != first
+
+
+@pytest.mark.timeout(180)
+def test_recovery_preserves_foreign_candidate_and_holds_unknown_receipt(offline_pip, monkeypatch):
+    from core import apps_environment_ops
+    root, _, _ = offline_pip
+    publish = apps_environment_ops.publish
+    def interrupt(*args):
+        raise env_ops.SimulatedCrash()
+    monkeypatch.setattr(apps_environment_ops, "publish", interrupt)
+    with pytest.raises(env_ops.SimulatedCrash):
+        pip_apply(offline_pip)
+    first = root / env_ops.active_journal(root)["data"]["attempt"]["candidate"]
+    (first / "foreign").touch()
+    publish(root, {}, {"different": {}})
+    monkeypatch.setattr(apps_environment_ops, "publish", publish)
+    with pytest.raises(env_ops.JournalError, match="receipt"):
+        env_ops.resume(root, lambda j: store.recovery_steps(root, j))
+    assert (first / "foreign").is_file()
+
+
+@pytest.mark.timeout(180)
+def test_resume_undoes_switch_when_after_image_fails_static_verification(offline_pip, monkeypatch):
+    from core import apps_environment_ops
+    root, _, _ = offline_pip
+    publish = apps_environment_ops.publish
+    def interrupt(*args):
+        publish(*args)
+        raise env_ops.SimulatedCrash()
+    monkeypatch.setattr(apps_environment_ops, "publish", interrupt)
+    with pytest.raises(env_ops.SimulatedCrash):
+        pip_apply(offline_pip)
+    path = root / env_ops.active_journal(root)["data"]["attempt"]["candidate"]
+    (path / "changed").touch()
+    with pytest.raises(env_ops.SimulatedCrash):
+        env_ops.resume(root, lambda j: store.recovery_steps(root, j))
+    assert not apps_environment_ops.receipt(root)
+    monkeypatch.setattr(apps_environment_ops, "publish", publish)
+    assert env_ops.resume(root, lambda j: store.recovery_steps(root, j))["phase"] == "ROLLED_BACK"

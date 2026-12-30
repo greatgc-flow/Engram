@@ -9,6 +9,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 ### Added
 
 - `engram apps inventory` reports installed components, environment package counts, ownership evidence and coverage limits in text or JSON. It can scan multiple installations and save an explicitly requested local report.
+- `engram apps environment` previews wheel-only pip takeover and package changes from a reviewed local index. Approved changes build a separate generation with offline rollback, managed launch, journal recovery, and explicit retirement.
 
 ### Changed
 
