@@ -366,9 +366,20 @@ returned proposal path binds the records to this invocation, and the helper
 plan supplies the baseline and candidate versions. The gate checks the JSON
 record shapes, handoff marker, original declaration hashes and unchanged
 declaration artifacts. The inventory permits the parent directories required by
-those files. Other additions, changes and deletions outside the candidate overlay
-and helper scratch fail the inventory. Rollback still compares against the
-handoff tree.
+those files. For the 3.13.2 baseline, each successful scenario requires the
+root-level `Engram.exe.old` to match the pre-update `Engram.exe` and lists it in
+`released_updater_residue`. Missing or mismatched backup bytes fail the gate.
+Other additions, changes and deletions outside the candidate overlay and helper
+scratch fail the inventory. Rollback still compares against the handoff tree.
+
+Normal 3.13.2 setup creates `_sys/data/setup-files` and `_sys/tools/apps` and
+installs an interpreter in `_sys/env/venv`. The offline continuity guest currently
+commits install identity after staging the embedded engine and installing the
+pack prerequisites separately. It still needs released provisioning before the
+pre-update snapshot. An empty `_sys/env/venv` created by a core-only update fails
+the updated client's `doctor` check. Startup and core-only update in 3.13.3 do
+not repair it automatically. The gate treats this as a product blocker and
+keeps the directory and health checks strict.
 
 ## Release notes source
 

@@ -388,6 +388,7 @@ def run_upgrade_gate(
 _VERSION_FILE = "_sys/core/version.json"
 _MANIFEST_FILE = "_sys/core/release-manifest.json"
 _CLI_FIXTURE = "_sys/cli/continuity-fixture.cmd"
+_RELEASED_UPDATER_BACKUPS = {"3.13.2": {"Engram.exe.old": "Engram.exe"}}
 _SCRIPT_BYTES = b"@echo off\r\necho continuity-fixture\r\n"
 _NUMERIC_VERSION_PATTERN = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
@@ -891,9 +892,14 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
             live = tree_inventory(root, scratch)
             bookkeeping = verify_update_bookkeeping(root, scratch, artifact_dir, inputs["baseline_version"], version,
                                                     before, live)
+            backups = _RELEASED_UPDATER_BACKUPS.get(inputs["baseline_version"], {})
+            for path, original in backups.items():
+                digest = before.get(original)
+                if digest is None or live.get(path) != digest or path in payload:
+                    raise ValueError(f"invalid released updater residue: {path}")
             update_paths = bookkeeping | {scratch.relative_to(root).as_posix()}
             expected_dirs = payload_dirs | {parent.as_posix() for path in update_paths for parent in Path(path).parents}
-            extra_paths = sorted(path for path in live.keys() - before.keys() - payload.keys() - bookkeeping
+            extra_paths = sorted(path for path in live.keys() - before.keys() - payload.keys() - bookkeeping - backups.keys()
                                  if live[path] is not None or path not in expected_dirs)
             if extra_paths:
                 receipt[name] = {"status": "HOLD", "unexpected_paths": extra_paths}
@@ -908,6 +914,8 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict) -> None:
             continuity_smoke(root, outside, env, version, pack)
             receipt[name] = {"status": "PASS", "env": backup, "launcher": probe_before, "lite": pack,
                              "payload_files": len(payload), "preview": "PASS"}
+            if backups:
+                receipt[name]["released_updater_residue"] = sorted(backups)
         write_json(out, receipt)
     disconnected_check(host_env, outside)
     receipt["status"] = "PASS"

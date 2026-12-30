@@ -954,6 +954,10 @@ def test_continuity_commits_baseline_identity_before_managed_python(tmp_path, mo
 
 @pytest.mark.parametrize("fault_kind, diagnostic", [
     (None, None),
+    ("released launcher", None),
+    ("missing released launcher", "invalid released updater residue"),
+    ("wrong released launcher", "invalid released updater residue"),
+    ("another old file", "unexpected paths created outside payload and update scratch"),
     ("neighbor", "unexpected paths created outside payload and update scratch"),
     ("directory", "unexpected paths created outside payload and update scratch"),
     ("old launcher", "unexpected paths created outside payload and update scratch"),
@@ -966,8 +970,18 @@ def test_continuity_commits_baseline_identity_before_managed_python(tmp_path, mo
 def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, continuity_guest,
                                                   fault_kind, diagnostic):
     kit, _, payload = continuity_guest
+    released = fault_kind in {"released launcher", "missing released launcher",
+                              "wrong released launcher", "another old file"}
+    inputs_path = kit / "inputs.json"
+    inputs = json.loads(inputs_path.read_bytes())
+    if released:
+        inputs["baseline_version"] = "3.13.2"
+        inputs["candidate_version"] = "3.13.3"
+        upgrade_harness.write_json(inputs_path, inputs)
+    launcher = b"baseline launcher"
 
     def seed_declarations(root, *, custom):
+        (root / "Engram.exe").write_bytes(launcher)
         engine_sha = upgrade_harness.digest_file(kit / "media/engine.zip")
         check_tool_updates._write_json(root / "_sys/runtimes.json", {"runtimes": {"python": {"sha256": engine_sha}}})
         check_tool_updates._write_json(root / "_sys/tool-catalog.v1.json", {"tools": []})
@@ -983,7 +997,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             (scratch / "staged").mkdir(parents=True)
             return
         scratch.mkdir(parents=True)
-        plan = {"current_version": "7.2.3", "target_version": version}
+        plan = {"current_version": inputs["baseline_version"], "target_version": version}
         if fault_kind == "wrong baseline":
             plan["current_version"] = "7.1.0"
         if fault_kind == "wrong candidate":
@@ -1012,8 +1026,10 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
             (artifact / "unexpected.txt").touch()
         if fault_kind == "directory":
             (artifact / "unexpected-directory").mkdir()
-        if fault_kind == "old launcher":
-            (root / "Engram.exe.old").touch()
+        if fault_kind == "old launcher" or (released and fault_kind != "missing released launcher"):
+            (root / "Engram.exe.old").write_bytes(b"wrong" if fault_kind == "wrong released launcher" else launcher)
+        if fault_kind == "another old file":
+            (root / "another.exe.old").write_bytes(launcher)
         if fault_kind == "missing proposal":
             (artifact / "proposal.json").unlink()
         for path, content in payload.items():
@@ -1032,6 +1048,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         assert receipt["status"] == "HOLD"
         assert diagnostic in receipt["error"], receipt
         extra_name = {"neighbor": "unexpected.txt", "directory": "unexpected-directory",
+                      "another old file": "another.exe.old",
                       "old launcher": "Engram.exe.old"}.get(fault_kind)
         if extra_name:
             unexpected, = receipt["customised"]["unexpected_paths"]
@@ -1039,6 +1056,9 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
     else:
         assert result == 0, receipt
         assert receipt["status"] == "PASS"
+        if released:
+            for name in ("customised", "unmodified"):
+                assert receipt[name]["released_updater_residue"] == ["Engram.exe.old"]
 
 
 def test_continuity_verifies_managed_python_before_provisioning(tmp_path, monkeypatch, continuity_guest):
