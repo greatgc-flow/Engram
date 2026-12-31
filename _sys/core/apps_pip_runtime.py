@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 from core import apps_artifact, apps_environment_ops as environments, env_overrides, provisioner, python_registry
 
@@ -19,9 +20,9 @@ site_off = bool(sys.flags.no_site and 'site' not in sys.modules)
 import json, sysconfig
 from pathlib import Path
 if sys.argv[1] == 'embedded':
-    from importlib.util import find_spec
-    spec = find_spec('pip')
-    manager = str(Path(spec.origin).parents[1]) if spec and spec.origin and find_spec('virtualenv') else ''
+    from importlib.machinery import PathFinder
+    paths = [sys.argv[2]]
+    manager = paths[0] if all(PathFinder.find_spec(name, paths) for name in ('pip', 'virtualenv')) else ''
 else:
     import ensurepip
     bundle = Path(ensurepip.__file__).parent / '_bundled'
@@ -48,7 +49,21 @@ def _site(folder, version):
     return folder / "lib" / ("python" + ".".join(version.split(".")[:2])) / "site-packages"
 
 
-def _run(exe, arguments, *, label, embedded=False, private_errors=False, input_text=None):
+def _run(exe, arguments, *, label, embedded=False, site_enabled=False, private_errors=False, input_text=None):
+    if embedded and not site_enabled and os.name == "nt":
+        # The embedded DLL's ._pth can override -S. Give the child a site-free path configuration.
+        with tempfile.TemporaryDirectory(prefix="engram-python-") as scratch:
+            launch = Path(scratch)
+            for source in [exe, *exe.parent.glob("*.dll")]:
+                destination = launch / source.name
+                try:
+                    os.link(source, destination)
+                except OSError:
+                    shutil.copyfile(source, destination)
+            paths = [*exe.parent.glob("python*.zip"), exe.parent]
+            (launch / "python._pth").write_text("\n".join(map(str, paths)), encoding="utf-8")
+            return _run(launch / exe.name, arguments, label=label, private_errors=private_errors,
+                        input_text=input_text)
     environ = {
         key: value for key, value in os.environ.items()
         if not key.upper().startswith(("PYTHON", "PIP_", "ENGRAM_PIP_"))
@@ -66,7 +81,7 @@ def _run(exe, arguments, *, label, embedded=False, private_errors=False, input_t
     )
     try:
         result = subprocess.run(
-            [str(exe), "-I", "-B", *([] if embedded else ["-S"]), *map(str, arguments)], env=environ,
+            [str(exe), "-I", "-B", *([] if site_enabled else ["-S"]), *map(str, arguments)], env=environ,
             cwd=exe.parent, capture_output=True, encoding="utf-8", errors="replace", input=input_text,
             timeout=180, check=False,
         )
@@ -224,11 +239,10 @@ def _embedded_runtime(root):
     exe = provisioner.portable_python_exe(root)
     home = exe.parent
     seal = _base_seal(root, home, embedded=True)
-    observed = json.loads(_run(exe, ["-c", _PYTHON_PROBE, "embedded"],
+    observed = json.loads(_run(exe, ["-c", _PYTHON_PROBE, "embedded", _site(home, "")],
                                label="Provisioned Python verification", embedded=True))
-    observed.pop("site_off")
     manager = observed.pop("manager")
-    if not manager or environments.absolute_plain(manager) != home / "Lib/site-packages":
+    if not observed.pop("site_off") or not manager:
         raise ValueError("The provisioned embedded Python needs its own pip and virtualenv. Repair Python first.")
     runtime = {
         "embedded": True, "seal": seal, "identity": observed,

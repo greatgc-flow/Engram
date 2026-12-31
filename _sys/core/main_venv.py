@@ -24,12 +24,14 @@ RECORD = "data/state/main-venv.json"
 INPUTS = "data/state/main-venv-inputs"
 _GENERATED_METADATA = {"RECORD", "REQUESTED", "INSTALLER", "direct_url.json"}
 _TAGS = """
-import json
+import json, sys
+sys.path.insert(0, sys.argv[1])
 from pip._vendor.packaging.tags import sys_tags
 print(json.dumps([str(tag) for tag in sys_tags()]))
 """
 _CHECK_CLOSURE = """
 import json, sys
+sys.path.insert(0, sys.argv[2])
 from pip._vendor.packaging.requirements import Requirement
 from pip._vendor.packaging.utils import canonicalize_name
 
@@ -57,11 +59,8 @@ from pathlib import Path
 site = Path(sys.argv[1])
 packages, removed = json.load(sys.stdin)
 for package in packages:
-    try:
-        metadata.distribution(package)
-    except metadata.PackageNotFoundError:
-        continue
-    sys.exit(f'{package} is still discoverable through Python distribution metadata.')
+    if next(metadata.Distribution.discover(name=package, path=[str(site)]), None) is not None:
+        sys.exit(f'{package} is still discoverable through Python distribution metadata.')
 
 # Limit import lookup to the changed site directory. A shared namespace or
 # another distribution's module can legitimately remain there.
@@ -129,7 +128,7 @@ def _runtime(root):
         raise ValueError(f"Main uses Python {version} at a different runtime than the installed base "
                          f"Python {runtime['identity']['version']}. Repair the interpreter first.")
     exe, manager = pip_runtime._tools(home, runtime)
-    tags = json.loads(pip_runtime._run(exe, ["-c", _TAGS], label="Main Python wheel tags", embedded=True))
+    tags = json.loads(pip_runtime._run(exe, ["-c", _TAGS, manager], label="Main Python wheel tags", embedded=True))
     return runtime["identity"] | {"tags": tags, "sha256": runtime["seal"]["digest"]}, exe, manager
 
 
@@ -602,15 +601,15 @@ def _project(preserved, installed, bindings, selected, install):
     return {"packages": result, "bindings": bindings}
 
 
-def _verify_closure(exe, stage, target):
+def _verify_closure(exe, manager, stage, target):
     evidence = stage / "closure.json"
     metadata = {name: {key: row[key] for key in ("version", "dependencies")}
                 for name, row in target["packages"].items()}
     evidence.write_text(json.dumps([metadata, target["direct"]]), encoding="utf-8")
-    pip_runtime._run(exe, ["-c", _CHECK_CLOSURE, evidence], label="Main Python dependency check", embedded=True)
+    pip_runtime._run(exe, ["-c", _CHECK_CLOSURE, evidence, manager], label="Main Python dependency check", embedded=True)
 
 
-def _verify_removals(live, version, current, target, changes):
+def _verify_removals(exe, live, version, current, target, changes):
     removed = current["packages"].keys() - target["packages"].keys()
     if not removed:
         return
@@ -618,8 +617,8 @@ def _verify_removals(live, version, current, target, changes):
     owned = {live / path for name in removed for path in current["packages"][name]["files"]}
     paths = [change.path.relative_to(site).as_posix() for change in changes
              if change.after is None and change.path in owned and change.path.is_relative_to(site)]
-    pip_runtime._run(pip_runtime._env_python(live), ["-c", _CHECK_REMOVALS, site],
-                     label="Main Python removal check", embedded=True, input_text=json.dumps([sorted(removed), paths]))
+    pip_runtime._run(exe, ["-c", _CHECK_REMOVALS, site], label="Main Python removal check",
+                     embedded=True, input_text=json.dumps([sorted(removed), paths]))
 
 
 def _previous(root, record, current, identity, declarations):
@@ -738,7 +737,7 @@ def preview(root, request, body):
         )
         staged = _stage_packages(stage / "staged", folder(root), identity, exe, manager, wheelhouse, install)
         target = current | _project(preserved, staged, bindings, packages, install) | {"direct": direct}
-    _verify_closure(exe, stage, target)
+    _verify_closure(exe, manager, stage, target)
     _paths(folder(root), current, target, cache, lambda path, checksum: None)
     _check_pending(root)
     if _read(root)[0] != raw:
@@ -828,7 +827,7 @@ def apply(root, body, *, crash_after=None):
             raise ValueError("Main package ownership, payload or bindings differ from the approved revision.")
         if _affected_cache(live_files, _files(target), actual_cache):
             raise ValueError("A changed source acquired new bytecode. Close users of main before retrying.")
-        _verify_removals(live, identity["version"], current, target, changes)
+        _verify_removals(provisioner.portable_python_exe(root), live, identity["version"], current, target, changes)
 
     return file_exchange.execute(root, changes, record_path, raw, after, verify=verify, recheck=recheck,
                                  crash_after=crash_after)

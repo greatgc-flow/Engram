@@ -10,7 +10,7 @@ from time import monotonic, perf_counter, sleep
 import pytest
 
 from apps_pip_fixture import wheel
-from core import apps_cli, env_ops, file_exchange, provisioner
+from core import apps_cli, env_ops, file_exchange, provisioner, repair
 from core.baseline_packages import BASELINE_PACKAGES, runtime_pins
 
 
@@ -74,6 +74,64 @@ def install(live, index, *specs):
     subprocess.run([str(live / "Scripts/python.exe"), "-I", "-m", "pip", "--isolated",
                     "--disable-pip-version-check", "install", "--no-index", "--find-links",
                     str(index), *specs], check=True, capture_output=True)
+
+
+@pytest.mark.timeout(150)
+def test_main_checks_do_not_run_startup_hooks(installation, tmp_path):
+    root, live, index = installation
+    markers = []
+    base = provisioner.portable_python_exe(root).parent
+    unrelated = base / "Lib/site-packages/known-99.0.dist-info"
+    unrelated.mkdir()
+    (unrelated / "METADATA").write_text("Name: known\nVersion: 99.0\n", encoding="utf-8")
+    for folder in (base, live):
+        marker = tmp_path / (folder.name + "-started")
+        markers.append(marker)
+        (folder / "Lib/site-packages/startup_probe.pth").write_text(
+            f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n", encoding="utf-8")
+
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    plan = tmp_path / "remove.json"
+    assert preview(root, plan, "--remove", "known", "--index", index) == 0
+    assert apply(root, plan) == 0
+    assert not (live / "Lib/site-packages/known.py").exists()
+    assert not [marker.name for marker in markers if marker.exists()]
+
+
+@pytest.mark.timeout(150)
+def test_main_reports_cleanup_failure_after_commit(installation, tmp_path, monkeypatch, capsys):
+    root, live, index = installation
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    plan = tmp_path / "remove.json"
+    assert preview(root, plan, "--remove", "known", "--index", index) == 0
+    capsys.readouterr()
+    rmtree = shutil.rmtree
+
+    def block_cleanup(path, *args, **kwargs):
+        if (Path(path) / "record-before").is_file():
+            raise PermissionError("simulated sharing violation")
+        return rmtree(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", block_cleanup)
+        assert apply(root, plan) == 0
+
+    journal = env_ops.latest_journal(root)
+    assert journal["phase"] == "COMMITTED"
+    work = Path(journal["paths"]["work"])
+    assert work.is_dir()
+    output = capsys.readouterr()
+    message = output.out + output.err
+    assert "change is in force" in message
+    assert str(work) in message
+    assert "engram repair --rollback" in message.splitlines()
+    assert repair.repair_main({"sys_dir": root, "base_dir": tmp_path, "args": ["--rollback"]})["exit_code"] == 0
+    assert not work.exists()
+    assert not (live / "Lib/site-packages/known.py").exists()
 
 
 @pytest.mark.timeout(150)

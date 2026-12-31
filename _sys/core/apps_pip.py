@@ -29,8 +29,8 @@ _EXTRAS = r"\[\s*[A-Za-z0-9._-]+(?:\s*,\s*[A-Za-z0-9._-]+)*\s*\]"
 _WITH_EXTRAS = re.compile(rf"({_NAME.pattern})\s*({_EXTRAS})?")
 _PIP = r"""
 import sys
-manager, interpreter, mode, *arguments = sys.argv[1:]
-assert mode == 'embedded' or (sys.flags.no_site and 'site' not in sys.modules)
+manager, interpreter, *arguments = sys.argv[1:]
+assert sys.flags.no_site and 'site' not in sys.modules
 sys.path.insert(0, manager)
 from pip._internal.cli.main import main
 if interpreter:
@@ -312,7 +312,7 @@ def _stage_index(index, stage, manager, approved, *, raw_scripts=False):
 def _pip(exe, manager, args, *, interpreter="", embedded=False, online=()):
     script = _PIP + (apps_pip_index.SCRIPT if online else "") + "\nsys.exit(main(arguments))\n"
     return _run(
-        exe, ["-c", script, manager, interpreter, "embedded" if embedded else "full",
+        exe, ["-c", script, manager, interpreter,
               *online, "--isolated", "--disable-pip-version-check", "--no-cache-dir", "--no-input", *args],
         label="Wheel resolution or installation", embedded=embedded, private_errors=bool(online),
     )
@@ -701,7 +701,7 @@ def build_generation(folder, root, target, inputs):
     if runtime.get("embedded"):
         command = provisioner.virtualenv_command(exe, folder, seed=False)
         with tempfile.TemporaryDirectory(prefix="v-", dir=folder.parent) as app_data:
-            _run(exe, [*command[1:], "--app-data", app_data], label="Candidate virtualenv creation", embedded=True)
+            _run(exe, [*command[1:], "--app-data", app_data], label="Candidate virtualenv creation", site_enabled=True)
     else:
         _run(exe, ["-m", "venv", "--copies", "--without-pip", folder], label="Candidate virtual environment creation")
     script_names = {item.name.casefold() for item in interpreter.parent.iterdir()}

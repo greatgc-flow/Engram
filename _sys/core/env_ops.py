@@ -197,7 +197,7 @@ def reclaim_exchange(sys_dir: Path, journal: Optional[dict]) -> None:
     if journal and journal["kind"] == FILE_EXCHANGE_KIND and journal["phase"] == "COMMITTED":
         from core import file_exchange
 
-        detail = file_exchange.clean_committed(sys_dir, journal)
+        detail = file_exchange.clean_committed(sys_dir, journal, required=True)
         if detail:
             print(detail, file=sys.stderr)
 

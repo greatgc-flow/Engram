@@ -9,6 +9,7 @@ import ntpath
 import os
 import shutil
 import stat
+import sys
 import tempfile
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -364,13 +365,21 @@ def _committed_work(root, journal):
     return None
 
 
-def clean_committed(root, journal):
+def clean_committed(root, journal, *, required=False):
     """Reclaim a committed exchange's private files while holding the writer lock."""
     work = _committed_work(root, journal)
     if work is None:
         return None
-    shutil.rmtree(plain_absolute(work))
-    _sync_dir(work.parent)
+    try:
+        shutil.rmtree(plain_absolute(work))
+        _sync_dir(work.parent)
+    except (OSError, ValueError) as exc:
+        detail = (f"The change is in force. Exchange cleanup failed for {work}: {exc}\n"
+                  "After clearing the obstruction, run:\nengram repair --rollback")
+        if required:
+            raise ValueError(detail) from exc
+        print(detail, file=sys.stderr)
+        return "The committed revision is intact."
     return "The committed revision is intact. Removed the file exchange's private files."
 
 
@@ -467,8 +476,10 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda: Non
     def finalize():
         if not created:
             return
-        active = env_ops.active_journal(root)
-        if not active or active["op_id"] != op_id:
+        journal = env_ops.latest_journal(root)
+        if journal and journal["op_id"] == op_id and journal["phase"] == "COMMITTED":
+            clean_committed(root, journal)
+        elif not env_ops._blocking_journal(journal) or journal["op_id"] != op_id:
             shutil.rmtree(plain_absolute(work))
             _sync_dir(work.parent)
 
