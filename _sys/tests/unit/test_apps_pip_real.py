@@ -52,6 +52,15 @@ def _command_apply(root, plan):
                                                   "--approve", digest]})["exit_code"]
 
 
+def test_takeover_ignores_uppercase_legacy_suffix(mutable_original, tmp_path):
+    from core.apps_pip_runtime import _cfg, _site
+
+    _, original, index = mutable_original
+    (_site(original, _cfg(original)[1]) / "notes.EGG").write_text("ordinary file", encoding="utf-8")
+    assert _command_preview(mutable_original, tmp_path / "takeover.json", "--takeover", str(original),
+                            "--index", str(index), "--runtime", str(runtime_home(original))) == 0
+
+
 def test_embedded_local_folders_survive_cleanup(embedded, tmp_path):
     root, original, index = embedded
     config = root / "env.json"

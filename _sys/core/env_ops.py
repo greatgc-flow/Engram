@@ -169,7 +169,7 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
         elif evt in ("STEP", "POST"):
             steps[r["name"]] = r["state"]
 
-    if phase is None:
+    if phase not in ("PLANNED", "STEPS_RUNNING", "ROLLING_BACK", "ROLLBACK_FAILED", "COMMITTED", "ROLLED_BACK"):
         return None
 
     pending_post = [p for p in planned_posts if steps.get(p) != "done"]
@@ -177,23 +177,33 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
     return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
 
 def latest_journal(sys_dir: Path | str) -> Optional[dict]:
-    return _parse_journal(read_journal(sys_dir))
-
-
-def _blocking_journal(j: Optional[dict]) -> Optional[dict]:
-    if not j or j["phase"] == "ROLLED_BACK":
+    path = journal_path(sys_dir)
+    data = _read_journal_bytes(path)
+    if data is None:
         return None
+    journal = _parse_journal(_scan_journal(data)[0])
+    if journal is None:
+        raise JournalUnreadable(f"Journal {path} has no valid phase. The environment state is unknown.")
+    return journal
 
-    blocking_posts = j["pending_post"]
 
-    if j["phase"] == "COMMITTED" and not blocking_posts:
-        return None
-
-    return j
+def journal_state(sys_dir: Path | str, *, written: Optional[dict] = None) -> tuple[str, dict | JournalUnreadable | None]:
+    try:
+        journal = latest_journal(sys_dir) if written is None else written
+    except JournalUnreadable as error:
+        return "pending", error
+    if journal is None:
+        return "none", None
+    if journal["phase"] == "ROLLED_BACK" or journal["phase"] == "COMMITTED" and not journal["pending_post"]:
+        return "ended", journal
+    return "pending", journal
 
 
 def active_journal(sys_dir: Path | str) -> Optional[dict]:
-    return _blocking_journal(latest_journal(sys_dir))
+    state, journal = journal_state(sys_dir)
+    if isinstance(journal, JournalUnreadable):
+        raise journal
+    return journal if state == "pending" else None
 
 
 def journal_blocks(sys_dir: Path | str) -> Optional[dict]:
@@ -368,10 +378,9 @@ def execute(
     except env_lock.EnvLockBusy as exc:
         return {"status": "failed", "operation": kind, "op_id": op_id, "phase": None, "detail": str(exc), "failed_step": None, "exit_code": 11}
 
-    committed = None
+    result = None
     try:
-        journal = latest_journal(sys_dir)
-        active = _blocking_journal(journal)
+        active = active_journal(sys_dir)
         if active is not None:
             raise JournalError(f"active journal exists for {active['op_id']}")
 
@@ -450,7 +459,7 @@ def execute(
             offset = jpath.stat().st_size
             try:
                 append_record("PHASE", name="COMMITTED")
-                committed = {"kind": kind, "op_id": op_id, "phase": "COMMITTED", "pending_post": []}
+                result = {"kind": kind, "op_id": op_id, "phase": "COMMITTED", "pending_post": []}
             except OSError as exc:
                 # Withdraw a commit whose write/flush failed before touching the before-image.
                 # If that also fails, leave both images for the journal's recovery decision.
@@ -495,7 +504,7 @@ def execute(
             if kind == FILE_EXCHANGE_KIND:
                 from core import file_exchange
 
-                file_exchange.settle(sys_dir, committed=committed)
+                file_exchange.settle(sys_dir, terminal=result)
         finally:
             lock_handle.release()
 
@@ -633,7 +642,7 @@ def rollback(
     except env_lock.EnvLockBusy as exc:
         return {"status": "failed", "operation": "unknown", "op_id": op_id, "phase": "unknown", "detail": str(exc), "failed_step": None, "exit_code": 11}
 
-    kind = None
+    kind = result = None
     try:
         records = read_journal(sys_dir)
         active = _parse_journal(records)
@@ -668,12 +677,13 @@ def rollback(
         group_a = [s for s in steps if s.group == "A"]
         steps_state = active["steps"].copy()
         started_a = [s for s in group_a if s.name in steps_state]
-        return _do_rollback(ctx, started_a, append_record, steps_state)
+        result = _do_rollback(ctx, started_a, append_record, steps_state)
+        return result
     finally:
         try:
             if kind == FILE_EXCHANGE_KIND:
                 from core import file_exchange
 
-                file_exchange.settle(sys_dir)
+                file_exchange.settle(sys_dir, terminal=result)
         finally:
             lock_handle.release()

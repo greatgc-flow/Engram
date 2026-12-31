@@ -102,6 +102,7 @@ def test_main_reports_damaged_distributions(installation, tmp_path, capsys):
     ghost.mkdir()
     damaged = site / "missing-1.0.dist-info"
     (damaged / "RECORD").unlink()
+    (damaged / "entry_points.txt").write_text("missing section header\n", encoding="utf-8")
     before = snapshot(live)
 
     def check_listing():
@@ -111,6 +112,7 @@ def test_main_reports_damaged_distributions(installation, tmp_path, capsys):
         assert json.loads(output.out)["damaged"] == [ghost.name, damaged.name]
 
     plan = tmp_path / "takeover.json"
+    check_listing()
     assert preview(root, plan, "--takeover", "--index", index) == 0
     message = capsys.readouterr().out
     assert "damaged" in message.lower() and ghost.name in message and damaged.name in message

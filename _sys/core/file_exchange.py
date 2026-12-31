@@ -353,27 +353,30 @@ def _work_home(root):
     return env_ops.journal_path(root).parent.absolute() / env_ops.FILE_EXCHANGE_KIND
 
 
-def settle(root, *, committed=None):
+def settle(root, *, terminal=None):
     """Reclaim all private exchange work under the writer lock when the journal is terminal."""
     home = _work_home(root)
-    journal = committed
+    state, journal = env_ops.journal_state(root)
     try:
-        journal = env_ops.latest_journal(root)
+        if isinstance(journal, env_ops.JournalUnreadable):
+            raise journal
         if _info(home) is None:
             return None, None
-        if env_ops._blocking_journal(journal):
+        if state == "pending":
             return journal, None
         shutil.rmtree(plain_absolute(home))
         _sync_dir(home.parent)
     except (OSError, ValueError, env_ops.JournalUnreadable) as exc:
-        if journal is None or env_ops._blocking_journal(journal):
-            raise
+        if state != "ended":
+            if terminal is None or env_ops.journal_state(root, written=terminal)[0] != "ended":
+                raise
+            journal = terminal
         print(f"Warning: Exchange cleanup could not finish for {home}: {exc}\n"
               "After clearing the obstruction, run:\nengram repair --rollback", file=sys.stderr)
         detail = "Exchange cleanup is pending."
     else:
         detail = "Removed private file exchange work."
-    if journal and journal["kind"] == env_ops.FILE_EXCHANGE_KIND and journal["phase"] == "COMMITTED":
+    if journal and journal["phase"] == "COMMITTED" and journal["kind"] == env_ops.FILE_EXCHANGE_KIND:
         detail = "The committed revision is intact."
     return journal, detail
 
