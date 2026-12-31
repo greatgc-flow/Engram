@@ -92,6 +92,24 @@ def test_journal_gate_injection_hardening(root):
     assert "PWNED_MARKER" not in proc.stdout.splitlines()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
+def test_unreadable_journal_blocks_launcher_writers(root):
+    import msvcrt
+
+    write_journal(root, ["PLANNED", "STEPS_RUNNING"])
+    path = root / "_sys/data/state/env-op.journal.jsonl"
+    with path.open("r+b") as stream:
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        for verb in ("tidy", "update", "uninstall"):
+            proc = run_engram(root, verb)
+            message = proc.stdout + proc.stderr
+            assert proc.returncode == 14, message
+            assert str(path) in message
+            assert "another program" in message.lower()
+            assert f"engram {verb}" in message.splitlines()
+            assert "DISPATCH_PIPELINE" not in message
+
+
 @pytest.mark.parametrize("phases", [["PLANNED", "STEPS_RUNNING", "COMMITTED"], ["PLANNED", "STEPS_RUNNING", "ROLLING_BACK", "ROLLED_BACK"]])
 def test_terminal_journal_does_not_block(root, phases):
     write_journal(root, phases)

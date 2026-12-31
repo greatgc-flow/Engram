@@ -104,6 +104,8 @@ exit /b 0
 :: read-only and help verbs may run; everything else (including the first-run bootstrap path, i.e. plain
 :: `engram`) is refused.
 call :journal_active
+if "%_JOURNAL_ACTIVE%"=="2" if /i "%SUBCMD%"=="repair" goto :forward_command
+if "%_JOURNAL_ACTIVE%"=="2" if /i not "%SUBCMD%/%~2/%~3"=="apps/environment/list" goto :journal_unreadable
 if not "%_JOURNAL_ACTIVE%"=="1" goto :journal_gate_pass
 for %%V in (help --help -h /? version --version -v python doctor isolation repair relocate snapshots) do if /i "%SUBCMD%"=="%%V" goto :journal_gate_pass
 if /i "%SUBCMD%"=="apps" if /i "%~2"=="recover" goto :journal_gate_pass
@@ -360,14 +362,29 @@ set "_JOURNAL_ACTIVE=0"
 set "_LASTN="
 set "_TERMN="
 if not exist "%SYS_PATH%\data\state\env-op.journal.jsonl" exit /b 0
+if exist "%SYS_PATH%\env\python\python.exe" (
+    "%SYS_PATH%\env\python\python.exe" -I -S -B -c "import sys; open(sys.argv[1], 'rb').read()" "%SYS_PATH%\data\state\env-op.journal.jsonl" 2>nul || set "_JOURNAL_ACTIVE=2"
+)
+if "%_JOURNAL_ACTIVE%"=="2" exit /b 0
 for /f "tokens=1 delims=:" %%N in ('findstr /n /l /c:"\"event\":\"PHASE\"" "%SYS_PATH%\data\state\env-op.journal.jsonl"') do set "_LASTN=%%N"
 if not defined _LASTN exit /b 0
 for /f "tokens=1 delims=:" %%N in ('findstr /n /l /c:"\"name\":\"COMMITTED\"" /c:"\"name\":\"ROLLED_BACK\"" "%SYS_PATH%\data\state\env-op.journal.jsonl"') do set "_TERMN=%%N"
 if not "%_LASTN%"=="%_TERMN%" set "_JOURNAL_ACTIVE=1"
 exit /b 0
 
+:journal_unreadable
+echo [Error] Failed to read journal "%SYS_PATH%\data\state\env-op.journal.jsonl". The environment state is unknown.
+echo         Another program holds the file. Try again after it releases the file.
+if exist "%SYS_PATH%\env\python\python.exe" "%SYS_PATH%\env\python\python.exe" -I -S -B -c "import subprocess,sys; print(subprocess.list2cmdline(['engram', *sys.argv[1:]]))" %*
+exit /b 14
+
 :journal_blocked
 echo [Error] An environment operation was interrupted; its journal is still open.
+findstr /l /c:"\"kind\":\"file-exchange\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
+if not errorlevel 1 (
+    echo         Run engram repair --rollback.
+    exit /b 14
+)
 echo         For app files use engram apps recover resume or engram apps recover rollback.
 echo         For other operations use:
 echo           engram repair --resume      continue where it stopped

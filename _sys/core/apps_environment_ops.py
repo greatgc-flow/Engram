@@ -17,7 +17,7 @@ _OBJECT_HOME = "data/state/apps/environment-records"
 
 def _evidence_fields(value, transfer):
     if isinstance(value, dict):
-        return {key: transfer(item) if key in {"seal", "sha256", "manager_sha256"}
+        return {key: transfer(item) if key in {"seal", "sha256", "manager_sha256", "main_before", "main_previous"}
                 else _evidence_fields(item, transfer) for key, item in value.items()}
     if isinstance(value, list):
         return [_evidence_fields(item, transfer) for item in value]
@@ -43,7 +43,8 @@ def write_plan(path, body):
         return {"ref": key}
 
     compact = _evidence_fields(body, store) if body["status"] == "READY" else {
-        key: item for key, item in body.items() if key not in {"target", "targets", "rebuild_runtime"}
+        key: item for key, item in body.items()
+        if key not in {"target", "targets", "rebuild_runtime", "main_before", "main_previous", "main_stage"}
     }
     sidecar = path.with_name(path.name + ".evidence.json")
     if path.exists():
@@ -165,7 +166,7 @@ def _under_exclusion(relative, exclusions):
     return any(relative == prefix or relative.startswith(prefix + "/") for prefix in exclusions)
 
 
-def _tree_members(folder, *, exclusions=(), runtime_links=None):
+def _tree_members(folder, *, exclusions=(), runtime_links=None, include_bytecode=False):
     import stat
     from core.apps_inventory_scan import linked
 
@@ -179,7 +180,9 @@ def _tree_members(folder, *, exclusions=(), runtime_links=None):
         for entry in entries:
             child = Path(entry.path)
             relative = child.relative_to(folder).as_posix()
-            if _excluded(relative, exclusions):
+            if _excluded(relative, exclusions) and not (
+                include_bytecode and child.name == "__pycache__"
+            ):
                 continue
             info = entry.stat(follow_symlinks=False)
             if linked(info):
@@ -372,7 +375,7 @@ def _observe_selected(root, scope, record, number):
     return _adapter(row["adapter"]).observe_generation(row, folder)
 
 
-def _review_transition(observed, old, target, *, rollback=None):
+def _review_transition(observed, old, target, *, rollback=None, approved_removals=()):
     current = observed[1] if observed is not None else {}
     entries = old.get("bindings", {}) | (observed[4] if observed is not None else {})
     installed = {name: row["version"] for name, row in current.items()}
@@ -381,9 +384,11 @@ def _review_transition(observed, old, target, *, rollback=None):
     }
     proposed = {name: row["version"] for name, row in target["packages"].items()}
     missing = installed.keys() - proposed.keys()
-    if missing and rollback is None:
-        raise ValueError("The proposed change omits installed packages: " + ", ".join(sorted(missing)))
-    removed = {name: f"absent from rollback target {rollback}" for name in sorted(missing)}
+    unapproved = missing - set(approved_removals)
+    if unapproved and rollback is None:
+        raise ValueError("The proposed change omits installed packages: " + ", ".join(sorted(unapproved)))
+    removed = {name: "requested removal" if name in approved_removals else f"absent from rollback target {rollback}"
+               for name in sorted(missing)}
     for entry, binding in sorted(entries.items()):
         new_binding = target["bindings"].get(entry)
         if not new_binding or new_binding["package"] != binding["package"]:
@@ -435,10 +440,15 @@ def _preview_rebuild(root, scope, state, request, body):
 
 def preview_environment(root, request):
     from core.apps_plan import digest
+    from core import main_venv
 
     root = absolute_plain(root)
     scope = apps_catalog.valid_id(request["scope"])
-    before = _index(root)
+    original = request.get("original")
+    if (scope == main_venv.SCOPE and original is not None
+            and Path(os.path.abspath(original)) != main_venv.folder(root)):
+        raise ValueError("The name main belongs to this installation's own environment. Choose another name.")
+    before = {} if scope == main_venv.SCOPE else _index(root)
     existing = before.get(scope)
     operation = request["operation"]
     notes = []
@@ -450,7 +460,11 @@ def preview_environment(root, request):
         "rollback": "1" if existing else "original (while its files and runtime match)",
     }
     try:
-        if operation == "rebuild":
+        if scope == main_venv.SCOPE:
+            if request["adapter"] != "pip" or request.get("runtime"):
+                raise ValueError("Main uses the installation's Python and provisioner declarations.")
+            main_venv.preview(root, request, body)
+        elif operation == "rebuild":
             if not existing:
                 raise ValueError("Choose a managed environment scope.")
             _preview_rebuild(root, scope, before, request, body)
@@ -727,10 +741,16 @@ def recovery_steps(root, active):
 
 
 def apply_environment(root, body, *, crash_after=None):
+    from core import main_venv
+
+    root = absolute_plain(root)
+    if body["scope"] == main_venv.SCOPE:
+        if body["root_id"] != apps_store._root_id(root):
+            raise apps_store.Stale("This preview belongs to another installation. Create a fresh preview.")
+        return main_venv.apply(root, body, crash_after=crash_after)
     from core import env_ops
     from core.apps_plan import digest
 
-    root = absolute_plain(root)
     scope = apps_catalog.valid_id(body["scope"])
     _adapter(body["adapter"])
 
@@ -994,6 +1014,14 @@ def _generation_folders(root, scope):
 
 
 def managed_inventory(root, scope):
+    from core import main_venv
+
+    if scope == main_venv.SCOPE:
+        root = absolute_plain(root)
+        return main_venv.managed_inventory(root) | {
+            "previews": [{"folder": folder.name, "bytes": _folder_bytes(folder)}
+                         for folder in _preview_folders(root, scope)],
+        }
     root = absolute_plain(root)
     rows = [{"folder": folder.name, "generation": number, "status": status, "bytes": _folder_bytes(folder)}
             for folder, number, status in _generation_folders(root, scope)]

@@ -84,6 +84,31 @@ def test_deploy_skips_virtualenv_install_when_already_importable(monkeypatch, tm
     assert not [c for c in calls if "virtualenv" in c and "pip" in c]
 
 
+@pytest.mark.parametrize("adopted", [False, True])
+def test_deploy_legacy_venv_writes_only_before_adoption(monkeypatch, tmp_path, adopted):
+    ctx = _ctx_with_existing_venv(tmp_path)
+    ctx["only"] = {"venv"}
+    if adopted:
+        record = ctx["sys_dir"] / "data/state/main-venv.json"
+        record.parent.mkdir(parents=True)
+        record.write_text('{"schema":1,"current":{}}', encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(pv.subprocess, "run",
+                        lambda args, **kw: calls.append(list(args)) or subprocess.CompletedProcess(args, 0))
+
+    result = pv.deploy(ctx)
+
+    if adopted:
+        assert result["status"] == "failed"
+        assert "apps environment preview main" in result["failed"][0]["detail"]
+        assert calls == []
+    else:
+        assert result["status"] == "success"
+        assert [call[4] for call in calls if call[1:4] == ["-m", "pip", "install"]] == [
+            name for name, _ in pv.BASELINE_PACKAGES
+        ]
+
+
 @pytest.mark.parametrize('existing,force,broken', [
     (False, False, False), (True, False, False), (True, True, False), (True, False, True)])
 def test_runtime_pins_apply_only_to_fresh_targets(monkeypatch, tmp_path, existing, force, broken):

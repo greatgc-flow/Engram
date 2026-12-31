@@ -745,9 +745,28 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     only_set = set(args.only.split(",")) if args.only else None
     seams = ctx.get("seams", {})
     input_fn = seams.get("input_fn", input)
+
+    result = None
+    try:
+        if args.rollback:
+            from core import file_exchange
+            result = file_exchange.recover(sys_dir)
+        pending = env_ops.journal_blocks(sys_dir) if result is None else None
+    except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+        detail = str(exc)
+        if isinstance(exc, env_ops.JournalUnreadable):
+            detail += "\n" + subprocess.list2cmdline(["engram", help_verb, *args_list])
+        return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 11}
+    if result is not None:
+        if result["phase"] == "COMMITTED" and not args.json:
+            print(result["detail"])
+        return _cli_result(result, mode="rollback")
+    if pending is not None and pending["kind"] == env_ops.FILE_EXCHANGE_KIND:
+        detail = f"File exchange {pending['op_id']} needs recovery. Run engram repair --rollback."
+        return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 14}
     
     if only_set == {"python-envs"}:
-        detection = {"journal": env_ops.journal_blocks(sys_dir)}
+        detection = {"journal": pending}
     else:
         detection = detect(sys_dir, base_dir, now=seams.get("now"))
     
@@ -861,6 +880,11 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     copy_install_id = plan.get("pack_copy_install_id")
 
     def prepare():
+        from core import main_venv
+        if any(item["kind"] in {"python", "venv", "packages"} for item in plan["spec"]):
+            main_venv.require_legacy(sys_dir)
+        if "pack_relocation" not in plan:
+            return {}
         from core import pack_apply
         if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
             raise ValueError("Pack state changed; review a fresh relocation plan.")
@@ -877,7 +901,7 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         # room for step data added later and for records appended on resume.
         res =env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
                               initial_data={"spec": plan["spec"]},
-                              prepare_once=prepare if "pack_relocation" in plan else None,
+                              prepare_once=prepare,
                               journal_limit=_MAX_METADATA // 2 if copy_install_id is not None else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}

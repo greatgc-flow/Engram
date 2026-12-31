@@ -3,6 +3,7 @@
 import configparser
 from email import policy
 from email.parser import BytesParser
+from importlib import metadata
 import json
 import os
 from pathlib import Path
@@ -27,20 +28,33 @@ _OBJECT = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 _VERSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.!+_-]*")
 _EXTRAS = r"\[\s*[A-Za-z0-9._-]+(?:\s*,\s*[A-Za-z0-9._-]+)*\s*\]"
 _WITH_EXTRAS = re.compile(rf"({_NAME.pattern})\s*({_EXTRAS})?")
-_PIP = """
+_PIP = r"""
 import sys
 manager, interpreter, mode, *arguments = sys.argv[1:]
 assert mode == 'embedded' or (sys.flags.no_site and 'site' not in sys.modules)
 sys.path.insert(0, manager)
 from pip._internal.cli.main import main
 if interpreter:
+    import os
+    from pathlib import Path
     from pip._internal.operations.install import wheel
+    from pip._vendor.distlib.scripts import enquote_executable
+    python = Path(interpreter)
     Original = wheel.PipScriptMaker
     class TargetScriptMaker(Original):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            self.executable = interpreter
+            self.executable = enquote_executable(str(python))
     wheel.PipScriptMaker = TargetScriptMaker
+    def fix_script(path):
+        script = Path(path)
+        first, newline, body = script.read_bytes().partition(b'\n')
+        if first.rstrip(b'\r') not in (b'#!python', b'#!pythonw'):
+            return False
+        executable = python.with_name('pythonw.exe') if os.name == 'nt' and first.rstrip(b'\r') == b'#!pythonw' else python
+        script.write_bytes(b'#!' + os.fsencode(enquote_executable(str(executable))) + os.linesep.encode('ascii') + body)
+        return True
+    wheel.fix_script = fix_script
 else:
     from pathlib import Path
     from pip._vendor.packaging.requirements import Requirement
@@ -100,7 +114,7 @@ def _bindings(raw, package):
     return result
 
 
-def _installed(folder, version, *, verify_launchers=True):
+def _installed(folder, version, *, verify_launchers=True, locations=None, damaged=None):
     site = _site(folder, version)
     environments.absolute_plain(site)
     if not verify_launchers and not site.exists():
@@ -108,12 +122,25 @@ def _installed(folder, version, *, verify_launchers=True):
     if not site.is_dir() or (verify_launchers and not _env_python(folder).is_file()):
         raise ValueError("Choose a complete Python virtual environment.")
     packages, bindings, requested, origins = {}, {}, set(), {}
-    for info in sorted(site.iterdir()):
-        if info.name.endswith((".egg-info", ".egg-link", ".egg")):
+    discovered = {dist._path for dist in metadata.distributions(path=[site])
+                  if isinstance(dist, metadata.PathDistribution)} if locations is not None else None
+    for info in sorted(set(site.iterdir()) | (discovered or set())):
+        if info.suffix.lower() in (".egg-info", ".egg-link", ".egg"):
+            if damaged is not None:
+                damaged.add(info.name)
+                continue
             raise ValueError(f"{info.name} uses legacy package metadata. Supply a reviewed wheel before takeover.")
-        if not info.name.endswith(".dist-info"):
+        if info.suffix.lower() != ".dist-info":
             continue
-        name, row = _metadata(python_registry._plain(info, "METADATA").read_bytes())
+        try:
+            if discovered is not None and info not in discovered:
+                raise ValueError(f"Package discovery missed {info.name}.")
+            name, row = _metadata(python_registry._plain(info, "METADATA").read_bytes())
+        except (OSError, ValueError):
+            if damaged is None:
+                raise
+            damaged.add(info.name)
+            continue
         if name in packages:
             raise ValueError(f"Multiple installed copies of {name} need manual review.")
         entry = python_registry._plain(info, "entry_points.txt")
@@ -123,6 +150,8 @@ def _installed(folder, version, *, verify_launchers=True):
                 raise ValueError(f"Installed entry points collide for {name}.")
             bindings.update(scripts)
         packages[name] = row
+        if locations is not None:
+            locations[name] = info
         if (info / "REQUESTED").is_file():
             requested.add(name)
         origin = python_registry._plain(info, "direct_url.json")
@@ -199,7 +228,30 @@ def read_desired_set(packages, requested):
     return {name: f"{name}=={packages[name]['version']}" for name in sorted(roots)}, sorted(inferred)
 
 
-def _wheel(path):
+def select_installed_roots(packages, selectors, *, excluded=()):
+    result = {}
+    for item in selectors:
+        selection = _WITH_EXTRAS.fullmatch(item.strip())
+        name = _name(selection[1]) if selection else ""
+        if name not in packages or name in excluded:
+            raise ValueError("Choose direct packages from the installed set, excluding separately pinned tools.")
+        if name in result:
+            raise ValueError(f"{name} appears more than once in the direct request.")
+        result[name] = f"{name}{selection[2] or ''}=={packages[name]['version']}"
+    return result
+
+
+def keep_extras(prior, spec):
+    old, new = _WITH_EXTRAS.match(prior), _WITH_EXTRAS.match(spec)
+    if old and new and old[2] and not new[2]:
+        return new[1] + old[2] + spec[new.end():]
+    return spec
+
+
+def _wheel(path, *, raw_scripts=False):
+    schemes = {"purelib", "platlib", "headers"}
+    if raw_scripts:
+        schemes.add("scripts")
     with zipfile.ZipFile(path) as archive:
         names = set()
         metadata = []
@@ -211,7 +263,7 @@ def _wheel(path):
                     or kind not in (0, stat.S_IFREG, stat.S_IFDIR)):
                 raise ValueError(f"Unexpected wheel member in {path.name}.")
             names.add(member.casefold())
-            if parts[0].endswith(".data") and (len(parts) < 2 or parts[1] not in ("purelib", "platlib", "headers")):
+            if parts[0].endswith(".data") and (len(parts) < 2 or parts[1] not in schemes):
                 if not info.is_dir():
                     raise ValueError(f"{path.name} has a raw script or data outside site-packages. Review a portable wheel.")
             if parts[0].endswith(".dist-info") and len(parts) == 2 and parts[1] == "METADATA":
@@ -225,7 +277,7 @@ def _wheel(path):
     return name, row, bindings
 
 
-def _stage_index(index, stage, manager, approved):
+def _stage_index(index, stage, manager, approved, *, raw_scripts=False):
     wheelhouse = stage / "wheels"
     wheelhouse.mkdir()
     candidates = {}
@@ -252,7 +304,7 @@ def _stage_index(index, stage, manager, approved):
                 continue
             # Validate the copied bytes before making them visible to pip.
             shutil.copyfile(path, dest)
-            package, package_row, bindings = _wheel(dest)
+            package, package_row, bindings = _wheel(dest, raw_scripts=raw_scripts)
             for requirement in package_row["dependencies"]:
                 _gate_requirement(requirement, package)
             if apps_artifact.hashed(dest) != checksum:
@@ -277,8 +329,25 @@ def _pip(exe, manager, args, *, interpreter="", embedded=False, online=()):
     )
 
 
+def install_reviewed(exe, manager, folder, interpreter, wheelhouse, artifacts, *, embedded=False):
+    """Replay hash-pinned local wheels into a private prefix with final script paths."""
+    if not artifacts:
+        return
+    with tempfile.TemporaryDirectory(prefix="replay-", dir=folder.parent) as scratch:
+        requirements = Path(scratch) / "wheels.txt"
+        requirements.write_text("".join(
+            f"{name} @ {(wheelhouse / artifact['file']).as_uri()} --hash=sha256:{artifact['sha256']}\n"
+            for name, artifact in sorted(artifacts.items())
+        ), encoding="utf-8")
+        _pip(exe, manager, [
+            "install", "--prefix", folder, "--ignore-installed", "--only-binary=:all:", "--no-index",
+            "--require-hashes", "--no-deps", "--no-compile", "-r", requirements,
+        ], interpreter=str(interpreter), embedded=embedded)
+
+
 def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, rejected, *,
-                embedded=False, online=False, pip_site=None, dependencies=True):
+                embedded=False, online=False, pip_site=None, dependencies=True, raw_scripts=False,
+                python_version=None):
     if not requested:
         return {}, {}, {}
     stage = wheelhouse.parent
@@ -307,7 +376,10 @@ def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, re
             + (" Rejected wheels: " + " ".join(rejected_details) if rejected_details else "")
         ) from error
     packages, bindings, artifacts = {}, {}, {}
-    for item in json.loads(report.read_text("utf-8"))["install"]:
+    resolved = json.loads(report.read_text("utf-8"))
+    if python_version is not None and resolved["environment"]["python_full_version"] != python_version:
+        raise ValueError(f"The resolver ran with a different Python than the reviewed {python_version} runtime.")
+    for item in resolved["install"]:
         info = item["download_info"]
         url = urlsplit(info["url"])
         if url.scheme == "file":
@@ -318,7 +390,7 @@ def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, re
         else:
             path, address = apps_pip_index.acquired_wheel(downloads, url)
             filename = path.name
-            name, metadata, scripts = _wheel(path)
+            name, metadata, scripts = _wheel(path, raw_scripts=raw_scripts)
             for requirement in metadata["dependencies"]:
                 _gate_requirement(requirement, name)
             row = {"name": name, **metadata, "bindings": scripts,
@@ -377,13 +449,7 @@ def _preview(root, request, previous, notes, stage):
         packages, bindings, requested, origins = _installed(folder, runtime["identity"]["version"])
         direct, inferred = read_desired_set(packages, requested)
         if request.get("direct"):
-            direct = {}
-            for item in request["direct"]:
-                selection = _WITH_EXTRAS.fullmatch(item.strip())
-                name = _name(selection[1]) if selection else ""
-                if name not in packages or name in _BOOTSTRAP:
-                    raise ValueError("Choose direct packages from the installed set, excluding the pinned bootstrap tools.")
-                direct[name] = f"{name}{selection[2] or ''}=={packages[name]['version']}"
+            direct = select_installed_roots(packages, request["direct"], excluded=_BOOTSTRAP)
         if inferred or packages.keys() - _reachable(packages, direct.keys() | _BOOTSTRAP):
             notes.append("Some direct packages were inferred. Review the editable direct set and dependency edges.")
         original = {
@@ -406,8 +472,7 @@ def _preview(root, request, previous, notes, stage):
                     found[name] = [old["version"] if old else None, row["version"]]
                     packages[name] = row
                     if name in direct:
-                        selection = _WITH_EXTRAS.match(direct[name])
-                        direct[name] = f"{selection[0]}=={row['version']}"
+                        direct[name] = keep_extras(direct[name], f"{name}=={row['version']}")
             lost = previous["packages"].keys() - installed.keys()
             if lost:
                 notes.append("The new generation will restore manually removed packages: " + ", ".join(sorted(lost)))
@@ -430,9 +495,7 @@ def _preview(root, request, previous, notes, stage):
         changes.add(name)
         spec = requirement.strip()
         if operation == "update":
-            old, new = _WITH_EXTRAS.match(direct[name]), _WITH_EXTRAS.match(spec)
-            if old and new and old[2] and not new[2]:
-                spec = new[1] + old[2] + spec[new.end():]
+            spec = keep_extras(direct[name], spec)
         direct[name] = spec
     for name in (found.keys() & manual_requested) - direct.keys() - _BOOTSTRAP:
         direct[name] = f"{name}=={packages[name]['version']}"
@@ -495,7 +558,7 @@ def _preview(root, request, previous, notes, stage):
         specs = sorted(set(direct.values()) | {name for name in packages if name not in direct})
         return resolve_pip(
             exe, manager, wheelhouse, specs, pins, candidates, rejected,
-            embedded=embedded, online=use_index, pip_site=pip_site,
+            embedded=embedded, online=use_index, pip_site=pip_site, python_version=runtime["identity"]["version"],
         )
 
     try:
@@ -667,20 +730,8 @@ def build_generation(folder, root, target, inputs):
         for name, path, size in environments._tree_members(folder, runtime_links=links)
         if size is not None
     }
-    replay = inputs_folder / "wheels"
-    # Requirements include only file URLs generated from verified local inputs.
-    requirement_bytes = "".join(
-        f"{name} @ {(replay / artifact['file']).as_uri()} --hash=sha256:{artifact['sha256']}\n"
-        for name, artifact in sorted(target["artifacts"].items())
-    )
-    if requirement_bytes:
-        requirement_file = folder / ".engram-replay.txt"
-        with requirement_file.open("x", encoding="utf-8") as stream:
-            stream.write(requirement_bytes)
-        _pip(exe, manager, [
-            "install", "--prefix", folder, "--ignore-installed", "--only-binary=:all:", "--no-index",
-            "--require-hashes", "--no-deps", "--no-compile", "-r", requirement_file,
-        ], interpreter=str(interpreter), embedded=bool(runtime.get("embedded")))
+    install_reviewed(exe, manager, folder, interpreter, inputs_folder / "wheels", target["artifacts"],
+                     embedded=bool(runtime.get("embedded")))
     for name, path, size in environments._tree_members(folder, runtime_links=links):
         if size is not None and name in bootstrap_files:
             actual = os.readlink(path) if path.is_symlink() else apps_artifact.hashed(path)
