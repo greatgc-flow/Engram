@@ -91,8 +91,15 @@ launched = False
 
 def launch(helper, plan, workdir):
     global launched
-    if (Path(helper).resolve() != scratch / "core_update_helper.ps1" or
-            Path(plan).resolve() != scratch / "plan.json" or
+    stage = scratch
+    if Path(plan).resolve() != scratch / "plan.json":
+        attempt = json.loads(Path(plan).read_bytes())["attempt"]
+        prefix, ident = attempt.split("-", 1)
+        if prefix != "attempt" or len(ident) != 16 or any(c not in "0123456789abcdef" for c in ident):
+            raise ValueError("invalid core update attempt")
+        stage = scratch / ("stage-" + ident)
+    if (Path(helper).resolve() != stage / "core_update_helper.ps1" or
+            Path(plan).resolve() != stage / "plan.json" or
             Path(helper).read_bytes() != (code_sys / "core/core_update_helper.ps1").read_bytes()):
         raise ValueError("handoff did not copy the installed release helper")
     launched = True
@@ -128,10 +135,13 @@ $global:payload = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
 function Copy-Item {
     param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
     [string]$source = if ($LiteralPath) { $LiteralPath } else { $Path }
-    if ($source.StartsWith($global:payload.backup_dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        $status = (Get-Content -LiteralPath $global:payload.journal_path -Raw | ConvertFrom-Json).status
-        if ($status -ne 'ROLLBACK_IN_PROGRESS') { throw 'undo journal not in progress' }
-        Set-Content -LiteralPath ($global:payload.journal_path + '.undo') $status -ErrorAction Stop
+    $receipt = Get-Content -LiteralPath $global:payload.journal_path -Raw | ConvertFrom-Json
+    $backup = if ($receipt.attempt) {
+        Join-Path (Split-Path -LiteralPath $global:payload.journal_path) ($receipt.attempt + '\backup')
+    } else { $global:payload.backup_dir }
+    if ($source.StartsWith($backup + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        if ($receipt.status -ne 'ROLLBACK_IN_PROGRESS') { throw 'undo journal not in progress' }
+        Set-Content -LiteralPath ($global:payload.journal_path + '.undo') $receipt.status -ErrorAction Stop
     }
     if ($LiteralPath) {
         Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
@@ -139,6 +149,12 @@ function Copy-Item {
         Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
     }
     if ($source.StartsWith($global:payload.staged_dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        if ($receipt.attempt) {
+            $relative = $Destination.Substring($global:payload.target_dir.Length + 1)
+            $original = $receipt.original_hashes.PSObject.Properties[$relative]
+            $candidate = $receipt.candidate_hashes.PSObject.Properties[$relative]
+            if (-not $original -or $original.Value -eq $candidate.Value) { return }
+        }
         Set-Content -LiteralPath ($global:payload.journal_path + '.replaced') 'INJECTED_AFTER_REPLACEMENT' -ErrorAction Stop
         throw 'deterministic failure after replacement'
     }
@@ -232,8 +248,11 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
             detail += "\n" + journal["reason"]
         raise RuntimeError(detail)
     if expected == "FAILED_ROLLED_BACK" and not continuity:
-        if Path(str(journal_path) + ".undo").read_text(encoding="utf-8-sig").strip() != "ROLLBACK_IN_PROGRESS":
-            raise RuntimeError("rollback did not expose in-progress journal")
+        undo = journal_path.with_suffix(".json.undo")
+        if not undo.is_file() or undo.read_text(encoding="utf-8-sig").strip() != "ROLLBACK_IN_PROGRESS":
+            phase = journal.get("failure_phase")
+            phase = phase if phase in ("backup", "inventory_journal", "launcher", "replace", "commit_journal") else "unknown"
+            raise RuntimeError(f"rollback did not expose in-progress journal (failure phase {phase})")
     if continuity:
         if not artifact_path.is_file():
             raise ValueError("missing updater-artifact.json for this invocation")
@@ -689,6 +708,7 @@ def verify_standalone_tree(root: Path, inputs: dict, before: Mapping[str, Invent
     if not isinstance(artifact, str) or Path(artifact) != artifacts[0]:
         raise ValueError("standalone proposal identity differs from its path")
     bookkeeping = verify_update_bookkeeping(root, artifact, before, live, declarations, lambda *_: None)
+    bookkeeping.update(verify_core_update_lock(root, scratch, before, live))
     # Older helpers leave the original launcher at this path after success.
     if terminal == "COMPLETED" and "Engram.exe.old" in live.keys() - before.keys():
         digest = before.get("Engram.exe")
@@ -794,13 +814,36 @@ def verify_update_bookkeeping(root: Path, artifact_dir: str | None, before: Mapp
     return files
 
 
+def core_update_attempt_paths(scratch: Path, journal: dict) -> tuple[Path, Path]:
+    name = journal.get("attempt")
+    if name is None:
+        return scratch, scratch
+    if not isinstance(name, str) or not re.fullmatch(r"attempt-[0-9a-f]{16}", name):
+        raise ValueError("invalid core update attempt")
+    return scratch / name, scratch / name.replace("attempt-", "stage-", 1)
+
+
+def verify_core_update_lock(root: Path, scratch: Path, before: Mapping[str, InventoryValue],
+                            live: Mapping[str, InventoryValue]) -> dict[str, InventoryValue]:
+    journal = json.loads((scratch / "journal.json").read_text(encoding="utf-8-sig"))
+    if "attempt" not in journal:
+        return {}
+    path = scratch.parent.with_suffix(".lock").relative_to(root).as_posix()
+    empty = hashlib.sha256(b"").hexdigest()
+    if live.get(path) != empty or (path in before and before[path] != empty):
+        raise ValueError("invalid core update lock file")
+    return {path: empty}
+
+
 def verify_env_backup(root: Path, scratch: Path, original: bytes, candidate: bytes) -> dict:
-    plan = json.loads((scratch / "plan.json").read_bytes())
-    backup_dir = Path(plan["backup_dir"]).resolve()
+    record = json.loads((scratch / "journal.json").read_text(encoding="utf-8-sig"))
+    attempt, stage = core_update_attempt_paths(scratch, record)
+    plan = json.loads((stage / "plan.json").read_bytes())
+    backup_dir = (attempt / "backup") if attempt != scratch else Path(plan["backup_dir"]).resolve()
     journal = Path(plan["journal_path"]).resolve()
     if not backup_dir.is_relative_to(scratch) or journal != scratch / "journal.json":
         raise ValueError("env backup or journal points outside the expected update paths")
-    status = json.loads(journal.read_text(encoding="utf-8-sig"))["status"]
+    status = record["status"]
     if status != "COMPLETED" or (root / "_sys/env.json").read_bytes() != candidate:
         raise ValueError("candidate env bytes or completion journal differ")
     backup = backup_dir / "_sys/env.json"
@@ -824,14 +867,22 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
     links = sorted(name for name, value in actual.items() if isinstance(value, dict))
     if links:
         raise ValueError(f"unexpected links in update scratch: {links[:12]}")
-    plan = json.loads((scratch / "plan.json").read_bytes())
+    journal_path = scratch / "journal.json"
+    journal = json.loads(journal_path.read_text(encoding="utf-8-sig"))
+    attempt, stage = core_update_attempt_paths(scratch, journal)
+    plan = json.loads((stage / "plan.json").read_bytes())
     versions = (plan.get("current_version"), plan.get("target_version"))
     if versions != (inputs["baseline_version"], inputs["candidate_version"]) and (
         helper_digest is None or versions != (None, None)
     ):
         raise ValueError("core update plan version mismatch")
-    for key, path in {"target_dir": root, "staged_dir": scratch / "staged",
-                      "backup_dir": scratch / "backup", "journal_path": scratch / "journal.json"}.items():
+    plan_paths = {"target_dir": root, "staged_dir": stage / "staged",
+                  "backup_dir": scratch / "backup", "journal_path": journal_path}
+    if attempt != scratch:
+        plan_paths["lock_path"] = scratch.parent.with_suffix(".lock")
+        if plan.get("attempt") != attempt.name or (attempt / "journal.json").read_bytes() != journal_path.read_bytes():
+            raise ValueError("core update attempt and handoff journal differ")
+    for key, path in plan_paths.items():
         value = plan.get(key)
         if not isinstance(value, str) or not Path(value).is_absolute() or Path(value) != path:
             raise ValueError(f"core update plan has unexpected {key}")
@@ -842,13 +893,15 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
 
     original = windows_inventory(handoff)
     backups = {}
+    original_hashes = {}
     created = set()
     for name in payload:
         if name.casefold() in original:
             _, digest = original[name.casefold()]
             if not isinstance(digest, str):
                 raise ValueError(f"core update payload overlaps directory or link: {name}")
-            backups[f"backup/{name}"] = digest
+            backups[(attempt / "backup" / name).relative_to(scratch).as_posix()] = digest
+            original_hashes[name.casefold()] = digest
         else:
             created.add(name.casefold())
     actual_paths = windows_inventory(actual)
@@ -859,14 +912,23 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
         verified((scratch / actual_name).relative_to(root).as_posix(), digest)
     checkpoint()
 
-    journal = json.loads((scratch / "journal.json").read_text(encoding="utf-8-sig"))
     emitted = journal.get("created_files")
     if (journal.get("status") != terminal or not isinstance(emitted, list)
             or not all(isinstance(name, str) for name in emitted)
             or len(emitted) != len(created)
             or {name.replace("\\", "/").casefold() for name in emitted} != created):
         raise ValueError("released helper journal differs from the staged plan")
-    records = ["plan.json", "journal.json"]
+    if attempt != scratch:
+        for field, hashes in (("original_hashes", original_hashes),
+                              ("candidate_hashes", {name.casefold(): digest for name, digest in payload.items()})):
+            recorded = journal.get(field)
+            if (not isinstance(recorded, dict) or not all(isinstance(value, str) for value in recorded.values())
+                    or {key.replace("\\", "/").casefold(): value.replace("-", "").lower()
+                        for key, value in recorded.items()} != hashes):
+                raise ValueError(f"core update attempt has invalid {field}")
+    records = [(stage / "plan.json").relative_to(scratch).as_posix(), "journal.json"]
+    if attempt != scratch:
+        records.append((attempt / "journal.json").relative_to(scratch).as_posix())
     helper = helper_digest
     if helper is None:
         transport = json.loads((scratch / "updater-artifact.json").read_bytes())
@@ -878,12 +940,15 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
             raise ValueError("released helper absent from the update inventory")
         helper = value
     expected = {
-        "update.zip": inputs["candidate_sha256"].lower(),
-        "core_update_helper.ps1": helper,
+        (stage / "update.zip").relative_to(scratch).as_posix(): inputs["candidate_sha256"].lower(),
+        (stage / "core_update_helper.ps1").relative_to(scratch).as_posix(): helper,
         **{name: actual[name] for name in records},
-        **{f"staged/{name}": digest for name, digest in payload.items()},
+        **{(stage / "staged" / name).relative_to(scratch).as_posix(): digest for name, digest in payload.items()},
         **backups,
     }
+    old_launcher = (attempt / "backup/Engram.exe").relative_to(scratch).as_posix()
+    if attempt != scratch and old_launcher in backups:
+        expected[(attempt / "displaced-launcher").relative_to(scratch).as_posix()] = backups[old_launcher]
     if terminal == "FAILED_ROLLED_BACK":
         markers = (
             ("journal.json.replaced", "INJECTED_AFTER_REPLACEMENT",
@@ -894,7 +959,9 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
             if actual.get(name) is None or (scratch / name).read_text(encoding="utf-8-sig").strip() != status:
                 raise ValueError(error)
             expected[name] = actual[name]
-    dirs = inventory_directories(expected) | {"staged", "backup"}
+    dirs = inventory_directories(expected) | {(stage / "staged").relative_to(scratch).as_posix()}
+    if attempt == scratch:
+        dirs.add("backup")
     verify_inventory(expected | dict.fromkeys(dirs), actual, label="update scratch")
     for name, digest in expected.items():
         if name not in backups and isinstance(digest, str):
@@ -1538,6 +1605,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
 
     continuity_step("update-bookkeeping", "update verification", keep_output=True)
     bookkeeping = verify_update_bookkeeping(root, artifact_dir, before, live, declarations, verified)
+    bookkeeping.update(verify_core_update_lock(root, scratch, before, live))
     write_json(out, receipt)
     update_paths = bookkeeping.keys() | {scratch.relative_to(root).as_posix()}
     expected_dirs = inventory_directories(update_paths)

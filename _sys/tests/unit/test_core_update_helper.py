@@ -202,7 +202,7 @@ def test_core_update_helper_renamed_sys_dir_success(tmp_path):
     assert (target_dir / "Engram.exe").read_bytes() == b"NEW EXE"
     assert (target_dir / "README.md").read_bytes() == b"NEW README"
     assert not (target_dir / "Engram.exe.old").exists()
-    assert (backup_dir / "Engram.exe").read_bytes() == b"ORIGINAL EXE"
+    assert (journal_path.parent / journal["attempt"] / "backup/Engram.exe").read_bytes() == b"ORIGINAL EXE"
 
     # Remapped sys content updated inside my_custom_sys
     assert (custom_sys / "core" / "version.json").read_text(encoding="utf-8") == '{"version": "2.0.0"}'
@@ -322,12 +322,12 @@ exit $LASTEXITCODE
     assert (target / "settings.ini").read_bytes() == b"user preferences"
     assert (target / "app.txt").read_bytes() == (b"new" if transient else b"old")
     assert (target / "Engram.exe").read_bytes() == (b"new launcher" if transient else b"old launcher")
-    assert (tmp_path / "backup" / "Engram.exe").read_bytes() == b"old launcher"
     assert not (target / "Engram.exe.old").exists()
     assert (target / "introduced.txt").exists() == transient
     assert result.returncode == (0 if transient else 1), result.stderr
     receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
     assert receipt["status"] == ("COMPLETED" if transient else "FAILED_ROLLED_BACK")
+    assert (tmp_path / receipt["attempt"] / "backup/Engram.exe").read_bytes() == b"old launcher"
     if not transient:
         assert receipt["failure_phase"] == "commit_journal"
         assert "private-path" not in str(receipt)
@@ -375,14 +375,52 @@ def test_core_retry_keeps_previous_bytes(tmp_path, mode):
     receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
     assert receipt["status"] == ("FAILED_ROLLED_BACK" if rollback else "COMPLETED")
     assert (target / "app.txt").read_bytes() == (original if rollback else candidate)
+    fresh_backup = tmp_path / receipt["attempt"] / "backup"
     if mode in {"ended", "completed_without_backup"}:
-        assert (backup / "app.txt").read_bytes() == edit
-        assert (backup / "added.txt").read_bytes() == b"user-owned added path"
+        assert (fresh_backup / "app.txt").read_bytes() == edit
+        assert (fresh_backup / "added.txt").read_bytes() == b"user-owned added path"
         if mode == "ended":
-            kept, = map(Path, receipt["retained_paths"])
-            assert (kept / "app.txt").read_bytes() == original
+            assert (backup / "app.txt").read_bytes() == original
     else:
         assert (backup / "app.txt").read_bytes() == original
-        assert {Path(path).read_bytes() for path in receipt["retained_paths"]} == {
+        assert (fresh_backup / "app.txt").read_bytes() == original
+        prior = json.loads((tmp_path / "legacy-journal.json").read_text(encoding="utf-8-sig"))
+        assert prior["status"] == "FAILED_ROLLED_BACK"
+        assert {Path(path).read_bytes() for path in prior["retained_paths"]} == {
             edit, b"user-owned added path"
         }
+
+
+def test_core_retry_after_interrupted_preparation_inventories_live_edit(tmp_path):
+    target, staged = tmp_path / "installed", tmp_path / "staged"
+    target.mkdir()
+    staged.mkdir()
+    (target / "app.txt").write_bytes(b"original")
+    (staged / "app.txt").write_bytes(b"candidate")
+    journal, plan = tmp_path / "journal.json", tmp_path / "plan.json"
+    plan.write_text(json.dumps(dict(target_dir=str(target), staged_dir=str(staged),
+                                    backup_dir=str(tmp_path / "backup"), journal_path=str(journal),
+                                    skip_process_wait=True)))
+    helper = find_root(__file__) / "core/core_update_helper.ps1"
+    wrapper = tmp_path / "interrupt.ps1"
+    wrapper.write_text(r"""
+param($Helper, $PlanPath)
+function Copy-Item { exit 72 }
+& $Helper -PlanPath $PlanPath
+exit $LASTEXITCODE
+""", encoding="utf-8")
+    powershell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+    interrupted = subprocess.run([*powershell, str(wrapper), str(helper), str(plan)],
+                                 capture_output=True, timeout=25)
+    assert interrupted.returncode == 72, interrupted.stdout + interrupted.stderr
+    first = json.loads(journal.read_text(encoding="utf-8-sig"))
+    (target / "app.txt").write_bytes(b"user edit")
+    retry = subprocess.run([*powershell, str(helper), str(plan)], capture_output=True, timeout=25)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert first["status"] == "PREPARING"
+    assert receipt["status"] == "COMPLETED"
+    assert first["attempt"] != receipt["attempt"]
+    assert (tmp_path / first["attempt"] / "journal.json").is_file()
+    assert (tmp_path / receipt["attempt"] / "backup/app.txt").read_bytes() == b"user edit"
+    assert (target / "app.txt").read_bytes() == b"candidate"

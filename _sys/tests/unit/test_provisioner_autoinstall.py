@@ -1358,7 +1358,7 @@ def test_install_atomic_swap_locked_defers_and_rolls_back(tmp_path, monkeypatch)
     assert "tool:test_tool" in deferred
 
 
-@pytest.mark.parametrize("fault", ["backup_rename", "settings_rename", "swap_rename",
+@pytest.mark.parametrize("fault", ["first_rename_locked", "backup_rename", "settings_rename", "swap_rename",
                                    "locked_return", "locked_settings"])
 def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypatch, fault):
     from core import backups
@@ -1376,6 +1376,8 @@ def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypat
     rename, move = pv._safe_rename, pv.shutil.move
 
     def interrupt_rename(src, dst, *args, **kwargs):
+        if fault == "first_rename_locked" and dst.name == backups.PAYLOAD:
+            raise PermissionError("first rename locked")
         if fault == "locked_return" and (src == stage or src.name == backups.PAYLOAD):
             raise PermissionError("swap and backup restore locked")
         if fault == "locked_settings" and src.name == "npm-global":
@@ -1396,7 +1398,7 @@ def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypat
     with monkeypatch.context() as faults:
         faults.setattr(pv, "_safe_rename", interrupt_rename)
         faults.setattr(pv.shutil, "move", interrupt_legacy_move)
-        if fault in {"locked_return", "locked_settings"}:
+        if fault in {"first_rename_locked", "locked_return", "locked_settings"}:
             assert pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)["status"] != "success"
         else:
             with pytest.raises(SystemExit, match="interrupted"):
@@ -1415,6 +1417,8 @@ def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypat
         assert settings.read_bytes() == b'{"name":"example"}'
         assert pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)["status"] == "success"
         assert settings.read_bytes() == b'{"name":"example"}'
+        reviewed = next(entry for entry in backups.scan(sys_dir).valid if entry.path == ref.path)
+        assert not reviewed.meta["pinned"]
 
 
 def test_seed_vscode_default_settings_disables_update_mode(tmp_path):

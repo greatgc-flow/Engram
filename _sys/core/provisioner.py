@@ -756,7 +756,10 @@ def _retained_settings_error(name: str, cfg: dict, active_dir: Path, sys_dir: Pa
             continue
         payload = ref.path / backups.PAYLOAD
         settings = [rel for rel in preserve_paths if os.path.lexists(payload / rel)]
-        if settings and not os.path.lexists(active_dir):
+        if not settings:
+            if ref.meta.get("pinned"):
+                backups.unpin(ref)
+        elif not os.path.lexists(active_dir):
             locations = ", ".join(str(payload / rel) for rel in settings)
             retained.append(f"run `engram snapshots restore {ref.path.name} --apply` for {locations}")
         else:
@@ -916,6 +919,8 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                 old_dir = old_ref.path / backups.PAYLOAD
             except (OSError, backups.BackupVerificationError) as e:
                 detail = f"Backup failed: {e}"
+                if not moved and prepared and preserve_paths:
+                    backups.unpin(prepared[0])
                 if moved and prepared:
                     ref = prepared[0]
                     old_dir = ref.path / backups.PAYLOAD

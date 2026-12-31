@@ -250,7 +250,7 @@ def test_helper_offline_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     # 9. Assert program binaries updated and baseline backup kept
     assert (target_dir / "Engram.exe").read_bytes() == candidate_exe_bytes
     assert not (target_dir / "Engram.exe.old").exists()
-    assert (journal_path.parent / "backup" / "Engram.exe").read_bytes() == prev_exe_bytes
+    assert (journal_path.parent / journal["attempt"] / "backup/Engram.exe").read_bytes() == prev_exe_bytes
     assert (target_dir / "_sys" / "core" / "app.py").read_bytes() == candidate_app_bytes
 
 
@@ -464,21 +464,11 @@ param($Helper, $PlanPath, $LockedPath, $Changed)
 $plan = Get-Content $PlanPath | ConvertFrom-Json
 function Copy-Item {
     param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
-    if ($Path -eq "$($plan.staged_dir)\*") {
-        Microsoft.PowerShell.Management\Copy-Item -LiteralPath (Join-Path $plan.staged_dir 'Engram.exe') -Destination $Destination
-        foreach ($position in 'first', 'middle', 'last') {
-            $rel = "_sys/core/$position.txt"
-            $to = Join-Path $Destination $rel
-            $from = Join-Path $plan.staged_dir $rel
-            if ($rel -eq $LockedPath) {
-                if ($Changed -eq 'True') { [IO.File]::Copy($from, $to, $true) }
-                $script:lock = [IO.File]::Open($to, 'Open', 'Read', 'Read')
-            }
-            [IO.File]::Copy($from, $to, $true)
-        }
-    } else {
-        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+    if ($LiteralPath -eq (Join-Path $plan.staged_dir ($LockedPath.Replace('/', '\')))) {
+        if ($Changed -eq 'True') { [IO.File]::Copy($LiteralPath, $Destination, $true) }
+        $script:lock = [IO.File]::Open($Destination, 'Open', 'Read', 'Read')
     }
+    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
 }
 try {
     & $Helper -PlanPath $PlanPath
@@ -526,12 +516,17 @@ def test_helper_rerun_after_kill_keeps_originals_for_rollback(tmp_path, kill_whe
     wrapper = r"""
 param($Helper, $PlanPath, $Fault)
 $plan = Get-Content $PlanPath | ConvertFrom-Json
+if ($Fault -eq 'rollback') {
+    $previous = (Get-Content $plan.journal_path -Raw | ConvertFrom-Json).attempt
+    $oldBackup = Join-Path (Split-Path $plan.journal_path) "$previous\backup"
+}
 function Copy-Item {
     param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
-    if ($Fault -eq 'rollback' -and $Destination -like "$($plan.backup_dir)\*") {
+    if ($Fault -eq 'rollback' -and $Destination -like "$oldBackup\*") {
         throw 'attempted to rewrite an original'
     }
-    if ($Path -eq "$($plan.staged_dir)\*" -and $Fault -eq 'after_move') {
+    $copyingLauncher = $LiteralPath -eq (Join-Path $plan.staged_dir 'Engram.exe')
+    if ($copyingLauncher -and $Fault -eq 'after_move') {
         [Diagnostics.Process]::GetCurrentProcess().Kill()
     }
     if ($LiteralPath) {
@@ -539,28 +534,37 @@ function Copy-Item {
     } else {
         Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse
     }
-    if ($Path -eq "$($plan.staged_dir)\*") {
+    if ($copyingLauncher) {
         if ($Fault -eq 'after_copy') { [Diagnostics.Process]::GetCurrentProcess().Kill() }
-        if ($Fault -eq 'rollback') { throw 'force rollback after the resumed replacement' }
+        if ($Fault -eq 'rollback') { throw 'force rollback after the fresh replacement' }
     }
 }
 & $Helper -PlanPath $PlanPath
 exit $LASTEXITCODE
 """
-    run, journal, backup = _helper_fault_fixture(tmp_path, target, staged, wrapper,
+    run, journal, _ = _helper_fault_fixture(tmp_path, target, staged, wrapper,
                                                  current_version="3.13.2", target_version="3.13.3")
     assert run(kill_when).returncode != 0
-    assert json.loads(journal.read_text(encoding="utf-8-sig"))["status"] == "IN_PROGRESS"
+    previous = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert previous["status"] == "REPLACING"
+    previous_dir = journal.parent / previous["attempt"]
+    backup = previous_dir / "backup"
     assert (target / "Engram.exe").exists() == (kill_when == "after_copy")
     kept = upgrade_harness.take_inventory(backup)
     assert (backup / "Engram.exe").read_bytes() == b"OLD EXE"
     assert (backup / "_sys/core/app.py").read_bytes() == b"OLD APP"
+    (target / "_sys/core/app.py").write_bytes(b"edited after interruption")
+    (staged / "Engram.exe").write_bytes(b"restaged launcher")
 
     result = run("rollback")
     assert result.returncode == 1, (result.stdout, result.stderr)
     state = json.loads(journal.read_text(encoding="utf-8-sig"))
     assert state["status"] == "FAILED_ROLLED_BACK"
     assert state["failure_phase"] == "replace"
+    assert state["attempt"] != previous["attempt"]
+    recovered = json.loads((previous_dir / "journal.json").read_text(encoding="utf-8-sig"))
+    assert recovered["status"] == "FAILED_ROLLED_BACK"
+    assert [(previous_dir / path).read_bytes() for path in recovered["retained_paths"]] == [b"edited after interruption"]
     upgrade_harness.assert_inventory_identical(before, upgrade_harness.take_inventory(target))
     upgrade_harness.assert_inventory_identical(kept, upgrade_harness.take_inventory(backup))
 
@@ -592,9 +596,10 @@ $global:wavePayload = Get-Content -LiteralPath $PlanPath | ConvertFrom-Json
 function Copy-Item {
     param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
     $source = if ($LiteralPath) { $LiteralPath } else { $Path }
-    if ([string]$source -like "$($global:wavePayload.backup_dir)*") {
-        (Get-Content $global:wavePayload.journal_path | ConvertFrom-Json).status |
-            Set-Content $Observed
+    $receipt = Get-Content $global:wavePayload.journal_path -Raw | ConvertFrom-Json
+    $backup = Join-Path (Split-Path $global:wavePayload.journal_path) ($receipt.attempt + '\backup')
+    if ([string]$source -like "$backup\*") {
+        $receipt.status | Set-Content $Observed
         if ($UndoFails -eq 'True') { throw 'injected undo failure' }
     }
     if ($LiteralPath) {
@@ -872,7 +877,8 @@ function Copy-Item {
     } else {
         Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse
     }
-    if ([string]$Path -eq (Join-Path $global:fixturePlan.staged_dir '*')) {
+    if ([string]$Path -eq (Join-Path $global:fixturePlan.staged_dir '*') -or
+        [string]$LiteralPath -eq (Join-Path $global:fixturePlan.staged_dir '_sys\core\fixture-new\entry.txt')) {
         $created = Join-Path $global:fixturePlan.target_dir '_sys\core\fixture-new\entry.txt'
         if (Test-Path -LiteralPath $created -PathType Leaf) {
             Set-Content -LiteralPath ($PlanPath + '.fault') 'candidate file copied'

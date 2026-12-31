@@ -8,6 +8,7 @@ import shutil
 import json
 import stat
 import textwrap
+import uuid
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -519,11 +520,12 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     
     want_core = only_set is None or bool(only_set & {"engram", "core"})
     if want_core:
+        version_file = layout_migration.core_update_version_file(_SYS_DIR)
         try:
             from core.version import is_newer_release, load_version_info
-            current_version_info = load_version_info(_SYS_DIR / "core" / "version.json")
+            current_version_info = load_version_info(version_file)
         except ImportError:
-            current_version_info = provisioner.load_json_with_fallback(_SYS_DIR / "core" / "version.json")
+            current_version_info = provisioner.load_json_with_fallback(version_file)
 
         current_engram_version = current_version_info.get("version", "unknown")
         
@@ -979,17 +981,21 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         from core.layout import INSTALL_ROOT_ENTRIES, OPTIONAL_PACK_SLOT_ROOTS
 
         target_version = core_update["latest_version"]
-        temp_update_dir = _SYS_DIR / "data" / "temp" / "core-update" / target_version
-        temp_update_dir.mkdir(parents=True, exist_ok=True)
+        update_root = _SYS_DIR / "data" / "temp" / "core-update"
+        version_dir = update_root / target_version
+        attempt_id = uuid.uuid4().hex[:16]
+        stage = version_dir / f"stage-{attempt_id}"
+        staged_dir = stage / "staged"
 
-        zip_path = temp_update_dir / "update.zip"
-        staged_dir = temp_update_dir / "staged"
-        backup_dir = temp_update_dir / "backup"
-
+        stage_created = False
         try:
+            update_root.parent.mkdir(parents=True, exist_ok=True)
+            with layout_migration.core_update_guard(update_root):
+                stage.mkdir(parents=True)
+                stage_created = True
             print(f"  - Downloading {core_update['url']}...")
             _download_and_stage_core_update(
-                core_update["url"], core_update["checksum_value"], zip_path, staged_dir
+                core_update["url"], core_update["checksum_value"], stage / "update.zip", staged_dir
             )
 
             root_entries = list(staged_dir.iterdir())
@@ -1052,26 +1058,26 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             print("  - Handing off to core_update_helper.ps1...")
             
             helper_src = _SYS_DIR / "core" / "core_update_helper.ps1"
-            helper_dest = temp_update_dir / "core_update_helper.ps1"
+            helper_dest = stage / "core_update_helper.ps1"
             shutil.copyfile(helper_src, helper_dest)
-            
-            journal_path = temp_update_dir / "journal.json"
-            
+
             plan_payload = {
                 "target_dir": str(_PORTABLE_ROOT),
                 "staged_dir": str(staged_dir),
-                "backup_dir": str(backup_dir),
-                "journal_path": str(journal_path),
+                "backup_dir": str(version_dir / "backup"),
+                "journal_path": str(version_dir / "journal.json"),
+                "attempt": f"attempt-{attempt_id}",
+                "lock_path": str(update_root.with_suffix(".lock")),
                 "parent_pid": os.getpid(),
                 "sys_dir_name": _SYS_DIR.name,
                 "current_version": str(core_update["current_version"]),
                 "target_version": target_version,
             }
-            plan_file = temp_update_dir / "plan.json"
+            plan_file = stage / "plan.json"
             plan_file.write_text(json.dumps(plan_payload, indent=2, ensure_ascii=False), encoding="utf-8")
             
             provisioner._launch_detached_powershell_helper(
-                helper_dest, plan_file, temp_update_dir
+                helper_dest, plan_file, stage
             )
             
             print(f"\nEngram will finish updating to {target_version} after this updater process exits.")
@@ -1079,6 +1085,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             check_tool_updates._atomic_write_json(receipt_path, receipt)
             
         except Exception as e:
+            if stage_created and not receipt.get("core_handoff"):
+                shutil.rmtree(stage, ignore_errors=True)
             print(f"  - Core update staging failed: {e}")
             failed.append("Engram core")
             receipt["errors"] = failed

@@ -580,7 +580,7 @@ def test_updater_core_staging_a_and_b_bang_root(monkeypatch, capsys, tmp_path):
     args = popen_called_with[0]
     assert "powershell.exe" in args
     assert "-File" in args
-    plan = next((special_root / "_sys/data/temp/core-update").glob("*/plan.json"))
+    plan = next((special_root / "_sys/data/temp/core-update").glob("*/stage-*/plan.json"))
     payload = json.loads(plan.read_text(encoding="utf-8"))
     assert payload["current_version"] == "1.0.0"
     assert payload["target_version"] == "9.9.9"
@@ -607,7 +607,8 @@ def test_updater_core_channel_winget(monkeypatch, capsys, tmp_path):
     assert 'Engram core (managed by WinGet — run winget upgrade greatgc-flow.Engram)' in out
 
 
-def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path, interrupted):
     """Core update staging correctly passes sys_dir_name in plan.json for renamed installations."""
     import core.updater as updater
     import core.version_resolver as version_resolver
@@ -618,12 +619,22 @@ def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path):
     special_root = tmp_path / "custom_install"
     special_root.mkdir()
     renamed_sys = special_root / "my_runtime"
+    version_dir = renamed_sys / "data/temp/core-update/2.0.0"
 
     monkeypatch.setattr(updater, '_PORTABLE_ROOT', special_root)
     monkeypatch.setattr(updater, '_SYS_DIR', renamed_sys)
     (renamed_sys / 'core').mkdir(parents=True)
     (renamed_sys / 'core' / 'version.json').write_text('{"version": "1.0.0"}')
     (renamed_sys / 'core' / 'core_update_helper.ps1').write_text('# dummy ps1')
+    if interrupted:
+        attempt = version_dir / ("attempt-" + "a" * 16)
+        original = attempt / "backup/my_runtime/core/version.json"
+        original.parent.mkdir(parents=True)
+        original.write_text('{"version": "1.0.0"}')
+        (renamed_sys / "core/version.json").write_text('{"version": "2.0.0"}')
+        pending = json.dumps({"status": "REPLACING", "attempt": attempt.name})
+        (attempt / "journal.json").write_text(pending)
+        (version_dir / "journal.json").write_text(pending)
 
     # Release zip has standard _sys internal naming per packaging convention
     prebuilt_zip = tmp_path / "release_v2.zip"
@@ -668,11 +679,16 @@ def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path):
     assert len(popen_args) == 1
 
     # Verify plan.json contains the custom sys_dir_name
-    plan_file = renamed_sys / "data" / "temp" / "core-update" / "2.0.0" / "plan.json"
+    plan_file, = version_dir.glob("stage-*/plan.json")
     assert plan_file.exists()
     plan_data = json.loads(plan_file.read_text(encoding="utf-8"))
     assert plan_data["sys_dir_name"] == "my_runtime"
     assert plan_data["target_dir"] == str(special_root)
+    assert plan_data["current_version"] == "1.0.0"
+    if interrupted:
+        assert plan_data["attempt"] != attempt.name
+        assert (attempt / "journal.json").read_text() == pending
+        assert original.read_text() == '{"version": "1.0.0"}'
 
 
 def test_updater_core_staging_renamed_sys_dir_protected_guard(monkeypatch, capsys, tmp_path):

@@ -1,7 +1,9 @@
 import json
 import logging
+import os
 import shutil
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -198,23 +200,112 @@ def merge_declarations_impl(defaults_dir: Path, live_dir: Path, base_state_dir: 
             
     return all_reports
 
-def _register_core_update_backups(sys_dir: Path, temp_update_dir: Path) -> bool:
-    """Move each ``core-update/<version>/backup`` into the registry; False if any could not be preserved."""
-    ok = True
+_CORE_UPDATE_ENDED = {"COMPLETED", "FAILED_ROLLED_BACK", "REFUSED_UNSAFE_PLAN"}
+
+
+def _core_update_journal(path: Path) -> dict:
+    try:
+        journal = json.loads(path.read_text(encoding="utf-8-sig"))
+        return journal if isinstance(journal, dict) and isinstance(journal.get("status"), str) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+@contextmanager
+def core_update_guard(temp_update_dir: Path):
+    # The helper opens this file with FileShare.None while it can change the installation.
+    with temp_update_dir.with_suffix(".lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def core_update_version_file(sys_dir: Path) -> Path:
+    """Use the original version when a partial replacement has already copied version.json."""
+    relative = Path(sys_dir.name) / "core/version.json"
+    for pointer in sorted((sys_dir / "data/temp/core-update").glob("*/journal.json")):
+        current = _core_update_journal(pointer)
+        attempt = current.get("attempt")
+        if isinstance(attempt, str) and Path(attempt).name == attempt and attempt.startswith("attempt-"):
+            folder = pointer.parent / attempt
+            current = _core_update_journal(folder / "journal.json")
+        else:
+            folder = pointer.parent
+        if current.get("status") in {"IN_PROGRESS", "REPLACING", "ROLLBACK_IN_PROGRESS", "FAILED_ROLLBACK_FAILED"}:
+            original = folder / "backup" / relative
+            if original.is_file():
+                return original
+    return sys_dir / "core/version.json"
+
+
+def _cleanup_core_update_staging(sys_dir: Path, temp_update_dir: Path) -> None:
+    try:
+        with core_update_guard(temp_update_dir):
+            _cleanup_core_update_versions(sys_dir, temp_update_dir)
+    except OSError:
+        return
+
+
+def _cleanup_core_update_versions(sys_dir: Path, temp_update_dir: Path) -> None:
+    archived_attempts = {
+        ref.meta.get("source_path") for ref in backups.scan(sys_dir).valid
+        if ref.kind == "core-update" and ref.meta.get("state") == "committed"
+    }
     for version_dir in sorted(p for p in temp_update_dir.iterdir() if p.is_dir()):
-        backup_dir = version_dir / "backup"
-        if not backup_dir.is_dir() or not any(backup_dir.iterdir()):
-            continue
+        journal_path = version_dir / "journal.json"
+        current = _core_update_journal(journal_path)
+        safe_to_remove = current.get("status") in _CORE_UPDATE_ENDED or (
+            not journal_path.exists() and not (version_dir / "plan.json").exists())
         label = "core-" + "".join(c if (c.isalnum() or c in "._-") else "-" for c in version_dir.name)[:50]
+        reason = f"files replaced by core update {version_dir.name}"
+        for attempt in sorted(version_dir.glob("attempt-*")):
+            if (current.get("attempt") == attempt.name and current.get("status") not in _CORE_UPDATE_ENDED
+                    or _core_update_journal(attempt / "journal.json").get("status") not in _CORE_UPDATE_ENDED):
+                safe_to_remove = False
+                continue
+            try:
+                backups.commit(backups.create(sys_dir, "core-update", attempt, reason=reason,
+                                              op_id="layout-migration", label=label))
+                archived_attempts.add(str(attempt))
+            except (OSError, ValueError) as exc:
+                logger.warning(f"could not register core-update attempt {attempt}: {exc}")
+                safe_to_remove = False
+
+        for staged in version_dir.glob("stage-*"):
+            attempt = version_dir / staged.name.replace("stage-", "attempt-", 1)
+            if not attempt.exists() and str(attempt) in archived_attempts:
+                try:
+                    shutil.rmtree(staged)
+                    continue
+                except OSError as exc:
+                    logger.warning(f"could not clean core-update staging {staged}: {exc}")
+            safe_to_remove = False
+
+        if not safe_to_remove:
+            continue
+        # Earlier helpers kept evidence directly under the version directory.
         try:
-            ref = backups.create(sys_dir, "core-update", backup_dir,
-                                 reason=f"files replaced by core update {version_dir.name}",
-                                 op_id="layout-migration", label=label)
-            backups.commit(ref)
+            for pattern in ("backup", "backup.*", "edits-*"):
+                for legacy in sorted(version_dir.glob(pattern)):
+                    if legacy.is_dir() and any(legacy.iterdir()):
+                        backups.commit(backups.create(sys_dir, "core-update", legacy, reason=reason,
+                                                      op_id="layout-migration", label=label))
+            legacy_journal = version_dir / "legacy-journal.json"
+            if legacy_journal.is_file():
+                backups.create_file(sys_dir, "core-update", legacy_journal, reason=reason,
+                                    op_id="layout-migration", label=label)
+            shutil.rmtree(version_dir)
         except (OSError, ValueError) as exc:
-            logger.warning(f"could not register core-update backup {backup_dir}: {exc}")
-            ok = False
-    return ok
+            logger.warning(f"could not preserve or clean core-update staging {version_dir}: {exc}")
+    if not any(temp_update_dir.iterdir()):
+        temp_update_dir.rmdir()
 
 
 # WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="P1-6 wiring happens in follow-up dispatch."
@@ -420,8 +511,7 @@ def migrate_layout(base_dir: Path, sys_dir: Path, dry_run: bool = False, *, merg
         layout_json_path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_json(layout_json_path, layout_data)
         
-        # Section 8.4: register Engram.exe.old and the core-update backup (retention handles them), then
-        # drop the temp staging dir only if everything in it that matters was preserved.
+        # Register replaced files and ended attempts before dropping their staging data.
         old_exe = base_dir / "Engram.exe.old"
         if old_exe.exists():
             try:
@@ -432,8 +522,7 @@ def migrate_layout(base_dir: Path, sys_dir: Path, dry_run: bool = False, *, merg
 
         temp_update_dir = sys_dir / "data" / "temp" / "core-update"
         if temp_update_dir.exists():
-            if _register_core_update_backups(sys_dir, temp_update_dir):
-                shutil.rmtree(temp_update_dir, ignore_errors=True)
+            _cleanup_core_update_staging(sys_dir, temp_update_dir)
         
     if not m1_ok:
         return 1

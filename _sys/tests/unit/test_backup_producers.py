@@ -293,6 +293,36 @@ def test_core_update_temp_is_kept_when_the_backup_cannot_be_registered(tmp_path,
     assert bfile.read_text() == "keep me"
 
 
+@pytest.mark.parametrize("active_status", ["PREPARING", "REPLACING", "FAILED_ROLLBACK_FAILED", None])
+def test_core_update_cleanup_registers_whole_ended_attempt_only(tmp_path, active_status):
+    base_dir, sys_dir = _migrate(tmp_path)
+    version = sys_dir / "data/temp/core-update/1.2.3"
+    ended = version / ("attempt-" + "a" * 16)
+    active = version / ("attempt-" + "b" * 16)
+    for attempt in (ended, active):
+        (attempt / "backup").mkdir(parents=True)
+        (attempt / "backup/original.txt").write_text("original")
+        staged = version / attempt.name.replace("attempt-", "stage-", 1)
+        staged.mkdir()
+        (staged / "candidate.txt").write_text("candidate")
+    (ended / "edit.txt").write_text("user edit")
+    (ended / "journal.json").write_text(json.dumps({"status": "COMPLETED"}))
+    if active_status:
+        (active / "journal.json").write_text(json.dumps({"status": active_status}))
+    (version / "journal.json").write_text(json.dumps({"attempt": active.name, "status": active_status}))
+
+    assert lm.migrate_layout(base_dir, sys_dir) == 0
+    assert (active / "backup/original.txt").read_text() == "original"
+    assert not (version / ended.name.replace("attempt-", "stage-", 1)).exists()
+    assert (version / active.name.replace("attempt-", "stage-", 1) / "candidate.txt").is_file()
+    refs = _registered(sys_dir, "core-update")
+    assert len(refs) == 1 and refs[0].meta["state"] == "committed"
+    payload = refs[0].path / backups.PAYLOAD
+    assert (payload / "backup/original.txt").read_text() == "original"
+    assert (payload / "edit.txt").read_text() == "user edit"
+    assert json.loads((payload / "journal.json").read_text())["status"] == "COMPLETED"
+
+
 def test_legacy_adopt_still_works_for_preexisting_old_dirs(tmp_path):
     sys_dir = tmp_path / "_sys"
     old = sys_dir / "env" / "git_old" / "cmd"
