@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import shlex
 
 from core import apps_environment_ops, apps_plan, apps_store, env_lock
 
@@ -14,13 +13,6 @@ def caller_path(value):
     if "://" in str(value):
         raise ValueError("Supply a local filesystem path.")
     return Path(os.path.abspath(Path(os.environ.get("ENGRAM_CALLER_CWD") or ".") / value))
-
-
-def _command(*arguments):
-    if os.name == "nt":
-        return " ".join(arg if arg and all(c.isalnum() or c in "-_./:\\" for c in arg)
-                        else '"' + arg + '"' for arg in arguments)
-    return shlex.join(arguments)
 
 
 def _print_review(review, target):
@@ -152,5 +144,5 @@ def run(root, args):
         print("After applying, preview an offline return with",
               apps_environment_ops.preview_command(selected.scope, "--rollback", "1"))
     print("Review the plan and its evidence before applying.")
-    print(_command("engram", "apps", "apply", "--plan", str(output), "--approve", digest))
+    print(apps_environment_ops.format_command("engram", "apps", "apply", "--plan", str(output), "--approve", digest))
     return 0

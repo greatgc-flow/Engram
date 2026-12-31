@@ -120,7 +120,7 @@ def test_preview_paths_use_caller(offline_pip, tmp_path, monkeypatch, capfd):
 
 
 @pytest.mark.timeout(180)
-def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd):
+def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd, monkeypatch):
     from core.apps_pip_runtime import _env_python
 
     root, _, index = offline_pip
@@ -145,11 +145,17 @@ def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd):
     assert _command_preview(offline_pip, tmp_path / "missing.json", "--add", "extra",
                             "--index", str(index)) == 3
     blocked = capfd.readouterr().out
-    assert "manual==1.0" in blocked and "pip uninstall manual" in blocked
+    command = blocked.split("`")[1].split()
+    assert "manual==1.0" in blocked and command[:2] == ["engram", "apps"]
     assert apps_environment_ops.receipt(root)["sample"]["active"] == "1"
     assert _command_apply(root, tmp_path / "missing.json") != 0
     assert "repeat preview" in capfd.readouterr().err
+    monkeypatch.setenv("PIP_YES", "1")
+    assert apps_cli._main(root, command[2:]) == 0
+    assert _command_preview(offline_pip, tmp_path / "retry.json", "--add", "extra",
+                            "--index", str(index)) == 0
     wheel(index, "manual", "1.0")
+    install("manual")
     install("helper==2.0")
     assert apps_cli.run({"sys_dir": root, "args": ["run", "sample:hello"]})["exit_code"] != 0
     failure = capfd.readouterr()
@@ -222,7 +228,8 @@ def test_rollback_only_added_packages_and_adopt_removed_entry_point(offline_pip,
                                 "import importlib.util; assert importlib.util.find_spec('manual') is None"]) == 0
     assert apps_cli._main(root, ["environment", "clean-leftovers", "sample"]) == 0
     cleaned = capfd.readouterr()
-    assert folder.is_dir() and folder.name in cleaned.err and "manual==1.0" in cleaned.err
+    assert folder.is_dir() and str(folder) in cleaned.err and "manual==1.0" in cleaned.err
+    assert "deleted by hand" in cleaned.err
 
     install(rebuilt, upgrade)
     adopt = tmp_path / "adopt-entry.json"
@@ -375,7 +382,9 @@ def test_main_venv_stays_with_provisioner(tmp_path):
 
 @pytest.mark.timeout(180)
 @pytest.mark.parametrize("simple_index", ["responses"], indirect=True)
-def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch, tmp_path, capfd):
+@pytest.mark.parametrize("rollback_missing_wheel", [False, True])
+def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch, tmp_path, capfd,
+                                             rollback_missing_wheel):
     root, _, index = embedded
     site, requests = simple_index
     monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
@@ -436,9 +445,19 @@ def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch
     assert apps_cli._main(root, [*commands[0].split()[2:], "--write-plan",
                                  str(tmp_path / "blocked-rebuild.json")]) == 3
     blocked = capfd.readouterr().out
-    assert "manual==1.0" in blocked and "pip uninstall manual" in blocked
+    command = blocked.split("`")[1].split()
+    assert "manual==1.0" in blocked and command[:7] == [
+        "engram", "apps", "environment", "preview", "sample", "--rollback", "3",
+    ]
     assert apps_environment_ops.receipt(root)["sample"] == before
     assert "/simple/manual/" in requests.read_text("utf-8")
+    if rollback_missing_wheel:
+        monkeypatch.setenv("ENGRAM_CALLER_CWD", str(tmp_path))
+        assert apps_cli._main(root, command[2:]) == 0
+        assert "Removed: manual" in capfd.readouterr().out
+        assert _command_apply(root, tmp_path / command[-1]) == 0
+        assert apps_cli._main(root, [*commands[0].split()[2:], "--write-plan", "retry.json"]) == 0
+        return
     (page / manual.name).write_bytes((index.with_name("offline") / manual.name).read_bytes())
     (page / "index.html").write_text(f'<a href="{manual.name}">wheel</a>', encoding="utf-8")
     rebuild = tmp_path / "rebuild.json"

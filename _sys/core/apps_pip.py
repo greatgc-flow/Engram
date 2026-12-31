@@ -472,9 +472,21 @@ def _preview(root, request, previous, notes, stage):
                 resolve_pip(exe, manager, wheelhouse, [spec], [], candidates, rejected,
                             embedded=embedded, online=True, pip_site=pip_site, dependencies=False)
         except ValueError as error:
+            scope, generation = request["scope"], request["generation"]
+            command = None
+            if operation != "rebuild":
+                try:
+                    environments.resolve_entry_point(root, scope, "python")
+                except (OSError, ValueError):
+                    pass
+                else:
+                    command = environments.format_command("engram", "apps", "run", f"{scope}:python",
+                                                          "--", "-m", "pip", "uninstall", name)
+            if command is None:
+                command = environments.preview_command(scope, "--rollback", "1" if generation == "original" else generation)
             raise ValueError(f"{spec} was installed by hand and has no usable wheel for the selected Python. "
-                             f"{error} Supply a reviewed wheel or run `pip uninstall {name}` in "
-                             "that environment and repeat the preview.") from error
+                             f"{error} Supply a reviewed wheel or run `{command}`, then repeat the preview "
+                             "after uninstalling the package or reviewing and applying the rollback.") from error
 
     def resolve(unpinned, *, use_index=online):
         pins = [f"{name}=={row['version']}" for name, row in sorted(packages.items()) if name not in unpinned]

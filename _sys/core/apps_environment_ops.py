@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shlex
 from types import SimpleNamespace
 
 from core import apps_catalog, apps_store, env_ops, python_registry
@@ -87,9 +88,16 @@ def preview_advice(operation):
     return "Resolve the reason above and repeat preview with a new --write-plan file."
 
 
+def format_command(*arguments):
+    if os.name == "nt":
+        return " ".join(arg if arg and all(c.isalnum() or c in "-_./:\\" for c in arg)
+                        else '"' + arg + '"' for arg in arguments)
+    return shlex.join(arguments)
+
+
 def preview_command(scope, *options):
-    return " ".join(("engram", "apps", "environment", "preview", scope, *options, "--write-plan",
-                     preview_filename(scope)))
+    return format_command("engram", "apps", "environment", "preview", scope, *options,
+                          "--write-plan", preview_filename(scope))
 
 
 def preview_filename(scope):
@@ -417,7 +425,8 @@ def _preview_rebuild(root, scope, state, request, body):
                   if row["version"] != old["packages"].get(name, {}).get("version")}
         wheels = [wheel for _, wheel in adapter.retained_wheels(root, retained.values(), manual)]
         try:
-            target = adapter.preview(root, {**request, "scope": scope, "observed": observed, "pip_site": folder,
+            target = adapter.preview(root, {**request, "scope": scope, "generation": number,
+                                            "observed": observed, "pip_site": folder,
                                             "rebuild_runtime": runtime, "wheels": [*request.get("wheels", []), *wheels]},
                                      old, body["notes"])
         except (OSError, ValueError) as error:
@@ -520,7 +529,7 @@ def preview_environment(root, request):
                         raise ValueError(f"{error} Run engram apps environment rebuild {scope}.") from error
                     raise
             observed = _observe_selected(root, scope, existing, active)
-            body["target"] = adapter.preview(root, {**request, "scope": scope, "observed": observed,
+            body["target"] = adapter.preview(root, {**request, "scope": scope, "generation": active, "observed": observed,
                                                    "pip_site": pip_site}, previous, notes)
             body["observations"][active] = observed[0]
             body.update(_review_transition(observed, previous, body["target"]))
@@ -1027,11 +1036,12 @@ def clean_leftovers(root, scope):
                 try:
                     unique = adapter.cleanup_packages(folder) - holdings
                 except (OSError, ValueError) as error:
-                    kept[folder.name] = f"could not review installed packages ({error})"
+                    kept[str(folder)] = f"could not review installed packages ({error})"
                     continue
                 if unique:
                     packages = ", ".join(f"{name}=={version}" for name, version in sorted(unique))
-                    kept[folder.name] = f"no retained generation or wheel contains {packages}"
+                    kept[str(folder)] = (f"no retained generation or wheel contains {packages}. "
+                                         "This folder may be deleted by hand once those packages are no longer needed.")
                     continue
                 try:
                     shutil.rmtree(folder)
