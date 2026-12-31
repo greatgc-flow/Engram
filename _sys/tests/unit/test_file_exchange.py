@@ -83,6 +83,30 @@ def test_failed_verification_restores_before_image(exchange):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
+@pytest.mark.parametrize("mode", ["--rollback", "--apply"])
+def test_unreadable_pending_exchange_rejects_repair(exchange, mode):
+    import msvcrt
+    from core import repair
+
+    root, tree, record, changes = exchange
+    with pytest.raises(env_ops.SimulatedCrash):
+        file_exchange.execute(root, changes, record, b"old revision", b"new revision",
+                              verify=lambda: None, crash_after="exchange")
+    path = env_ops.journal_path(root)
+    with path.open("r+b") as stream:
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        result = repair.repair_main({"sys_dir": root, "base_dir": root.parent,
+                                     "args": [mode, "--json"]})
+        assert result["exit_code"] != 0
+        assert str(path) in result["detail"]
+        assert "another program" in result["detail"].lower()
+        assert f"engram repair {mode} --json" in result["detail"].splitlines()
+        assert (tree / "a").read_bytes() == b"A"
+    assert file_exchange.recover(root)["phase"] == "ROLLED_BACK"
+    assert_original(exchange)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
 def test_locked_journal_after_commit_is_warning(exchange, monkeypatch, capsys):
     import msvcrt
 

@@ -39,6 +39,9 @@ class Step:
 class JournalError(RuntimeError):
     pass
 
+class JournalUnreadable(JournalError):
+    pass
+
 def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -92,7 +95,8 @@ def _read_journal_bytes(path: Path) -> Optional[bytes]:
     except FileNotFoundError:
         return None
     except OSError as e:
-        raise JournalError(f"Failed to read journal: {e}") from e
+        raise JournalUnreadable(f"Failed to read journal {path}: {e}. The environment state is unknown. "
+                                "Another program holds the file. Try again after it releases the file.") from e
 
 def read_journal(sys_dir: Path | str) -> list[dict]:
     data = _read_journal_bytes(journal_path(sys_dir))
@@ -364,6 +368,7 @@ def execute(
     except env_lock.EnvLockBusy as exc:
         return {"status": "failed", "operation": kind, "op_id": op_id, "phase": None, "detail": str(exc), "failed_step": None, "exit_code": 11}
 
+    committed = None
     try:
         journal = latest_journal(sys_dir)
         active = _blocking_journal(journal)
@@ -445,6 +450,7 @@ def execute(
             offset = jpath.stat().st_size
             try:
                 append_record("PHASE", name="COMMITTED")
+                committed = {"kind": kind, "op_id": op_id, "phase": "COMMITTED", "pending_post": []}
             except OSError as exc:
                 # Withdraw a commit whose write/flush failed before touching the before-image.
                 # If that also fails, leave both images for the journal's recovery decision.
@@ -489,7 +495,7 @@ def execute(
             if kind == FILE_EXCHANGE_KIND:
                 from core import file_exchange
 
-                file_exchange.settle(sys_dir)
+                file_exchange.settle(sys_dir, committed=committed)
         finally:
             lock_handle.release()
 

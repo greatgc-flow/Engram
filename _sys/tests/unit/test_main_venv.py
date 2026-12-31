@@ -76,6 +76,55 @@ def install(live, index, *specs):
                     str(index), *specs], check=True, capture_output=True)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
+def test_main_list_reports_unknown_state_while_committed_journal_is_unreadable(tmp_path, capsys):
+    import msvcrt
+
+    env_ops.execute(tmp_path, "probe", [])
+    path = env_ops.journal_path(tmp_path)
+    with path.open("r+b") as stream:
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        result = apps_cli.run({"sys_dir": tmp_path, "args": ["environment", "list", "main"]})
+        assert result["exit_code"] == 4
+        output = capsys.readouterr()
+        assert not output.out
+        assert str(path) in output.err
+        assert "state is unknown" in output.err.lower()
+        assert "try again" in output.err.lower()
+    assert apps_cli.run({"sys_dir": tmp_path, "args": ["environment", "list", "main"]})["exit_code"] == 0
+
+
+@pytest.mark.timeout(150)
+def test_main_reports_damaged_distributions(installation, tmp_path, capsys):
+    root, live, index = installation
+    site = live / "Lib/site-packages"
+    ghost = site / "ghost_demo-1.0.dist-info"
+    ghost.mkdir()
+    damaged = site / "missing-1.0.dist-info"
+    (damaged / "RECORD").unlink()
+    before = snapshot(live)
+
+    def check_listing():
+        result = apps_cli.run({"sys_dir": root, "args": ["environment", "list", "main"]})
+        output = capsys.readouterr()
+        assert result["exit_code"] == 0, output.err
+        assert json.loads(output.out)["damaged"] == [ghost.name, damaged.name]
+
+    plan = tmp_path / "takeover.json"
+    assert preview(root, plan, "--takeover", "--index", index) == 0
+    message = capsys.readouterr().out
+    assert "damaged" in message.lower() and ghost.name in message and damaged.name in message
+    check_listing()
+    assert apply(root, plan) == 0
+    capsys.readouterr()
+    check_listing()
+    assert snapshot(live) == before
+    assert ghost.is_dir()
+    receipt = json.loads((root / "data/state/main-venv.json").read_bytes())["current"]
+    assert "missing" not in receipt["packages"]
+    assert "Lib/site-packages/missing.py" in receipt["scaffold"]
+
+
 @pytest.mark.timeout(150)
 def test_main_checks_do_not_run_startup_hooks(installation, tmp_path, monkeypatch):
     root, live, index = installation
@@ -200,8 +249,8 @@ def test_main_refuses_unenumerable_ownership_and_stale_approval(installation, tm
     original = record.read_bytes()
     record.write_bytes(original + b"../../../outside.txt,,\n")
     before = snapshot(live)
-    assert preview(root, tmp_path / "unsafe.json", "--takeover", "--index", index) == 3
-    assert "RECORD path leaves the environment" in capsys.readouterr().out
+    assert preview(root, tmp_path / "unsafe.json", "--takeover", "--index", index) == 0
+    assert "Damaged distributions, keep unowned bytes: missing-1.0.dist-info." in capsys.readouterr().out
     assert snapshot(live) == before
 
     record.write_bytes(original)

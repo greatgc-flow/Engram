@@ -746,18 +746,21 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     seams = ctx.get("seams", {})
     input_fn = seams.get("input_fn", input)
 
-    if args.rollback:
-        from core import file_exchange
-
-        try:
+    result = None
+    try:
+        if args.rollback:
+            from core import file_exchange
             result = file_exchange.recover(sys_dir)
-        except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
-            return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
-        if result is not None:
-            if result["phase"] == "COMMITTED" and not args.json:
-                print(result["detail"])
-            return _cli_result(result, mode="rollback")
-    pending = env_ops.journal_blocks(sys_dir)
+        pending = env_ops.journal_blocks(sys_dir) if result is None else None
+    except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+        detail = str(exc)
+        if isinstance(exc, env_ops.JournalUnreadable):
+            detail += "\n" + subprocess.list2cmdline(["engram", help_verb, *args_list])
+        return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 11}
+    if result is not None:
+        if result["phase"] == "COMMITTED" and not args.json:
+            print(result["detail"])
+        return _cli_result(result, mode="rollback")
     if pending is not None and pending["kind"] == env_ops.FILE_EXCHANGE_KIND:
         detail = f"File exchange {pending['op_id']} needs recovery. Run engram repair --rollback."
         return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 14}

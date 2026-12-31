@@ -3,6 +3,7 @@
 import configparser
 from email import policy
 from email.parser import BytesParser
+from importlib import metadata
 import json
 import os
 from pathlib import Path
@@ -113,7 +114,7 @@ def _bindings(raw, package):
     return result
 
 
-def _installed(folder, version, *, verify_launchers=True, locations=None):
+def _installed(folder, version, *, verify_launchers=True, locations=None, damaged=None):
     site = _site(folder, version)
     environments.absolute_plain(site)
     if not verify_launchers and not site.exists():
@@ -121,15 +122,25 @@ def _installed(folder, version, *, verify_launchers=True, locations=None):
     if not site.is_dir() or (verify_launchers and not _env_python(folder).is_file()):
         raise ValueError("Choose a complete Python virtual environment.")
     packages, bindings, requested, origins = {}, {}, set(), {}
-    for info in sorted(site.iterdir()):
-        if info.name.endswith((".egg-info", ".egg-link", ".egg")):
+    discovered = {dist._path for dist in metadata.distributions(path=[site])
+                  if isinstance(dist, metadata.PathDistribution)} if locations is not None else None
+    for info in sorted(set(site.iterdir()) | (discovered or set())):
+        if info.suffix.lower() in (".egg-info", ".egg-link", ".egg"):
+            if damaged is not None:
+                damaged.add(info.name)
+                continue
             raise ValueError(f"{info.name} uses legacy package metadata. Supply a reviewed wheel before takeover.")
-        if not info.name.endswith(".dist-info"):
+        if info.suffix.lower() != ".dist-info":
             continue
-        if locations is not None and info.is_dir() and not any(info.iterdir()):
-            # An in-place exchange removes files and leaves empty directories.
+        try:
+            if discovered is not None and info not in discovered:
+                raise ValueError(f"Package discovery missed {info.name}.")
+            name, row = _metadata(python_registry._plain(info, "METADATA").read_bytes())
+        except (OSError, ValueError):
+            if damaged is None:
+                raise
+            damaged.add(info.name)
             continue
-        name, row = _metadata(python_registry._plain(info, "METADATA").read_bytes())
         if name in packages:
             raise ValueError(f"Multiple installed copies of {name} need manual review.")
         entry = python_registry._plain(info, "entry_points.txt")

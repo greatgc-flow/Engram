@@ -7,7 +7,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from core import apps_catalog, apps_environment_cli, apps_plan, apps_store, cli_help
+from core import apps_catalog, apps_environment_cli, apps_environment_ops, apps_plan, apps_store, cli_help, env_ops
 
 
 def _parser():
@@ -889,6 +889,8 @@ def run(ctx):
         zipfile.BadZipFile,
     ) as exc:
         print("Apps:", str(exc), file=sys.stderr)
+        if isinstance(exc, env_ops.JournalUnreadable):
+            print(apps_environment_ops.format_command("engram", "apps", *ctx["args"]), file=sys.stderr)
         if ctx["args"][:1] == ["run"] and ":" not in (ctx["args"] + [""])[1]:
             print("Before using another installation, save new work separately and close both copies.",
                   file=sys.stderr)

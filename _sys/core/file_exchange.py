@@ -353,19 +353,21 @@ def _work_home(root):
     return env_ops.journal_path(root).parent.absolute() / env_ops.FILE_EXCHANGE_KIND
 
 
-def settle(root):
+def settle(root, *, committed=None):
     """Reclaim all private exchange work under the writer lock when the journal is terminal."""
     home = _work_home(root)
-    journal = None
+    journal = committed
     try:
+        journal = env_ops.latest_journal(root)
         if _info(home) is None:
             return None, None
-        journal = env_ops.latest_journal(root)
         if env_ops._blocking_journal(journal):
             return journal, None
         shutil.rmtree(plain_absolute(home))
         _sync_dir(home.parent)
-    except (OSError, ValueError, env_ops.JournalError) as exc:
+    except (OSError, ValueError, env_ops.JournalUnreadable) as exc:
+        if journal is None or env_ops._blocking_journal(journal):
+            raise
         print(f"Warning: Exchange cleanup could not finish for {home}: {exc}\n"
               "After clearing the obstruction, run:\nengram repair --rollback", file=sys.stderr)
         detail = "Exchange cleanup is pending."
