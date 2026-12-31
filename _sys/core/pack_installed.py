@@ -354,9 +354,8 @@ def _idle(root):
         journal = env_ops._parse_journal(records)
     except (KeyError, TypeError) as exc:
         raise ValueError("invalid environment journal") from exc
-    _require(end == len(raw) and journal is not None and (
-        journal["phase"] == "ROLLED_BACK" or journal["phase"] == "COMMITTED" and not journal["pending_post"]
-    ), "environment journal requires recovery")
+    _require(end == len(raw) and journal is not None and env_ops.journal_state(root, written=journal)[0] == "ended",
+             "environment journal requires recovery")
     return sha256(raw).digest()
 
 

@@ -1023,6 +1023,7 @@ def managed_inventory(root, scope):
                          for folder in _preview_folders(root, scope)],
         }
     root = absolute_plain(root)
+    env_ops.active_journal(root)
     rows = [{"folder": folder.name, "generation": number, "status": status, "bytes": _folder_bytes(folder)}
             for folder, number, status in _generation_folders(root, scope)]
     for folder in _preview_folders(root, scope):

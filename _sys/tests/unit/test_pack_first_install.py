@@ -322,6 +322,7 @@ def test_batch_gate_routes_pack_recovery(update_root, make_release, provision):
                              confirm=None, crash_after=pack_apply.STAGE)
     cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
     (update_root / "core/dispatch.bat").write_text("@echo DISPATCH=%*\n@exit /b 0\n", encoding="ascii")
+    shutil.copy2(SYS / "core/env_ops.py", update_root / "core")
     _runner(update_root / "env/python")
     assert _cmd(cmd, "pack list", update_root.parent).returncode == 14
     result = _cmd(cmd, "update --yes", update_root.parent)
@@ -421,6 +422,7 @@ def test_interrupted_remove_restores_partial_quarantine(update_root, make_releas
     assert env_ops.active_journal(update_root)["kind"] == pack_remove.KIND
     cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
     (update_root / "core/dispatch.bat").write_text("@echo DISPATCH=%*\n@exit /b 0\n", encoding="ascii")
+    shutil.copy2(SYS / "core/env_ops.py", update_root / "core")
     _runner(update_root / "env/python")
     assert _cmd(cmd, "pack list", update_root.parent).returncode == 14
     if recovery == "update":

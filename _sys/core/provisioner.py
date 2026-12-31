@@ -1669,7 +1669,7 @@ def deploy(ctx: dict) -> dict:
             main_venv.require_legacy(sys_dir)
             if env_ops.active_journal(sys_dir):
                 raise ValueError("An environment operation is unfinished. Run engram repair --rollback.")
-        except (OSError, ValueError, env_lock.EnvLockBusy) as exc:
+        except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalUnreadable) as exc:
             failed = [{"component": "venv", "status": "error", "detail": str(exc)}]
             ctx["state"].update(installed=[], deferred=[], failed=failed)
             return {"status": "failed", "installed": [], "deferred": [], "failed": failed, "detail": str(exc)}

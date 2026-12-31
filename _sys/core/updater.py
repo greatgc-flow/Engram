@@ -153,6 +153,8 @@ def _managed_pack_report(sys_dir: Path, *, allow_download=True) -> tuple[list, s
     from core import pack_apply
     try:
         interrupted = pack_apply.interrupted(sys_dir)
+    except env_ops.JournalUnreadable as exc:
+        return [], f"environment journal requires recovery: {exc}", None
     except (OSError, env_ops.JournalError):
         return [], "package state could not be inspected", None
     if interrupted is not None:
@@ -782,8 +784,11 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     pack_failed = None
     if pack_changes:
         # Each pack transaction takes and releases the lifecycle lock before core/tool apply.
-        pack_results, pack_unchecked, pack_failed = _apply_managed_packs(
-            sys_dir, pack_plan, allow_download=not args.offline)
+        try:
+            pack_results, pack_unchecked, pack_failed = _apply_managed_packs(
+                sys_dir, pack_plan, allow_download=not args.offline)
+        except env_ops.JournalUnreadable as exc:
+            return {"status": "failed", "detail": str(exc), "exit_code": 14}
         if not has_actionable and not python_changes:
             if pack_failed:
                 return {"status": "failed", "detail": pack_failed, "exit_code": 1,
@@ -795,7 +800,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                     "managed_pack_results": pack_results}
         if pack_failed:
             pack_unchecked = pack_failed
-            if env_ops.active_journal(sys_dir) is not None:
+            if env_ops.journal_state(sys_dir)[0] == "pending":
                 # Core and tool apply would refuse the pending journal; report the pack outcome instead.
                 return {"status": "failed", "detail": pack_failed, "exit_code": 14,
                         "managed_pack_results": pack_results}

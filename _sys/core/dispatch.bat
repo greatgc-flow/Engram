@@ -7,6 +7,8 @@ set "PY=%SYS_DIR%\env\python\python.exe"
 
 if /i "%~1"=="apps" if not exist "%PY%" if exist "%SYS_DIR%\env\apps-python\python.exe" goto :apps_only
 
+if not exist "%PY%" if exist "%SYS_DIR%\data\state\env-op.journal.jsonl" goto :journal_unverified
+
 :: If Python is missing, only allow 'install'
 if not exist "%PY%" (
     if /i "%~1"=="install" (
@@ -15,11 +17,6 @@ if not exist "%PY%" (
         :: but we want to avoid infinite loops.
         :: For now, we'll let the root _sys/core/bootstrap.bat handle the initial bootstrap.
         exit /b 0
-    )
-    :: An interrupted Python swap can leave env\python missing: only `repair` may run on the
-    :: first working alternate interpreter so it can resume or roll the operation back.
-    if exist "%SYS_DIR%\data\state\env-op.journal.jsonl" (
-        if /i "%~1"=="repair" goto :alt_python
     )
     echo [Error] Engram is not set up. 1>&2
     echo Please run _sys/core/bootstrap.bat first. 1>&2
@@ -67,6 +64,11 @@ if "%_YES%"=="1" set "ENGRAM_ASSUME_YES=1"
 echo [i] Continuing on the runner interpreter so the Python tree can be replaced. 1>&2
 "%_RUNNER%" "%SYS_DIR%\core\dispatcher.py" %*
 exit /b %errorlevel%
+
+:journal_unverified
+if /i "%~1"=="repair" goto :alt_python
+echo [Error] Engram is not set up. Cannot verify "%SYS_DIR%\data\state\env-op.journal.jsonl". Run engram repair. 1>&2
+exit /b 1
 
 :alt_python
 set "PYTHONUTF8=1"

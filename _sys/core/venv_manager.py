@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from core.baseline_packages import BASELINE_PACKAGES
-from core import backups, env_lock
+from core import backups, env_lock, env_ops
 from core.env_manifest import _atomic_write_text
 
 Runner = Callable[[list[str], float], tuple[int, str]]
@@ -668,14 +668,17 @@ def snapshot_op(ctx: dict, *, now: Optional[str] = None) -> dict:
     stamp = now or _utc_now()
     try:
         with env_lock.guard(sys_dir, f"venv-snapshot-{stamp}"):
+            if env_ops.active_journal(sys_dir) is not None:
+                raise env_ops.JournalError("An environment operation requires recovery before taking a snapshot.")
             snapshot = build_snapshot(sys_dir, now=stamp)
             previous = latest_snapshot(sys_dir)
             if previous is not None and _snapshot_fingerprint(previous) == _snapshot_fingerprint(snapshot):
                 print("  [--] venv snapshot: unchanged since the last one", file=stream)
                 return {**op, "skipped": True, "detail": "unchanged"}
             path = write_snapshot(sys_dir, snapshot)
-    except env_lock.EnvLockBusy as exc:
-        print(f"  [!] venv snapshot skipped: environment lock busy ({exc})", file=stream)
-        return {**op, "skipped": True, "detail": f"environment lock busy: {exc}"}
+    except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+        detail = f"environment lock busy ({exc})" if isinstance(exc, env_lock.EnvLockBusy) else str(exc)
+        print(f"  [!] venv snapshot skipped: {detail}", file=stream)
+        return {**op, "skipped": True, "detail": detail}
     print(f"  [OK] venv snapshot recorded: {path.name} ({len(snapshot['packages'])} packages)", file=stream)
     return {**op, "snapshot": str(path)}

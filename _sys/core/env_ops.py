@@ -127,12 +127,8 @@ def _truncate_torn_tail(jpath: Path) -> None:
         raise JournalError(f"Failed to cut the torn journal tail at byte {end}: {e}") from e
 
 def current_phase(sys_dir: Path | str) -> Optional[str]:
-    records = read_journal(sys_dir)
-    phase = None
-    for r in records:
-        if r.get("event") == "PHASE":
-            phase = r.get("name")
-    return phase
+    journal = latest_journal(sys_dir)
+    return journal["phase"] if journal is not None else None
 
 def _parse_journal(records: list[dict]) -> Optional[dict]:
     if not records:
@@ -176,15 +172,23 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
 
     return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
 
-def latest_journal(sys_dir: Path | str) -> Optional[dict]:
+def _read_operation(sys_dir: Path | str) -> tuple[list[dict], Optional[dict]]:
     path = journal_path(sys_dir)
     data = _read_journal_bytes(path)
     if data is None:
-        return None
-    journal = _parse_journal(_scan_journal(data)[0])
+        return [], None
+    records, _ = _scan_journal(data)
+    try:
+        journal = _parse_journal(records)
+    except (KeyError, TypeError) as exc:
+        raise JournalUnreadable(f"Journal {path} has invalid records. The environment state is unknown.") from exc
     if journal is None:
         raise JournalUnreadable(f"Journal {path} has no valid phase. The environment state is unknown.")
-    return journal
+    return records, journal
+
+
+def latest_journal(sys_dir: Path | str) -> Optional[dict]:
+    return _read_operation(sys_dir)[1]
 
 
 def journal_state(sys_dir: Path | str, *, written: Optional[dict] = None) -> tuple[str, dict | JournalUnreadable | None]:
@@ -523,8 +527,7 @@ def resume(
         return {"status": "failed", "operation": "unknown", "op_id": op_id, "phase": "unknown", "detail": str(exc), "failed_step": None, "exit_code": 11}
 
     try:
-        records = read_journal(sys_dir)
-        active = _parse_journal(records)
+        records, active = _read_operation(sys_dir)
         if not active or active["phase"] == "ROLLED_BACK":
             raise JournalError("No active journal to resume")
         if active["phase"] == "COMMITTED" and not active["pending_post"]:
@@ -644,8 +647,7 @@ def rollback(
 
     kind = result = None
     try:
-        records = read_journal(sys_dir)
-        active = _parse_journal(records)
+        records, active = _read_operation(sys_dir)
         if not active or active["phase"] == "ROLLED_BACK":
             raise JournalError("No active journal to rollback")
         if active["phase"] == "COMMITTED":
@@ -687,3 +689,11 @@ def rollback(
                 file_exchange.settle(sys_dir, terminal=result)
         finally:
             lock_handle.release()
+
+
+if __name__ == "__main__":
+    # Windows launchers use the same CRC and pending-post checks as the writer lock.
+    state, journal = journal_state(sys.argv[1])
+    if isinstance(journal, JournalUnreadable):
+        sys.exit(2)
+    sys.exit(14 if state == "pending" else 0)

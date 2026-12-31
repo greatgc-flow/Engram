@@ -57,10 +57,11 @@ def _payload(archive, digest):
         raise ValueError("invalid fixture archive") from exc
 
 
-def _check_journal(root):
-    journal = env_ops.journal_path(root)
-    if journal.exists() and not env_ops.read_journal(root):
-        raise ValueError("fixture journal is unreadable")
+def _fixture_operation(operation, *args, **kwargs):
+    try:
+        return operation(*args, **kwargs)
+    except env_ops.JournalUnreadable as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _path(root, package, leaf):
@@ -240,7 +241,6 @@ def publish(root, descriptor, expected_revision, runtime_id, archive, digest, *,
         registry_step = python_registry.publication_step(journal_key=_REGISTRY_KEY)
 
     def prepare():
-        _check_journal(root)
         _guard_idle(root, package)
         observed, before = _current(root, package)
         if _check_current is not None:
@@ -268,7 +268,8 @@ def publish(root, descriptor, expected_revision, runtime_id, archive, digest, *,
             verify_artifact()
         return data
 
-    return env_ops.execute(root, _KIND, _steps(package, registry_step), prepare=prepare, crash_after=crash_after)
+    return _fixture_operation(env_ops.execute, root, _KIND, _steps(package, registry_step),
+                              prepare=prepare, crash_after=crash_after)
 
 
 def retire(root, descriptor, expected_revision, expected_payload, *, verify_artifact=None, crash_after=None):
@@ -280,7 +281,6 @@ def retire(root, descriptor, expected_revision, expected_payload, *, verify_arti
         raise ValueError("invalid fixture retirement precondition")
 
     def prepare():
-        _check_journal(root)
         _guard_idle(root, package)
         observed, before = _current(root, package)
         if observed is None or observed[0] != expected_revision or observed[2] != expected_payload:
@@ -301,8 +301,8 @@ def retire(root, descriptor, expected_revision, expected_payload, *, verify_arti
 
     # The presence of a registry image is decided by the initial prepare under the gate.
     registry_step = _optional_registry_step()
-    return env_ops.execute(root, _KIND, _steps(package, registry_step, removing=True),
-                           prepare=prepare, crash_after=crash_after)
+    return _fixture_operation(env_ops.execute, root, _KIND, _steps(package, registry_step, removing=True),
+                              prepare=prepare, crash_after=crash_after)
 
 
 def _optional_registry_step():
@@ -355,24 +355,31 @@ def recover(root, descriptor, mode):
         return _steps(package, registry_step, removing=removing)
 
     if mode == "resume":
-        return env_ops.resume(root, factory)
+        return _fixture_operation(env_ops.resume, root, factory)
     if mode == "rollback":
-        return env_ops.rollback(root, factory)
+        return _fixture_operation(env_ops.rollback, root, factory)
     raise ValueError("unknown fixture recovery mode")
 
 
 @contextmanager
-def _activation(root, descriptor):
+def _inspection(root):
     _fixture_root(root)
     try:
         with env_lock.guard(root, "fixture-inspect"):
-            _check_journal(root)
             if env_ops.journal_blocks(root):
                 raise ValueError("fixture group recovery required")
-            current, _ = _current(root, descriptor.package_id)
-            yield current
+            yield
+    except env_ops.JournalUnreadable as exc:
+        raise ValueError(str(exc)) from exc
     except env_lock.EnvLockBusy as exc:
         raise ValueError("fixture lifecycle is busy") from exc
+
+
+@contextmanager
+def _activation(root, descriptor):
+    with _inspection(root):
+        current, _ = _current(root, descriptor.package_id)
+        yield current
 
 
 def activate(root, descriptor):

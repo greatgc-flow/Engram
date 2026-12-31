@@ -684,7 +684,10 @@ def _print_plan(plan: dict):
 def _repair_engine_main(ctx: dict, build_plan_fn: Callable, parser_setup: Callable[[argparse.ArgumentParser], None] = None) -> dict:
     """Emit exactly one final JSON result, including failures and recovery modes."""
     if "--json" not in ctx.get("args", []) or cli_help.wants_help(ctx.get("args", [])):
-        return _repair_engine_run(ctx, build_plan_fn, parser_setup)
+        try:
+            return _repair_engine_run(ctx, build_plan_fn, parser_setup)
+        except env_ops.JournalUnreadable as exc:
+            return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}
     with contextlib.redirect_stdout(io.StringIO()):
         try:
             result = _repair_engine_run(ctx, build_plan_fn, parser_setup)

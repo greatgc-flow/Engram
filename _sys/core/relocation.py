@@ -245,12 +245,8 @@ def plan_relocation(
     
     steps = []
     
-    active = None
-    try:
-        active = env_ops.active_journal(sys_dir)
-    except Exception:
-        pass
-        
+    active = env_ops.active_journal(sys_dir)
+
     if active and active.get("kind") == "relocate":
         menu_intent = "re-enable-menu" in active.get("planned_posts", [])
     else:

@@ -33,7 +33,7 @@ sys.path.insert(0, str(_SYS_DIR / "core"))
 from root import bootstrap_root_package  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
-from core import backups, cli_help, env_lock, env_manifest  # noqa: E402
+from core import backups, cli_help, env_lock, env_manifest, env_ops  # noqa: E402
 
 # ── root tmp/: leftover test-probe files ────────────────────────────────
 ROOT_TMP_MIN_AGE_DAYS = 7
@@ -330,11 +330,10 @@ def plan_env_op_runners(now: float) -> list[Path]:
     if not env_op_dir.exists():
         return []
     try:
-        from core import env_ops
         if env_ops.journal_blocks(_SYS_DIR) is not None:
             return []
-    except Exception:
-        pass
+    except env_ops.JournalUnreadable:
+        return []
     
     candidates = []
     for op_dir in env_op_dir.iterdir():
@@ -365,11 +364,10 @@ def _active_op_ids() -> set[str]:
 
 
 def _active_journal() -> dict | None:
-    """A non-terminal env-op journal (its recovery backups must survive); None when none/unreadable-as-none."""
-    from core import env_ops
+    """Return a pending journal, including an unreadable one, to protect its backups."""
     try:
         return env_ops.active_journal(_SYS_DIR)
-    except Exception:
+    except (OSError, env_ops.JournalUnreadable):
         # Fail closed: an unreadable journal must be treated as active.
         return {"op_id": None, "phase": "UNREADABLE", "paths": {}, "unreadable": True}
 
@@ -655,6 +653,9 @@ def main() -> int:
         # cannot race an update that is mid-swap (review: tidy checked the lock but never held it).
         try:
             lock_handle = env_lock.acquire(_SYS_DIR, "tidy-backups")
+        except env_ops.JournalUnreadable as exc:
+            print(str(exc), file=sys.stderr)
+            return 14
         except env_lock.EnvLockBusy:
             backups_blocked = True
             print("[backups] skipped: an environment operation holds the environment lock")

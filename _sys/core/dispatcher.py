@@ -19,7 +19,7 @@ bootstrap_root_package(sys_dir)
 if str(sys_dir) not in sys.path:
     sys.path.insert(0, str(sys_dir))
 
-from core import cli_help, env_overrides, provisioner, state_paths
+from core import cli_help, env_ops, env_overrides, provisioner, state_paths
 
 
 def _load_json(path: Path) -> dict:
@@ -164,6 +164,8 @@ def _run_operation(op_id: str, op_cfg: dict, ctx: dict):
         print(f"  [Error] Operation '{op_id}' ({module_name}.{method_name}): {e}")
         if failure in ("continue", "warn"):
             return {"status": "failed", "operation": op_id, "detail": str(e)}
+        if isinstance(e, env_ops.JournalError):
+            raise PipelineFailure(str(e), 14, quiet=True) from e
         raise
 
     if (_result_failed(result) and isinstance(result, dict) and result.get("detail") == "usage"

@@ -12,7 +12,7 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
-from core import cli_help, env_overrides, provisioner
+from core import cli_help, env_ops, env_overrides, provisioner
 
 
 # The only 2 settings _sys/local.config.bat.template documents. Kept as an
@@ -190,6 +190,8 @@ def _note_root_drift(base_dir: Path, sys_dir: Path, print_fn=print) -> str:
 def main(ctx: dict) -> None:
     """Launch the sandbox: build env, open VS Code."""
     sys_dir = ctx["sys_dir"]
+    if env_ops.active_journal(sys_dir) is not None:
+        raise env_ops.JournalError("An environment operation requires recovery before launch.")
     env_cfg = _load_launch_settings(ctx["base_dir"], sys_dir)
     hidden_default = None
     if isinstance(env_cfg, env_overrides.EffectiveEnv):

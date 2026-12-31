@@ -33,18 +33,16 @@ setlocal enabledelayedexpansion
 :: collide with the half-swapped tree, so refuse before anything is downloaded or created.
 set "_JF=!SYS_DIR!\data\state\env-op.journal.jsonl"
 if exist "!_JF!" (
-    set "_LASTN="
-    set "_TERMN="
-    for /f "tokens=1 delims=:" %%N in ('findstr /n /l /c:"\"event\":\"PHASE\"" "!_JF!"') do set "_LASTN=%%N"
-    if defined _LASTN (
-        for /f "tokens=1 delims=:" %%N in ('findstr /n /l /c:"\"name\":\"COMMITTED\"" /c:"\"name\":\"ROLLED_BACK\"" "!_JF!"') do set "_TERMN=%%N"
-        if not "!_LASTN!"=="!_TERMN!" (
-            echo [Error] An environment operation was interrupted; its journal is still open.
-            echo         Run: engram repair --resume   or   engram repair --rollback
-            exit /b 14
-        )
+    set "_JOURNAL_PY=!SYS_DIR!\env\python\python.exe"
+    if not exist "!_JOURNAL_PY!" set "_JOURNAL_PY=!SYS_DIR!\env\apps-python\python.exe"
+    if exist "!_JOURNAL_PY!" (
+        "!_JOURNAL_PY!" -I -S -B "!SYS_DIR!\core\env_ops.py" "!SYS_DIR!\." >nul 2>&1 && goto :journal_clear
     )
+    echo [Error] An interrupted environment operation may require recovery. Check "!_JF!".
+    echo         Run: engram repair --resume   or   engram repair --rollback
+    exit /b 14
 )
+:journal_clear
 
 if /i "%~1"=="--apps-only" goto :apps_only
 

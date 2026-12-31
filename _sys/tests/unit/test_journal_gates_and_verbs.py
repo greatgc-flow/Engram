@@ -16,6 +16,7 @@ import pytest
 
 from pycopy import copy_python
 
+from _sys.core.env_ops import _encode_record
 from _sys.core.root import find_root
 
 REPO_ROOT = find_root(__file__).parent
@@ -24,16 +25,12 @@ BOOTSTRAP = REPO_ROOT / "_sys" / "core" / "bootstrap.bat"
 DISPATCH = REPO_ROOT / "_sys" / "core" / "dispatch.bat"
 
 
-def _record(seq, event, **kw):
-    rec = {"seq": seq, "ts": "2026-10-02T00:00:00Z", "event": event, **kw, "crc": "00000000"}
-    return json.dumps(rec, separators=(",", ":"))
-
-
 def write_journal(root: Path, phases):
     state = root / "_sys" / "data" / "state"
     state.mkdir(parents=True, exist_ok=True)
-    lines = [_record(i + 1, "PHASE", name=name) for i, name in enumerate(phases)]
-    (state / "env-op.journal.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    records = [_encode_record(i, "2026-10-02T00:00:00Z", "PHASE", name=name)
+               for i, name in enumerate(phases, 1)]
+    (state / "env-op.journal.jsonl").write_bytes(b"".join(records))
 
 
 @pytest.fixture
@@ -43,8 +40,8 @@ def root(tmp_path: Path):
     (r / "engram.cmd").write_text(ENGRAM_CMD.read_text(encoding="utf-8"), encoding="utf-8")
     core = r / "_sys" / "core"
     core.mkdir(parents=True)
+    shutil.copy2(ENGRAM_CMD.parent / "_sys" / "core" / "env_ops.py", core)
     (core / "version.json").write_text('{"version": "3.5.0"}', encoding="utf-8")
-    import shutil
     shutil.copytree(ENGRAM_CMD.parent / "_sys" / "core" / "help", core / "help")
     (core / "dispatch.bat").write_text(
         "@echo off\r\necho DISPATCH_PIPELINE=%1\r\necho DISPATCH_ARGS=%*\r\nexit /b 0\r\n", encoding="utf-8")

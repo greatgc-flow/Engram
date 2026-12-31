@@ -5,7 +5,7 @@ import json
 
 from core import env_lock, env_ops, python_registry
 from optional_pack_catalog import Descriptor
-from optional_pack_group import _check_journal, _current, _fixture_root, _guard_idle
+from optional_pack_group import _current, _guard_idle, _inspection
 from optional_pack_release import AdmittedRelease, _admitted, _dig, _fresh, _need, _verified_paths, install_signed
 
 
@@ -71,10 +71,7 @@ def preview_updates(root, sources, *, now):
     """Observe all supplied descriptors under the existing lifecycle gate."""
     sources = sorted(sources, key=lambda source: source.descriptor.package_id)
     _need(len({s.descriptor.package_id for s in sources}) == len(sources), "duplicate update descriptor")
-    _fixture_root(root)
-    with env_lock.guard(root, "fixture-inspect"):
-        _check_journal(root)
-        _need(not env_ops.journal_blocks(root), "fixture group recovery required")
+    with _inspection(root):
         rows = []
         for source in sources:
             try:

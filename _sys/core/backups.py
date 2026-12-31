@@ -811,13 +811,15 @@ def snapshots_main(ctx: dict) -> dict:
         from core import env_ops  # local import, like env_lock above
         journal_msg = ("An environment operation was interrupted; its journal is still open. "
                        "Finish or undo it before restoring: engram repair --resume | engram repair --rollback")
-        if env_ops.active_journal(sys_dir):
-            return _fail(journal_msg, 14)
         try:
+            if env_ops.active_journal(sys_dir):
+                return _fail(journal_msg, 14)
             with env_lock.guard(sys_dir, f"snapshots-restore-{ref.path.name}"):
                 if env_ops.active_journal(sys_dir):  # recheck under the lock: an operation may have started meanwhile
                     return _fail(journal_msg, 14)
                 restored = restore(ref)
+        except env_ops.JournalUnreadable as exc:
+            return _fail(str(exc), 14)
         except env_lock.EnvLockBusy as exc:
             return _fail(f"environment lock is busy: {exc}")
         except (FileExistsError, FileNotFoundError, ValueError, OSError) as exc:
