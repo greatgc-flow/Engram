@@ -13,6 +13,7 @@ from threading import Thread
 import pytest
 
 from apps_pip_fixture import apply, mutable_original, offline_pip, pip_source, preview, runtime_home, wheel
+from apps_pip_fixture import receipt as environment_receipt
 from core import apps_cli, apps_environment_ops, apps_store, doctor, env_ops
 
 
@@ -125,7 +126,7 @@ def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd, monkey
 
     root, _, index = offline_pip
     apply(offline_pip)
-    active = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    active = environment_receipt(root)["sample"]["generations"]["1"]
     folder = apps_environment_ops.generation_path(root, "sample", active)
     manual = wheel(index, "manual", "1.0")
     wheel(index, "helper", "2.0")
@@ -147,7 +148,7 @@ def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd, monkey
     blocked = capfd.readouterr().out
     command = blocked.split("`")[1].split()
     assert "manual==1.0" in blocked and command[:2] == ["engram", "apps"]
-    assert apps_environment_ops.receipt(root)["sample"]["active"] == "1"
+    assert environment_receipt(root)["sample"]["active"] == "1"
     assert _command_apply(root, tmp_path / "missing.json") != 0
     assert "repeat preview" in capfd.readouterr().err
     monkeypatch.setenv("PIP_YES", "1")
@@ -170,7 +171,7 @@ def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd, monkey
     assert all(item in output for item in ("manual", "helper", "1.0", "2.0"))
     assert _command_apply(root, plan) == 0
     assert apps_cli._main(root, ["run", "sample:python", "--", "-c", "import manual, helper"]) == 0
-    state = apps_environment_ops.receipt(root)["sample"]
+    state = environment_receipt(root)["sample"]
     assert state["generations"][state["active"]]["packages"]["helper"]["version"] == "2.0"
 
 
@@ -201,7 +202,7 @@ def test_rollback_only_added_packages_and_adopt_removed_entry_point(offline_pip,
 
     root, _, index = offline_pip
     apply(offline_pip)
-    first = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    first = environment_receipt(root)["sample"]["generations"]["1"]
     folder = apps_environment_ops.generation_path(root, "sample", first)
     manual = wheel(index, "manual", "1.0")
     upgrade = wheel(index, "greeting", "2.0")
@@ -221,7 +222,7 @@ def test_rollback_only_added_packages_and_adopt_removed_entry_point(offline_pip,
     replay = tmp_path / "replay.json"
     assert _command_preview(offline_pip, replay, "--rollback", "1") == 0
     assert _command_apply(root, replay) == 0
-    restored = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    restored = environment_receipt(root)["sample"]["generations"]["1"]
     rebuilt = apps_environment_ops.generation_path(root, "sample", restored)
     assert rebuilt != folder
     assert apps_cli._main(root, ["run", "sample:python", "--", "-c",
@@ -238,12 +239,12 @@ def test_rollback_only_added_packages_and_adopt_removed_entry_point(offline_pip,
     approved = json.loads(adopt.read_text("utf-8"))
     with pytest.raises(env_ops.SimulatedCrash):
         apps_store.apply(root, approved, approved["digest"], plan_path=adopt, crash_after="environment-switch")
-    published = apps_environment_ops.receipt(root)["sample"]
+    published = environment_receipt(root)["sample"]
     adopted = apps_environment_ops.generation_path(root, "sample", published["generations"]["2"])
     install(adopted, manual)
     assert apps_cli._main(root, ["recover", "rollback"]) == 13
     assert "Generation 2 has unreviewed packages: manual" in capfd.readouterr().out
-    assert apps_environment_ops.receipt(root)["sample"] == published
+    assert environment_receipt(root)["sample"] == published
     subprocess.run([str(_env_python(adopted)), "-I", "-m", "pip", "uninstall", "-y", "manual"],
                    check=True, capture_output=True)
     assert apps_cli._main(root, ["recover", "rollback"]) == 0
@@ -270,7 +271,7 @@ def test_day_of_use(mutable_original, monkeypatch, capfd):
     monkeypatch.delenv('PYTHONDONTWRITEBYTECODE', raising=False)
     subprocess.run([str(_env_python(original)), '-I', '-c', 'import greeting, venv'], check=True)
     apps_store.apply(root, approved, approved['digest'])
-    first = environments.receipt(root)['sample']['generations']['1']
+    first = environment_receipt(root)['sample']['generations']['1']
     folder = environments.generation_path(root, 'sample', first)
     python = _env_python(folder)
     subprocess.run([str(python), '-I', '-c', 'import helper, venv'], check=True)
@@ -288,7 +289,7 @@ def test_day_of_use(mutable_original, monkeypatch, capfd):
     apply(mutable_original, operation='add', requirements=['extra'])
     wheel(index, 'greeting', '2.0', entry=True, extras=['sample-extra'])
     apply(mutable_original, operation='update', requirements=['greeting', 'feature'])
-    generations = environments.receipt(root)['sample']['generations']
+    generations = environment_receipt(root)['sample']['generations']
     assert generations['3']['packages']['helper']['version'] == '1.0'
     assert generations['3']['packages']['optional']['version'] == '1.0'
     assert generations['3']['direct']['feature'] == 'feature[fancy]'
@@ -325,13 +326,13 @@ def test_previews_are_listed_and_discarded(offline_pip, tmp_path, capsys):
     assert apps_environment_ops.managed_inventory(root, 'sample') == []
     with pytest.raises(ValueError, match="approved preview folder is missing"):
         apps_store.apply(root, approved, approved["digest"])
-    assert apps_environment_ops.receipt(root) == {}
+    assert environment_receipt(root) == {}
 
 
 def test_cleanup_only_removes_unreferenced_managed_folders(offline_pip, capsys):
     root, _, _ = offline_pip
     apply(offline_pip)
-    first = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    first = environment_receipt(root)["sample"]["generations"]["1"]
     folder = apps_environment_ops.generation_path(root, "sample", first)
     leftovers = ["g2-" + "a" * 32, "inputs-" + "b" * 32, "v-abcdefgh"]
     preserved = ["other", "retired-g2-" + "d" * 32 + "-" + "c" * 32]
@@ -421,7 +422,7 @@ def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
     assert "hello 1.0" in capfd.readouterr().out
     apply(embedded, operation="rollback", generation="3")
-    before = apps_environment_ops.receipt(root)["sample"]
+    before = environment_receipt(root)["sample"]
     folder = apps_environment_ops.generation_path(root, "sample", before["generations"]["3"])
     first = apps_environment_ops.generation_path(root, "sample", before["generations"]["1"])
     for destination, filename in ((first, "extra-1.0-py3-none-any.whl"), (folder, manual.name)):
@@ -449,7 +450,7 @@ def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch
     assert "manual==1.0" in blocked and command[:7] == [
         "engram", "apps", "environment", "preview", "sample", "--rollback", "3",
     ]
-    assert apps_environment_ops.receipt(root)["sample"] == before
+    assert environment_receipt(root)["sample"] == before
     assert "/simple/manual/" in requests.read_text("utf-8")
     if rollback_missing_wheel:
         monkeypatch.setenv("ENGRAM_CALLER_CWD", str(tmp_path))
@@ -464,13 +465,13 @@ def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch
     assert apps_cli._main(root, [*commands[0].split()[2:], "--write-plan", str(rebuild)]) == 0
     summary = capfd.readouterr().out
     assert "manual 1.0 (added by hand)" in summary and "extra 1.0 (added by hand)" in summary
-    assert apps_environment_ops.receipt(root)["sample"]["generations"]["3"]["path"] == folder.name
+    assert environment_receipt(root)["sample"]["generations"]["3"]["path"] == folder.name
     fetched = requests.read_text("utf-8")
     assert "/simple/manual/" + manual.name in fetched and "/simple/extra/" not in fetched
     assert _command_apply(root, rebuild) == 0
     assert requests.read_text("utf-8") == fetched
     assert apps_cli._main(root, ["run", "sample:python", "--", "-c", "import manual"]) == 0
-    state = apps_environment_ops.receipt(root)["sample"]
+    state = environment_receipt(root)["sample"]
     assert state["active"] == "3"
     assert len({row["runtime"]["seal"]["digest"] for row in state["generations"].values()}) == 1
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0

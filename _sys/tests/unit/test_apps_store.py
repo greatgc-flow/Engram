@@ -1399,6 +1399,7 @@ def test_T103_failed_run_does_not_switch_or_overwrite_edits(pilot, tmp_path, mon
     assert edit.read_bytes() == b"unpublished changes"
 
 from apps_pip_fixture import apply as pip_apply, mutable_original, offline_pip, pip_source
+from apps_pip_fixture import receipt as environment_receipt
 from apps_pip_fixture import preview as pip_preview, wheel as pip_wheel
 
 
@@ -1411,7 +1412,7 @@ def test_legacy_pip_preview_stages_exact_runtime_with_empty_versioned_store(offl
     assert envelope["body"]["status"] == "READY"
     assert not (root / "data/apps/environments").exists()
     assert store.apply(root, envelope, envelope["digest"])["phase"] == "COMMITTED"
-    target = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    target = environment_receipt(root)["sample"]["generations"]["1"]
     assert str(root) in str(apps_environment_ops.generation_path(root, "sample", target))
 
 
@@ -1422,7 +1423,7 @@ def test_pip_replay_installs_pinned_wheelhouse_without_resolving_dependency_urls
     envelope = pip_preview(offline_pip)
     index.rename(index.with_name("unavailable-index"))
     store.apply(root, envelope, envelope["digest"])
-    target = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    target = environment_receipt(root)["sample"]["generations"]["1"]
     assert sorted(target["packages"]) == ["greeting", "helper", "pip"]
 
 
@@ -1452,13 +1453,13 @@ def test_damaged_generation_rebuilds_offline_from_retained_wheels(offline_pip, c
 
     root, _, index = offline_pip
     pip_apply(offline_pip)
-    row = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    row = environment_receipt(root)["sample"]["generations"]["1"]
     abandoned = apps_environment_ops.generation_path(root, "sample", row)
     (abandoned / "pyvenv.cfg").unlink()
     index.rename(index.with_name("disconnected"))
     (root / "data/temp/apps-resolver").rename(root / "data/temp/disconnected-resolver")
     pip_apply(offline_pip, operation="rollback", generation="1")
-    rebuilt = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    rebuilt = environment_receipt(root)["sample"]["generations"]["1"]
     assert rebuilt["path"] != row["path"]
     assert abandoned.is_dir()
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
@@ -1534,7 +1535,7 @@ def test_candidate_digest_change_prevents_publication(offline_pip, monkeypatch):
     monkeypatch.setattr(apps_environment_ops, "build_generation", change)
     with pytest.raises(ValueError, match="changed"):
         pip_apply(offline_pip)
-    assert not apps_environment_ops.receipt(root)
+    assert not environment_receipt(root)
 
 
 @pytest.mark.timeout(180)
@@ -1575,7 +1576,7 @@ def test_retirement_rename_alone_records_retired_generation(offline_pip, capsys)
     pip_wheel(index, "extra", "1.0")
     pip_apply(offline_pip, operation="add", requirements=["extra"])
     pip_apply(offline_pip, operation="rollback", generation="1")
-    before = apps_environment_ops.receipt(root)
+    before = environment_receipt(root)
     with pytest.raises(ValueError):
         apps_environment_ops.retire_generation(root, "sample", "1")
     folder = apps_environment_ops.generation_path(root, "sample", before["sample"]["generations"]["2"])
@@ -1585,7 +1586,7 @@ def test_retirement_rename_alone_records_retired_generation(offline_pip, capsys)
     assert apps_cli._main(root, ["environment", "retire", "sample", "2", "--apply"]) == 0
     retired, = folder.parent.glob(f"retired-{folder.name}-*")
     assert apps_environment_ops._adapter("pip").cleanup_packages(retired) >= {("extra", "1.0")}
-    assert apps_environment_ops.receipt(root) == before
+    assert environment_receipt(root) == before
     assert pip_preview(offline_pip, operation="rollback", generation="2")["body"]["status"] == "BLOCKED"
 
 
@@ -1618,7 +1619,7 @@ def test_resume_uses_fresh_path_with_live_abandoned_child(offline_pip, monkeypat
                 child.stdin.close()
             child.wait(timeout=15)
     assert (first / "held").read_text("utf-8") == "preserve"
-    row = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    row = environment_receipt(root)["sample"]["generations"]["1"]
     assert apps_environment_ops.generation_path(root, "sample", row) != first
 
 
@@ -1656,7 +1657,7 @@ def test_resume_undoes_switch_when_after_image_fails_static_verification(offline
     (path / "pyvenv.cfg").write_text("changed", encoding="utf-8")
     with pytest.raises(env_ops.SimulatedCrash):
         env_ops.resume(root, lambda j: store.recovery_steps(root, j))
-    assert not apps_environment_ops.receipt(root)
+    assert not environment_receipt(root)
     monkeypatch.setattr(apps_environment_ops, "publish", publish)
     assert env_ops.resume(root, lambda j: store.recovery_steps(root, j))["phase"] == "ROLLED_BACK"
 

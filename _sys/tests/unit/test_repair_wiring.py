@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from apps_pip_fixture import receipt as environment_receipt
 
 from _sys.core.root import find_root
 
@@ -829,7 +830,6 @@ def test_update_env_main_accepts_check_flag_and_exits_1_when_unchecked(tmp_path,
 @pytest.mark.parametrize("mode", ["resume", "rollback"])
 @pytest.mark.parametrize("point", ["planned", "paths", "torn", "build", "published", "undone"])
 def test_repair_recovers_environment_journal(tmp_path, monkeypatch, mode, point):
-    from core import apps_environment_ops
     from apps_environment_recovery_cases import interrupted_environment
 
     root = tmp_path / "_sys"
@@ -841,7 +841,7 @@ def test_repair_recovers_environment_journal(tmp_path, monkeypatch, mode, point)
     }, lambda *a, **k: pytest.fail("Recovery must precede planning"))
     forward = mode == "resume" and point in ("build", "published")
     assert result["phase"] == ("COMMITTED" if forward else "ROLLED_BACK")
-    assert apps_environment_ops.receipt(root) == (after if forward else before)
+    assert environment_receipt(root) == (after if forward else before)
     assert env_ops.active_journal(root) is None
 
 

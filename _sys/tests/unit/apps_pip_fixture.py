@@ -12,6 +12,21 @@ import sys
 import zipfile
 
 import pytest
+from core import apps_environment_ops
+
+
+def receipt(root):
+    return {
+        scope: {
+            **record,
+            "original": apps_environment_ops._row(root, record["original"]),
+            "generations": {
+                number: apps_environment_ops._row(root, row)
+                for number, row in record["generations"].items()
+            },
+        }
+        for scope, record in apps_environment_ops._index(root).items()
+    }
 
 
 def wheel(index, name, version, dependencies=(), *, entry=False, startup=False, extras=()):

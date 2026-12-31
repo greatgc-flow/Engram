@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from apps_pip_fixture import receipt as environment_receipt
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -657,7 +659,7 @@ def test_offline_pack_launcher_is_explicit_and_uses_only_pinned_cache(tmp_path, 
 @pytest.mark.parametrize("mode", ["resume", "rollback"])
 @pytest.mark.parametrize("point", ["planned", "paths", "torn", "build", "published", "undone"])
 def test_apps_recover_environment_journal(tmp_path, capsys, monkeypatch, mode, point):
-    from core import apps_cli, apps_environment_ops, env_ops
+    from core import apps_cli, env_ops
     from apps_environment_recovery_cases import interrupted_environment
 
     before, after = interrupted_environment(tmp_path, monkeypatch, point)
@@ -665,7 +667,7 @@ def test_apps_recover_environment_journal(tmp_path, capsys, monkeypatch, mode, p
     expected_exit = 12 if mode == "resume" and point == "undone" else 0
     assert apps_cli._main(tmp_path, ["recover", mode]) == expected_exit
     assert ("COMMITTED" if forward else "ROLLED_BACK") in capsys.readouterr().out
-    assert apps_environment_ops.receipt(tmp_path) == (after if forward else before)
+    assert environment_receipt(tmp_path) == (after if forward else before)
     assert env_ops.active_journal(tmp_path) is None
 
 

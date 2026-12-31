@@ -67,7 +67,7 @@ def _run(exe, arguments, *, label, embedded=False, private_errors=False):
     try:
         result = subprocess.run(
             [str(exe), "-I", "-B", *([] if embedded else ["-S"]), *map(str, arguments)], env=environ,
-            cwd=exe.parent, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=exe.parent, capture_output=True, encoding="utf-8", errors="replace",
             timeout=180, check=False,
         )
     except subprocess.TimeoutExpired as error:
@@ -352,6 +352,7 @@ def _sealed_exclusions(root, runtime):
     return set(runtime["seal"].get("excluded", ())) | _runtime_exclusions(root, home, embedded=embedded)
 
 
+# WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def verify_build_runtime(root, target, generation=None, *, fast=False, added=None):
     runtime = target["runtime"]
     if not (runtime.get("retained") or runtime.get("embedded")):

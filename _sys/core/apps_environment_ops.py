@@ -143,12 +143,6 @@ def _save_row(root, row):
     return _save(root, {**row, "runtime": {**runtime, "seal": _save(root, runtime["seal"])}})
 
 
-def receipt(root):
-    return {scope: {**record, "original": _row(root, record["original"]), "generations": {
-        number: _row(root, row) for number, row in record["generations"].items()
-    }} for scope, record in _index(root).items()}
-
-
 def publish(root, before, after):
     apps_store._publish(root, before, after, state_path=ENVIRONMENT_STATE)
 

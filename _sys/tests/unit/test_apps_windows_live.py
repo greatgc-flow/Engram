@@ -11,6 +11,7 @@ import time
 
 import pytest
 from core import apps_artifact, apps_catalog, apps_plan, apps_store
+from pycopy import copy_python
 
 
 def _legacy_catalog(root, recovered, *, pandoc_only=False):
@@ -569,14 +570,10 @@ def retirement_candidate(tmp_path):
 def test_retire_refuses_running_in_tree_interpreter(retirement_candidate, hold_file):
     from core import apps_environment_ops
     root, folder = retirement_candidate
-    # Use a real executable inside the generation, independent of venv redirectors.
-    source = Path(sys._base_executable)
-    for name in (source.name, f"python{sys.version_info.major}{sys.version_info.minor}.dll",
-                 f"python{sys.version_info.major}{sys.version_info.minor}.zip"):
-        shutil.copyfile(source.with_name(name), folder / name)
+    executable = copy_python(folder / "python.exe")
     program = "import sys; held = open(sys.argv[1]) if sys.argv[1] else None; print('ready', flush=True); sys.stdin.read()"
     with subprocess.Popen(
-        [str(folder / source.name), "-I", "-S", "-c", program, str(folder / "pyvenv.cfg") if hold_file else ""],
+        [str(executable), "-I", "-S", "-c", program, str(folder / "pyvenv.cfg") if hold_file else ""],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as child:
         try:

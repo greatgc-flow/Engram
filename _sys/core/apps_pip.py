@@ -136,6 +136,7 @@ def _installed(folder, version, *, verify_launchers=True):
     return packages, bindings, requested, origins
 
 
+# WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def observe_generation(target, folder):
     from core.apps_plan import digest
 
@@ -149,6 +150,7 @@ def observe_generation(target, folder):
     return snapshot, installed, requested, hashes, bindings
 
 
+# WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def package_for_file(root, target, relative):
     site = _site(Path(), target["runtime"]["identity"]["version"])
     relative = Path(relative)
@@ -547,6 +549,7 @@ def _checked_wheels(wheelhouse, target):
             raise ValueError(f"The approved wheel {file} changed. Create a fresh preview.")
 
 
+# WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def retained_wheels(root, generations, versions):
     for row in generations:
         for name, artifact in row["artifacts"].items():
@@ -561,6 +564,7 @@ def retained_wheels(root, generations, versions):
                 continue
 
 
+# WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."
 def cleanup_packages(folder):
     if os.name == "nt":
         versions = [""]
