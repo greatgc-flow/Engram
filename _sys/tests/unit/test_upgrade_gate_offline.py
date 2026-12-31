@@ -407,6 +407,48 @@ def test_candidate_transport_requires_external_digest(tmp_path, monkeypatch):
         provisioner._secure_download(candidate.as_uri(), tmp_path / "download.zip")
 
 
+@pytest.mark.parametrize("lock_core_file", [False, True])
+def test_helper_launcher_lock_leaves_original_tree(tmp_path, lock_core_file):
+    target = tmp_path / "installed"
+    staged = tmp_path / "staged"
+    _setup_baseline_install(target, "3.13.2", b"OLD EXE", b"OLD APP")
+    _setup_baseline_install(staged, "3.13.3", b"NEW EXE", b"NEW APP")
+    before = upgrade_harness.take_inventory(target)
+    journal_path = tmp_path / "journal.json"
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps({
+        "target_dir": str(target), "staged_dir": str(staged),
+        "backup_dir": str(tmp_path / "backup"), "journal_path": str(journal_path),
+        "skip_process_wait": True, "current_version": "3.13.2", "target_version": "3.13.3",
+    }), encoding="utf-8")
+    wrapper = tmp_path / "lock.ps1"
+    wrapper.write_text(r"""
+param($Helper, $PlanPath, $Target, $LockCoreFile)
+$ErrorActionPreference = 'Stop'
+$locks = @([IO.File]::Open((Join-Path $Target 'Engram.exe'), 'Open', 'Read', 'Read'))
+try {
+    if ($LockCoreFile -eq 'True') {
+        $locks += [IO.File]::Open((Join-Path $Target '_sys/core/app.py'), 'Open', 'Read', 'Read')
+    }
+    & $Helper -PlanPath $PlanPath
+    exit $LASTEXITCODE
+} finally {
+    foreach ($handle in $locks) { $handle.Dispose() }
+}
+""", encoding="utf-8")
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", str(wrapper), "-Helper", str(_SYS_DIR / "core/core_update_helper.ps1"),
+         "-PlanPath", str(plan_path), "-Target", str(target), "-LockCoreFile", str(lock_core_file)],
+        capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    journal = json.loads(journal_path.read_text(encoding="utf-8-sig"))
+    assert journal["failure_phase"] == "launcher"
+    upgrade_harness.assert_inventory_identical(before, upgrade_harness.take_inventory(target))
+    assert journal["status"] == "FAILED_ROLLED_BACK"
+
+
 @pytest.mark.parametrize("undo_fails", [False, True])
 @pytest.mark.parametrize("sys_name", ["_sys", "custom_sys"])
 def test_helper_verified_rollback_inventory(tmp_path, monkeypatch, undo_fails, sys_name):
@@ -938,6 +980,7 @@ def copy_embeddable_engine(engine, *, enable_site):
 
 @pytest.mark.parametrize("embeddable", (False, True), ids=("isolated", "embeddable"))
 def test_continuity_guest_start(tmp_path, embeddable):
+    # sandbox-gate.yml runs the full continuity check in a network-disconnected Windows guest.
     checkout = _SYS_DIR.parent
     workflow = (checkout / ".github/workflows/sandbox-gate.yml").read_text(encoding="utf-8")
     guest = re.search(

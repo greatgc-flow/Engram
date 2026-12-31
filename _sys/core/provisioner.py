@@ -779,12 +779,28 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             break
 
     active_dir = target_root / name
+    tmp_dir = target_root / f"{name}_v{declared_version}_tmp"
+    preserve_paths = cfg.get("preserve_paths") or []
+    retained = []
+    if preserve_paths:
+        retained = [stage / rel for stage in sorted(target_root.glob(f"{name}_v*_tmp"))
+                    for rel in preserve_paths if os.path.lexists(stage / rel)]
+    for ref in backups.scan(sys_dir).valid:
+        source = ref.meta.get("source_path")
+        if (ref.kind == "legacy-old" and ref.meta.get("op_id") == f"provision-{name}"
+                and ref.meta.get("state") == "pending" and isinstance(source, str)
+                and Path(source) == active_dir
+                and os.path.lexists(ref.path / backups.PAYLOAD)):
+            retained.append(ref.path / backups.PAYLOAD)
+    if retained:
+        locations = ", ".join(map(str, retained))
+        return {"status": "error", "detail": f"{name}: recover retained settings before retrying: {locations}"}
+
     if active_dir.is_dir():
         try:
             backups.require_same_volume(active_dir, backups.backups_root(sys_dir) / "legacy-old" / "backup" / backups.PAYLOAD)
         except backups.CrossVolumeError as exc:
             return {"status": "error", "detail": str(exc)}
-    tmp_dir = target_root / f"{name}_v{declared_version}_tmp"
     old_dir = target_root / f"{name}_old"
     target_root.mkdir(parents=True, exist_ok=True)
 
@@ -911,7 +927,6 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                     _add_deferred(sys_dir, name, kind)
                     return {"status": "in_use_retry_at_session_boundary", "detail": detail}
 
-        preserve_paths = cfg.get("preserve_paths") or []
         try:
             if old_ref is not None and preserve_paths:
                 _migrate_preserve_paths(old_dir, tmp_dir, preserve_paths)

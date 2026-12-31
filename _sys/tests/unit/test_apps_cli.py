@@ -220,6 +220,7 @@ def test_T039_minimal_boot_path():
 
 
 def test_T039_windows_offline_init(tmp_path):
+    import encodings
     import hashlib
     import os
     import shutil
@@ -243,7 +244,7 @@ def test_T039_windows_offline_init(tmp_path):
         env = dict(os.environ)
         env.pop("ENGRAM_SYS_DIR", None)
         return subprocess.run(
-            ["cmd.exe", "/d", "/c", "engram.cmd", *args],
+            ["cmd.exe", "/d", "/c", r".\engram.cmd", *args],
             check=False,
             cwd=target.parent,
             env=env,
@@ -263,13 +264,20 @@ def test_T039_windows_offline_init(tmp_path):
     version = ".".join(map(str, sys.version_info[:3]))
     archive = target / f"data/setup-files/python-{version}-embed-amd64.zip"
     archive.parent.mkdir(parents=True)
-    base = Path(sys.base_prefix)
+    base = Path(sys._base_executable).parent
     stem = f"python{sys.version_info.major}{sys.version_info.minor}"
+    stdlib = Path(encodings.__file__).parents[1]
     with zipfile.ZipFile(archive, "w") as z:
         z.write(base / "python.exe", "python.exe")
-        for dll in base.glob("*.dll"):
-            z.write(dll, dll.name)
-        z.writestr(stem + "._pth", f"{base / 'Lib'}\n{base / 'DLLs'}\n.\n")
+        for pattern in ("*.dll", "*.pyd"):
+            for binary in base.glob(pattern):
+                z.write(binary, binary.name)
+        if stdlib.is_file():
+            z.write(stdlib, stdlib.name)
+            paths = [stdlib.name]
+        else:
+            paths = [str(stdlib), str(base / "DLLs")]
+        z.writestr(stem + "._pth", "\n".join([*paths, ".", ""]))
     cfg = target / "defaults/runtimes.json"
     doc = json.loads(cfg.read_bytes())
     doc["runtimes"]["python"].update(

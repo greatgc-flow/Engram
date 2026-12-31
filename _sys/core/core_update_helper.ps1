@@ -234,14 +234,19 @@ try {
         Write-Warning 'Could not record rollback progress. Continuing restoration.'
     }
     try {
-        foreach ($RelPath in $CreatedFiles) {
-            $CreatedPath = Join-Path $TargetDir $RelPath
-            if (Test-Path -LiteralPath $CreatedPath -PathType Leaf) {
-                Remove-Item -LiteralPath $CreatedPath -Force
+        # Before replacement, only backup copies were written. A failed launcher
+        # move leaves the original in place, so verify it without replaying copies.
+        $ReplacementStarted = $Phase -in @('replace', 'commit_journal')
+        if ($ReplacementStarted) {
+            foreach ($RelPath in $CreatedFiles) {
+                $CreatedPath = Join-Path $TargetDir $RelPath
+                if (Test-Path -LiteralPath $CreatedPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $CreatedPath -Force
+                }
             }
-        }
-        foreach ($RelPath in $BackedUpFiles) {
-            Copy-Item -LiteralPath (Join-Path $BackupDir $RelPath) -Destination (Join-Path $TargetDir $RelPath) -Force
+            foreach ($RelPath in $BackedUpFiles) {
+                Copy-Item -LiteralPath (Join-Path $BackupDir $RelPath) -Destination (Join-Path $TargetDir $RelPath) -Force
+            }
         }
         foreach ($RelPath in $OriginalHashes.Keys) {
             $Restored = Join-Path $TargetDir $RelPath
@@ -255,7 +260,7 @@ try {
                 throw "Rollback left candidate file: $RelPath"
             }
         }
-        if ($Phase -in @('replace', 'commit_journal')) {
+        if ($ReplacementStarted) {
             foreach ($RelPath in ($CreatedDirectories | Sort-Object { ($_ -split '[\\/]').Count } -Descending)) {
                 $CreatedPath = Join-Path $TargetDir $RelPath
                 if ((Test-Path -LiteralPath $CreatedPath -PathType Container) -and

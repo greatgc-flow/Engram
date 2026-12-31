@@ -183,7 +183,8 @@ def test_package_cli_defaults_to_declared_version_and_notes(tmp_path):
     notes = build_package.get_release_notes_en(version)
     locale = next(manifests.glob("*.locale.en-US.yaml")).read_text(encoding="utf-8")
     assert f"PackageVersion: {version}" in locale
-    assert all(f"  {line}" in locale for line in notes.splitlines() if line)
+    body = locale.split("ReleaseNotes: |-\n", 1)[1].split("ReleaseNotesUrl:", 1)[0]
+    assert "\n".join(line[2:] for line in body.splitlines()) == notes
 
 
 def test_released_3_13_2_notes_cover_registered_python_series():

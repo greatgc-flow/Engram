@@ -433,19 +433,24 @@ def test_plan_checks_exact_zip(plan_tree, problem):
 
 
 @pytest.mark.parametrize("member", (MANIFEST, VERSION, DEFAULTS, "Engram.exe"))
-def test_plan_bounds_bytes_read_from_archive(plan_tree, monkeypatch, member):
+@pytest.mark.parametrize("extra", (True, False), ids=("overrun", "short"))
+@pytest.mark.parametrize("archive_role", ("candidate", "baseline"))
+def test_plan_bounds_bytes_read_from_archive(plan_tree, monkeypatch, member, extra, archive_role):
     plan, _, root, candidate, baseline, run_dir = plan_tree()
     open_member = zipfile.ZipFile.open
+    archive_path = candidate if archive_role == "candidate" else baseline
 
-    def underreported_member(archive, name, *args, **kwargs):
+    def altered_member(archive, name, *args, **kwargs):
         stream = open_member(archive, name, *args, **kwargs)
-        if name == member and Path(archive.fp.name) == candidate:
+        if name == member and Path(archive.fp.name) == archive_path:
             with stream:
-                return io.BytesIO(stream.read() + b"extra bytes")
+                data = stream.read()
+            return io.BytesIO(data + b"extra bytes" if extra else data[:-1])
         return stream
 
-    monkeypatch.setattr(zipfile.ZipFile, "open", underreported_member)
-    assert_refusal(make_plan(plan, root, candidate, baseline, run_dir), "COVERAGE_UNKNOWN")
+    monkeypatch.setattr(zipfile.ZipFile, "open", altered_member)
+    expected = "BAD_DIGEST" if archive_role == "candidate" else "UNTRUSTED_BASELINE"
+    assert_refusal(make_plan(plan, root, candidate, baseline, run_dir), "COVERAGE_UNKNOWN" if extra else expected)
 
 
 def test_plan_checks_root_length_before_other_paths(plan_tree, monkeypatch):

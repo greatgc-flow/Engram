@@ -110,6 +110,60 @@ def test_install_atomic_swap_failure_restores_from_the_registry(install_env, mon
     assert [r.meta["state"] for r in refs] == ["restored"]
 
 
+@pytest.mark.parametrize("retained_in", ["stage", "backup"])
+def test_install_atomic_retry_reports_retained_settings(install_env, monkeypatch, retained_in):
+    sys_dir, target_root, active, cfg = install_env
+    cfg["preserve_paths"] = ["data"]
+    settings = active / "data/settings.txt"
+    settings.parent.mkdir()
+    settings.write_text("user settings")
+    stage = target_root / "tool_v2.0.0_tmp"
+    manifest = active / ".m.json"
+    rename = pv._safe_rename
+    move = pv.shutil.move
+    identity = backups._identity
+    verification_failed = False
+
+    def blocked_rename(src, dst):
+        if src == stage or (retained_in == "backup" and src.name == backups.PAYLOAD):
+            raise PermissionError("swap locked")
+        return rename(src, dst)
+
+    def blocked_return(src, dst):
+        if retained_in == "stage" and Path(src) == stage / "data":
+            raise PermissionError("settings return locked")
+        return move(src, dst)
+
+    def failed_verification(path):
+        nonlocal verification_failed
+        if path.name == backups.PAYLOAD and path.exists() and not verification_failed:
+            verification_failed = True
+            raise OSError("backup identity read failed")
+        return identity(path)
+
+    with monkeypatch.context() as faults:
+        faults.setattr(pv, "_safe_rename", blocked_rename)
+        faults.setattr(pv.shutil, "move", blocked_return)
+        if retained_in == "backup":
+            faults.setattr(backups, "_identity", failed_verification)
+        first = pv._install_atomic("tool", cfg, manifest, target_root, sys_dir)
+    assert first["status"] == "in_use_retry_at_session_boundary"
+    ref, = _registered(sys_dir, "legacy-old")
+    if retained_in == "backup":
+        assert ref.meta["state"] == "pending" and not active.exists()
+        remaining = ref.path / backups.PAYLOAD / "data/settings.txt"
+    else:
+        assert ref.meta["state"] == "restored"
+        remaining = stage / "data/settings.txt"
+    assert remaining.read_text() == "user settings"
+
+    retry = pv._install_atomic("tool", cfg, manifest, target_root, sys_dir)
+    assert retry["status"] != "success"
+    assert str(remaining.parent if retained_in == "stage" else ref.path / backups.PAYLOAD) in retry["detail"]
+    assert remaining.read_text() == "user settings"
+    assert not manifest.exists()
+
+
 # ---- layout_migration -----------------------------------------------------------------------------------
 
 def test_pre_merge_copy_failure_aborts_before_the_live_file_is_rewritten(tmp_path, monkeypatch):
