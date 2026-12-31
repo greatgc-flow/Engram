@@ -92,6 +92,12 @@ This launches a fresh Windows Sandbox instance, downloads declared runtimes, ins
 - The first hosted run catches root-hygiene and WinGet source-agreement
   (`0x8A150046`) problems that local tests cannot catch.
 
+### Failures that do not come from the candidate
+
+- Start a complete new run. "Re-run failed jobs" cannot succeed: candidate artifacts are named per attempt.
+- `clean-room-hosted` can fail when `update --check` exits 1 with `Engram core (rate limited)`: the check asks the public API without a token from a shared runner address.
+- `upgrade-gate` can fail in the setup of the released version, before the candidate is used (seen once: `WinError 32` while installing Git). `receipt.json` names the step; count only a complete run that passes.
+
 ### Automated release workflow
 
 1. A hosted Windows runner builds Engram.exe and the portable ZIP and WinGet
