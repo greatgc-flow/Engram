@@ -1619,10 +1619,11 @@ def deploy(ctx: dict) -> dict:
         try:
             if not held or held.path != env_lock.lock_path(sys_dir):
                 lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("deploy")))
+            env_ops.reclaim_exchange(sys_dir, env_ops.latest_journal(sys_dir))
             main_venv.require_legacy(sys_dir)
             if env_ops.active_journal(sys_dir):
                 raise ValueError("An environment operation is unfinished. Run engram repair --rollback.")
-        except (ValueError, env_lock.EnvLockBusy) as exc:
+        except (OSError, ValueError, env_lock.EnvLockBusy) as exc:
             failed = [{"component": "venv", "status": "error", "detail": str(exc)}]
             ctx["state"].update(installed=[], deferred=[], failed=failed)
             return {"status": "failed", "installed": [], "deferred": [], "failed": failed, "detail": str(exc)}

@@ -49,6 +49,42 @@ while remaining := {(name, extra) for name in packages for extra in extras.get(n
                 sys.exit(f"{name} requires {requirement.name}{requirement.specifier}, found {installed or 'missing'}.")
             extras.setdefault(dependency, set()).update(requirement.extras)
 """
+_CHECK_REMOVALS = """
+from importlib import machinery, metadata
+import json, os, sys
+from pathlib import Path
+
+site = Path(sys.argv[1])
+packages, removed = json.load(sys.stdin)
+for package in packages:
+    try:
+        metadata.distribution(package)
+    except metadata.PackageNotFoundError:
+        continue
+    sys.exit(f'{package} is still discoverable through Python distribution metadata.')
+
+# Limit import lookup to the changed site directory. A shared namespace or
+# another distribution's module can legitimately remain there.
+names = set()
+for relative in removed:
+    first, *rest = Path(relative).parts
+    if not rest:
+        first = next((first[:-len(suffix)] for suffix in machinery.all_suffixes()
+                      if first.endswith(suffix)), '')
+    if first.isidentifier() and first != '__pycache__':
+        names.add(first)
+removed = {os.path.normcase(str(site / relative)) for relative in removed}
+for name in sorted(names):
+    spec = machinery.PathFinder.find_spec(name, [str(site)])
+    if spec is None:
+        continue
+    if spec.origin is not None:
+        if os.path.normcase(spec.origin) not in removed:
+            continue
+    elif any(any(Path(path).iterdir()) for path in spec.submodule_search_locations or ()):
+        continue
+    sys.exit(f'{name} is still discoverable through Python import lookup.')
+"""
 
 
 def folder(root):
@@ -574,6 +610,18 @@ def _verify_closure(exe, stage, target):
     pip_runtime._run(exe, ["-c", _CHECK_CLOSURE, evidence], label="Main Python dependency check", embedded=True)
 
 
+def _verify_removals(live, version, current, target, changes):
+    removed = current["packages"].keys() - target["packages"].keys()
+    if not removed:
+        return
+    site = pip_runtime._site(live, version)
+    owned = {live / path for name in removed for path in current["packages"][name]["files"]}
+    paths = [change.path.relative_to(site).as_posix() for change in changes
+             if change.after is None and change.path in owned and change.path.is_relative_to(site)]
+    pip_runtime._run(pip_runtime._env_python(live), ["-c", _CHECK_REMOVALS, site],
+                     label="Main Python removal check", embedded=True, input_text=json.dumps([sorted(removed), paths]))
+
+
 def _previous(root, record, current, identity, declarations):
     revision = record and record.get("previous")
     if revision is None:
@@ -780,6 +828,7 @@ def apply(root, body, *, crash_after=None):
             raise ValueError("Main package ownership, payload or bindings differ from the approved revision.")
         if _affected_cache(live_files, _files(target), actual_cache):
             raise ValueError("A changed source acquired new bytecode. Close users of main before retrying.")
+        _verify_removals(live, identity["version"], current, target, changes)
 
     return file_exchange.execute(root, changes, record_path, raw, after, verify=verify, recheck=recheck,
                                  crash_after=crash_after)

@@ -4,6 +4,7 @@ import zlib
 import datetime
 import uuid
 import os
+import sys
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -171,9 +172,11 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
 
     return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
 
-def active_journal(sys_dir: Path | str) -> Optional[dict]:
-    records = read_journal(sys_dir)
-    j = _parse_journal(records)
+def latest_journal(sys_dir: Path | str) -> Optional[dict]:
+    return _parse_journal(read_journal(sys_dir))
+
+
+def _blocking_journal(j: Optional[dict]) -> Optional[dict]:
     if not j or j["phase"] == "ROLLED_BACK":
         return None
 
@@ -183,6 +186,21 @@ def active_journal(sys_dir: Path | str) -> Optional[dict]:
         return None
 
     return j
+
+
+def active_journal(sys_dir: Path | str) -> Optional[dict]:
+    return _blocking_journal(latest_journal(sys_dir))
+
+
+def reclaim_exchange(sys_dir: Path, journal: Optional[dict]) -> None:
+    """Clean the latest committed exchange before a writer can replace its journal."""
+    if journal and journal["kind"] == FILE_EXCHANGE_KIND and journal["phase"] == "COMMITTED":
+        from core import file_exchange
+
+        detail = file_exchange.clean_committed(sys_dir, journal)
+        if detail:
+            print(detail, file=sys.stderr)
+
 
 def journal_blocks(sys_dir: Path | str) -> Optional[dict]:
     return active_journal(sys_dir)
@@ -342,6 +360,7 @@ def execute(
     prepare: Optional[Callable[[], dict]] = None,
     prepare_once: Optional[Callable[[], dict]] = None,
     journal_limit: Optional[int] = None,
+    finalize: Optional[Callable[[], None]] = None,
 ) -> dict:
     sys_dir = Path(sys_dir)
     jpath = journal_path(sys_dir)
@@ -357,9 +376,11 @@ def execute(
         return {"status": "failed", "operation": kind, "op_id": op_id, "phase": None, "detail": str(exc), "failed_step": None, "exit_code": 11}
 
     try:
-        active = active_journal(sys_dir)
+        journal = latest_journal(sys_dir)
+        active = _blocking_journal(journal)
         if active is not None:
             raise JournalError(f"active journal exists for {active['op_id']}")
+        reclaim_exchange(sys_dir, journal)
 
         # A CAS operation must compare state while holding the lifecycle lock.
         # Journal its recovery images before the first effect.
@@ -476,7 +497,11 @@ def execute(
         return {"status": "success", "operation": kind, "op_id": op_id, "phase": "COMMITTED", "detail": "success", "failed_step": None, "exit_code": 0}
 
     finally:
-        lock_handle.release()
+        try:
+            if finalize is not None:
+                finalize()
+        finally:
+            lock_handle.release()
 
 
 def resume(

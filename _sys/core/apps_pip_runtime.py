@@ -48,7 +48,7 @@ def _site(folder, version):
     return folder / "lib" / ("python" + ".".join(version.split(".")[:2])) / "site-packages"
 
 
-def _run(exe, arguments, *, label, embedded=False, private_errors=False):
+def _run(exe, arguments, *, label, embedded=False, private_errors=False, input_text=None):
     environ = {
         key: value for key, value in os.environ.items()
         if not key.upper().startswith(("PYTHON", "PIP_", "ENGRAM_PIP_"))
@@ -67,7 +67,7 @@ def _run(exe, arguments, *, label, embedded=False, private_errors=False):
     try:
         result = subprocess.run(
             [str(exe), "-I", "-B", *([] if embedded else ["-S"]), *map(str, arguments)], env=environ,
-            cwd=exe.parent, capture_output=True, encoding="utf-8", errors="replace",
+            cwd=exe.parent, capture_output=True, encoding="utf-8", errors="replace", input=input_text,
             timeout=180, check=False,
         )
     except subprocess.TimeoutExpired as error:

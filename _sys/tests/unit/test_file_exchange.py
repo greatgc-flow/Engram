@@ -82,9 +82,14 @@ def test_failed_verification_restores_before_image(exchange):
     assert_original(exchange)
 
 
-@pytest.mark.parametrize("boundary", ["rename", "publication", "commit"])
-def test_process_exit_and_idempotent_recovery(exchange, boundary):
-    root, tree, _, _ = exchange
+@pytest.mark.parametrize("boundary", ["rename", "publication", "commit", "next-writer"])
+def test_process_exit_and_idempotent_recovery(exchange, boundary, capsys):
+    from core import repair
+
+    root, tree, record, _ = exchange
+    folder = tree / "nested" / "child"
+    folder.mkdir(parents=True)
+    (folder / "owned").write_bytes(b"retained")
     code = """
 import os, sys
 from pathlib import Path
@@ -107,19 +112,19 @@ def wrap_append(*args):
     append = append_fn(*args)
     def append_or_exit(event, **fields):
         append(event, **fields)
-        if boundary == 'commit' and event == 'PHASE' and fields['name'] == 'COMMITTED':
+        if boundary in ('commit', 'next-writer') and event == 'PHASE' and fields['name'] == 'COMMITTED':
             os._exit(37)
     return append_or_exit
 fx._Rename.rename = rename_or_exit
 fx._publication = publish_or_exit
 env_ops._append_record_fn = wrap_append
-changes = [fx.Change(tree / 'a', fx.digest(tree / 'a'), None, None)]
+changes = [fx.Change(path, fx.digest(path), None, None)
+           for path in (tree / 'a', tree / 'nested' / 'child' / 'owned')]
 for name in ('added/file', 'b', 'c'):
     prepared = root.parent / ('a' if '/' in name else name)
     changes.append(fx.Change(tree / name, fx.digest(tree / name), prepared, fx.digest(prepared)))
 fx.execute(root, changes, record, b'old revision', b'new revision', verify=lambda: None)
 """
-    record = exchange[2]
     core_root = Path(__file__).resolve().parents[2]
     child = subprocess.run([sys.executable, "-B", "-c", code, str(core_root), str(root), str(tree),
                             str(record), boundary], capture_output=True, timeout=20)
@@ -130,12 +135,41 @@ fx.execute(root, changes, record, b'old revision', b'new revision', verify=lambd
         assert not (tree / "b").exists()
     else:
         assert record.read_bytes() == b"new revision"
-    file_exchange.recover(root)
-    if boundary == "commit":
+    if boundary in ("commit", "next-writer"):
+        work = env_ops.journal_path(root).parent / env_ops.read_journal(root)[0]["op_id"]
+        assert (work / "record-before").is_file()
+        neighbor = work.with_name("unrelated")
+        neighbor.mkdir()
+        if boundary == "commit":
+            result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--rollback"]})
+            assert result["exit_code"] == 0, result
+            detail = capsys.readouterr().out
+            assert result["detail"] in detail
+        else:
+            def check_cleanup():
+                assert not work.exists()
+
+            result = file_exchange.execute(root, [], record, b"new revision", b"new revision",
+                                           verify=lambda: None, recheck=check_cleanup)
+            assert result["phase"] == "COMMITTED", result
+            detail = capsys.readouterr().err
+        assert "committed revision is intact" in detail.lower()
+        assert not work.exists()
+        assert neighbor.is_dir()
+        assert not folder.parent.exists()
         assert (tree / "b").read_bytes() == b"B"
         assert (tree / "c").read_bytes() == b"C"
         assert record.read_bytes() == b"new revision"
     else:
+        try:
+            if boundary == "publication":
+                assert not folder.parent.exists()
+        finally:
+            file_exchange.recover(root)
+        assert (folder / "owned").read_bytes() == b"retained"
+        (folder / "owned").unlink()
+        folder.rmdir()
+        folder.parent.rmdir()
         assert_original(exchange)
     journal = env_ops.journal_path(root)
     snapshots = [(path, path.stat().st_mtime_ns) for path in [journal, *tree.rglob("*"), record]]

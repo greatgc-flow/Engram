@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import hashlib
 import ntpath
 import os
@@ -13,7 +14,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
-from core import env_ops
+from core import env_lock, env_ops
 from core.apps_inventory_scan import linked, native, plain_absolute
 
 
@@ -220,6 +221,33 @@ def validate_paths(root, paths):
             raise ValueError(f"Expected a file path, found a different entry at {path}")
 
 
+def _emptied_parents(root, changes, record):
+    removed = {item.path for item in changes if item.before is not None and item.after is None}
+    retained = {parent for path in [record, *(item.path for item in changes if item.after is not None)]
+                for parent in path.parents}
+    candidates = {parent for path in removed for parent in path.parents
+                  if root in parent.parents and parent not in retained}
+    directories = []
+    for parent in sorted(candidates, key=lambda path: (-len(path.parts), path)):
+        if all(parent / child.name in removed for child in native(parent).iterdir()):
+            directories.append(parent)
+            removed.add(parent)
+    return directories
+
+
+def _remove_empty(path):
+    plain_absolute(path)
+    try:
+        native(path).rmdir()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
+        return
+    _sync_dir(path.parent)
+
+
 def _swap(root, work, rows, parents):
     with ExitStack() as handles:
         opened = []
@@ -287,11 +315,16 @@ def _restore(ctx):
                 _copy(work / f"before-{index}", prepared, before)
             rows.append((path, actual, prepared, before))
         parents = [root / item for item in intent["parents"]]
+        for item in reversed(intent.get("removed_parents", [])):
+            parent = root / item
+            _validate(root, parent)
+            if _info(parent) is None:
+                plain_absolute(parent)
+                native(parent).mkdir()
+                _sync_dir(parent.parent)
         _swap(root, retry, rows, parents)
         for parent in reversed(parents):
-            if _info(parent) is not None and not any(native(parent).iterdir()):
-                native(parent).rmdir()
-                _sync_dir(parent.parent)
+            _remove_empty(parent)
         before, after = (intent["record"][key] for key in ("before", "after"))
         actual = digest(record)
         if actual != before:
@@ -317,11 +350,45 @@ def recovery_steps(active):
     return [env_ops.Step("exchange", lambda ctx: None, _restore)]
 
 
+def _committed_work(root, journal):
+    if not journal or journal["kind"] != env_ops.FILE_EXCHANGE_KIND or journal["phase"] != "COMMITTED":
+        return None
+    home = env_ops.journal_path(root).parent.absolute()
+    op_id = journal["op_id"]
+    if not isinstance(op_id, str):
+        return None
+    work = home / op_id
+    if (work.parent == home and work.name == op_id and journal["paths"].get("work") == str(work)
+            and os.path.lexists(native(work))):
+        return work
+    return None
+
+
+def clean_committed(root, journal):
+    """Reclaim a committed exchange's private files while holding the writer lock."""
+    work = _committed_work(root, journal)
+    if work is None:
+        return None
+    shutil.rmtree(plain_absolute(work))
+    _sync_dir(work.parent)
+    return "The committed revision is intact. Removed the file exchange's private files."
+
+
 def recover(root, active=None):
     root = Path(root).absolute()
     active = active or env_ops.active_journal(root)
-    if not active:
+    if active and active["kind"] != env_ops.FILE_EXCHANGE_KIND:
         return None
+    if not active:
+        journal = env_ops.latest_journal(root)
+        if _committed_work(root, journal) is None:
+            return None
+        with env_lock.guard(root, env_ops.new_op_id("exchange-recovery")):
+            locked = env_ops.latest_journal(root)
+            if not locked or locked["op_id"] != journal["op_id"] or locked["phase"] != "COMMITTED":
+                raise env_ops.JournalError("The file exchange changed before recovery.")
+            detail = clean_committed(root, locked) or "The committed revision is intact."
+        return {"status": "success", "op_id": locked["op_id"], "phase": "COMMITTED", "detail": detail}
     def steps_for(locked):
         if locked["op_id"] != active["op_id"]:
             raise env_ops.JournalError("The file exchange changed before recovery.")
@@ -346,11 +413,14 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda: Non
     op_id = env_ops.new_op_id(env_ops.FILE_EXCHANGE_KIND)
     work = env_ops.journal_path(root).parent / op_id
     plain_absolute(work.parent)
+    created = False
 
     def prepare():
+        nonlocal created
         recheck()
         plain_absolute(work)
         work.mkdir()
+        created = True
         paths = [item.path for item in changes]
         parents = _layout(root, [*paths, record], work)
         if record.parent in parents:
@@ -377,12 +447,16 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda: Non
         _sync_dir(work)
         _sync_dir(work.parent)
         return {"files": files, "parents": [path.relative_to(root).as_posix() for path in parents],
+                "removed_parents": [path.relative_to(root).as_posix()
+                                    for path in _emptied_parents(root, changes, record)],
                 "record": {"path": record.relative_to(root).as_posix(), "before": _hash(before), "after": _hash(after)}}
 
     def apply(ctx):
         rows = [(item.path, item.before, work / f"in-{index}", item.after)
                 for index, item in enumerate(changes)]
         _swap(root, work, rows, [root / path for path in ctx.intent["parents"]])
+        for path in ctx.intent["removed_parents"]:
+            _remove_empty(root / path)
         for item in changes:
             if digest(item.path) != item.after:
                 raise ValueError(f"Exchange verification failed: {item.path}")
@@ -390,10 +464,14 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda: Non
         if before != after:
             _publication(record, work / "record-after" if after is not None else None, _hash(before))
 
-    try:
-        return env_ops.execute(root, env_ops.FILE_EXCHANGE_KIND, [env_ops.Step("exchange", apply, _restore)],
-                               paths={"work": work}, op_id=op_id, prepare_once=prepare, crash_after=crash_after)
-    finally:
+    def finalize():
+        if not created:
+            return
         active = env_ops.active_journal(root)
-        if work.is_dir() and (not active or active["op_id"] != op_id):
-            shutil.rmtree(work)
+        if not active or active["op_id"] != op_id:
+            shutil.rmtree(plain_absolute(work))
+            _sync_dir(work.parent)
+
+    return env_ops.execute(root, env_ops.FILE_EXCHANGE_KIND, [env_ops.Step("exchange", apply, _restore)],
+                           paths={"work": work}, op_id=op_id, prepare_once=prepare, finalize=finalize,
+                           crash_after=crash_after)

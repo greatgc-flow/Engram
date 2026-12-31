@@ -79,6 +79,15 @@ def install(live, index, *specs):
 @pytest.mark.timeout(150)
 def test_main_takeover_change_and_undo(installation, tmp_path, capsys):
     root, live, index = installation
+    wheel(index, "nested-demo", "1.0", payload={
+        "nested_demo/__init__.py": "value = 1\n",
+        "nested_demo/sub/resource.txt": "owned",
+        "shared_demo/owned.txt": "owned",
+    })
+    install(live, index, "nested-demo")
+    site = live / "Lib/site-packages"
+    shared = site / "shared_demo/unowned.txt"
+    shared.write_text("keep", encoding="utf-8")
     before = snapshot(live)
     plan = tmp_path / "takeover.json"
     assert preview(root, plan, "--takeover", "--direct", "filelock", "--index", index) == 0
@@ -90,14 +99,26 @@ def test_main_takeover_change_and_undo(installation, tmp_path, capsys):
     assert current["packages"]["known"]["artifact"]["file"] == "known-1.0-py3-none-any.whl"
     for name in ("missing", "different"):
         assert current["packages"][name]["artifact"]["unknown"] is True
-    site = live / "Lib/site-packages"
     spare_cache = site / "unowned.pyc"
     spare_cache.write_bytes(b"unowned bytecode")
     owned_cache = list((site / "__pycache__").glob("missing.*.pyc"))
     assert owned_cache
     remove = tmp_path / "remove.json"
-    assert preview(root, remove, "--remove", "missing", "--index", index) == 0
+    assert preview(root, remove, "--remove", "missing", "--remove", "nested-demo", "--index", index) == 0
     assert apply(root, remove) == 0
+    subprocess.run([str(provisioner.venv_python_exe(root)), "-I", "-B", "-c", """
+from importlib import metadata, util
+assert util.find_spec('nested_demo') is None
+for name in ('missing', 'nested-demo'):
+    try:
+        metadata.distribution(name)
+    except metadata.PackageNotFoundError:
+        continue
+    raise AssertionError(f'{name} is still discoverable')
+"""], check=True)
+    assert not (site / "nested_demo").exists()
+    assert not (site / "nested_demo-1.0.dist-info").exists()
+    assert shared.read_text("utf-8") == "keep"
     assert not (site / "missing.py").exists()
     assert all(not path.exists() for path in owned_cache)
     assert spare_cache.read_bytes() == b"unowned bytecode"
@@ -105,6 +126,8 @@ def test_main_takeover_change_and_undo(installation, tmp_path, capsys):
     assert preview(root, undo, "--undo") == 0
     assert "Added: missing 1.0" in capsys.readouterr().out
     assert apply(root, undo) == 0
+    assert (site / "nested_demo/sub/resource.txt").read_text("utf-8") == "owned"
+    assert (site / "nested_demo-1.0.dist-info/METADATA").is_file()
     after = snapshot(live)
     assert all(after[path][0] == checksum for path, (checksum, _) in before.items() if not path.endswith(".pyc"))
     assert spare_cache.read_bytes() == b"unowned bytecode"
@@ -329,5 +352,23 @@ def test_main_launcher_rehearsal(installation, tmp_path):
 
     wheel(index, "demo-hand", "1.0")
     timed("pip by hand", lambda: install(live, index, "demo-hand"))
-    _, output = review("hand", "--adopt")
+    line, output = review("hand", "--adopt")
     assert "demo-hand 1.0 (added by hand)" in output
+
+    journal_source = root / "core/env_ops.py"
+    code = journal_source.read_text("utf-8")
+    commit = '                append_record("PHASE", name="COMMITTED")\n'
+    assert code.count(commit) == 1
+    journal_source.write_text(code.replace(commit, commit +
+        "                if os.environ.get('ENGRAM_REHEARSAL_COMMIT_EXIT'):\n"
+        "                    os._exit(93)\n"), encoding="utf-8")
+    approved(line, expect=93, extra_env={"ENGRAM_REHEARSAL_COMMIT_EXIT": "1"})
+    journal = env_ops.latest_journal(root)
+    assert journal["phase"] == "COMMITTED"
+    work = Path(journal["paths"]["work"])
+    assert (work / "record-before").is_file()
+    committed = record.read_bytes()
+    before = snapshot(live)
+    assert "committed revision is intact" in command("repair", "--rollback").lower()
+    assert not work.exists()
+    assert record.read_bytes() == committed and snapshot(live) == before
