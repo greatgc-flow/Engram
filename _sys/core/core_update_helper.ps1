@@ -54,17 +54,31 @@ function Write-Journal {
         $journal.failure_phase = $FailurePhase
         $journal.failure_code = $FailureCode
     }
+    if ($InventoryReady) { $journal.original_hashes = $OriginalHashes }
+    if ($RollbackFailedPaths.Count) { $journal.rollback_failed_paths = $RollbackFailedPaths }
     $json = $journal | ConvertTo-Json
-    # A short-lived journal reader must not force a second file replacement.
+    # Publish the status and inventory together, including on an interrupted rerun.
+    $journalTemp = "$JournalPath.tmp"
     for ($attempt = 0; ; $attempt++) {
         try {
-            $json | Set-Content -LiteralPath $JournalPath -Encoding UTF8
+            $json | Set-Content -LiteralPath $journalTemp -Encoding UTF8
+            if (Test-Path -LiteralPath $JournalPath) {
+                [IO.File]::Replace($journalTemp, $JournalPath, [NullString]::Value)
+            } else {
+                [IO.File]::Move($journalTemp, $JournalPath)
+            }
             return
         } catch [System.IO.IOException] {
             if ($attempt -ge 2) { throw }
             Start-Sleep -Milliseconds 100
         }
     }
+}
+
+function Test-OriginalFile {
+    param([string]$Path, [string]$RelativePath)
+    return (Test-Path -LiteralPath $Path -PathType Leaf) -and
+        (Get-Sha256 $Path) -eq $OriginalHashes[$RelativePath]
 }
 
 function ConvertTo-CoreVersion {
@@ -108,8 +122,9 @@ function Assert-UnlinkedTarget {
 $CreatedFiles = @()
 $CreatedDirectories = @()
 $OriginalHashes = @{}
-$BackedUpFiles = @()
+$RollbackFailedPaths = @()
 $FailurePhase = $null
+$InventoryReady = $false
 
 # Recheck independently after the parent exits and before touching the live tree.
 try {
@@ -128,6 +143,31 @@ try {
         }
     }
 
+    $previousJournal = $null
+    if (Test-Path -LiteralPath $JournalPath -PathType Leaf) {
+        $previousJournal = Get-Content -LiteralPath $JournalPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+    $Resuming = $null -ne $previousJournal -and $null -ne $previousJournal.PSObject.Properties['original_hashes']
+    if ($Resuming) {
+        foreach ($entry in $previousJournal.original_hashes.PSObject.Properties) {
+            $OriginalHashes[$entry.Name] = $entry.Value
+        }
+        $CreatedFiles = @($previousJournal.created_files)
+        $CreatedDirectories = @($previousJournal.created_directories)
+        $InventoryReady = $true
+        $stagedPaths = @($StagedFiles | ForEach-Object { Get-TargetRelativePath $_.FullName })
+        $stagedDirectories = @($StagedItems | Where-Object PSIsContainer | ForEach-Object { Get-TargetRelativePath $_.FullName })
+        $inventoriedPaths = @($OriginalHashes.Keys) + $CreatedFiles
+        if ($inventoriedPaths.Count -ne $stagedPaths.Count -or
+            @($inventoriedPaths | Where-Object { $_ -notin $stagedPaths }).Count -or
+            @($CreatedDirectories | Where-Object { $_ -notin $stagedDirectories }).Count) {
+            throw 'Staged paths changed after the update inventory was recorded.'
+        }
+    } elseif ((Test-Path -LiteralPath $BackupDir) -and
+        (Get-ChildItem -LiteralPath $BackupDir -Force | Select-Object -First 1)) {
+        throw 'Update backups already exist without an original inventory.'
+    }
+
     $liveSys = Join-Path $TargetDir $SysDirName
     $state = Join-Path $liveSys 'data\state'
     $managed = (Test-Path -LiteralPath (Join-Path $state 'package-registry.json')) -or
@@ -135,7 +175,15 @@ try {
     $versioned = $null -ne $Plan.PSObject.Properties['target_version'] -or
                  $null -ne $Plan.PSObject.Properties['current_version']
     if ($managed -or $versioned) {
-        $current = Read-CoreVersion (Join-Path $liveSys 'core\version.json')
+        $versionRel = Join-Path $SysDirName 'core\version.json'
+        $versionPath = Join-Path $TargetDir $versionRel
+        if ($OriginalHashes.ContainsKey($versionRel) -and -not (Test-OriginalFile $versionPath $versionRel)) {
+            $versionPath = Join-Path $BackupDir $versionRel
+            if (-not (Test-OriginalFile $versionPath $versionRel)) {
+                throw 'The original core version metadata could not be verified.'
+            }
+        }
+        $current = Read-CoreVersion $versionPath
         $next = Read-CoreVersion (Join-Path $StagedDir '_sys\core\version.json')
         if ($null -eq $next -or ($managed -and $null -eq $current)) {
             throw 'Core version metadata is missing or unreadable.'
@@ -154,47 +202,65 @@ try {
     exit 1
 }
 
-Write-Journal "IN_PROGRESS"
-
 try {
     $Phase = 'backup'
+    if (-not $Resuming) {
+        $CreatedDirectories = @(
+            $StagedItems | Where-Object PSIsContainer | ForEach-Object {
+                $relative = Get-TargetRelativePath $_.FullName
+                if (-not (Test-Path -LiteralPath (Join-Path $TargetDir $relative))) {
+                    $relative
+                }
+            }
+        )
+        foreach ($File in $StagedFiles) {
+            $TargetRelPath = Get-TargetRelativePath $File.FullName
+            $TargetPath = Join-Path $TargetDir $TargetRelPath
+            if (Test-Path -LiteralPath $TargetPath -PathType Container) {
+                throw "Candidate file conflicts with directory: $TargetRelPath"
+            }
+            if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
+                $OriginalHashes[$TargetRelPath] = Get-Sha256 $TargetPath
+            } else {
+                $CreatedFiles += $TargetRelPath
+            }
+        }
+        $InventoryReady = $true
+    }
+
+    # Keep the original inventory before touching any backup or installed file.
+    $Phase = 'inventory_journal'
+    Write-Journal "IN_PROGRESS"
+    $Phase = 'backup'
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-    
-    $CreatedDirectories = @(
-        Get-ChildItem -LiteralPath $StagedDir -Recurse -Directory -Force | ForEach-Object {
-            $relative = Get-TargetRelativePath $_.FullName
-            if (-not (Test-Path -LiteralPath (Join-Path $TargetDir $relative))) {
-                $relative
-            }
-        }
-    )
-    foreach ($File in $StagedFiles) {
-        $TargetRelPath = Get-TargetRelativePath $File.FullName
+    foreach ($TargetRelPath in $OriginalHashes.Keys) {
+        if ($TargetRelPath -eq 'Engram.exe') { continue }
         $TargetPath = Join-Path $TargetDir $TargetRelPath
-        if (Test-Path -LiteralPath $TargetPath -PathType Container) {
-            throw "Candidate file conflicts with directory: $TargetRelPath"
+        $BackupFilePath = Join-Path $BackupDir $TargetRelPath
+        if (Test-OriginalFile $BackupFilePath $TargetRelPath) { continue }
+        if ($Resuming -and -not (Test-OriginalFile $TargetPath $TargetRelPath)) {
+            throw "Original unavailable for backup: $TargetRelPath"
         }
-        if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
-            $OriginalHashes[$TargetRelPath] = (Get-Sha256 $TargetPath)
-            if ($TargetRelPath -eq 'Engram.exe') { continue }
-            $BackupFilePath = Join-Path $BackupDir $TargetRelPath
-            $BackupFileDir = Split-Path $BackupFilePath
-            if (-not (Test-Path $BackupFileDir)) {
-                New-Item -ItemType Directory -Force -Path $BackupFileDir | Out-Null
-            }
-            Copy-Item -LiteralPath $TargetPath -Destination $BackupFilePath -Force
-            $BackedUpFiles += $TargetRelPath
-        } else {
-            $CreatedFiles += $TargetRelPath
+        $BackupFileDir = Split-Path $BackupFilePath
+        if (-not (Test-Path -LiteralPath $BackupFileDir)) {
+            New-Item -ItemType Directory -Force -Path $BackupFileDir | Out-Null
+        }
+        Copy-Item -LiteralPath $TargetPath -Destination $BackupFilePath -Force
+        if (-not (Test-OriginalFile $BackupFilePath $TargetRelPath)) {
+            throw "Backup verification failed: $TargetRelPath"
         }
     }
     
-    $Phase = 'inventory_journal'
-    Write-Journal "IN_PROGRESS"
     $Phase = 'launcher'
     if ($OriginalHashes.ContainsKey('Engram.exe')) {
-        Move-Item -LiteralPath (Join-Path $TargetDir 'Engram.exe') -Destination (Join-Path $BackupDir 'Engram.exe') -Force
-        $BackedUpFiles += 'Engram.exe'
+        $launcher = Join-Path $TargetDir 'Engram.exe'
+        $keptLauncher = Join-Path $BackupDir 'Engram.exe'
+        if (-not (Test-OriginalFile $keptLauncher 'Engram.exe')) {
+            if (-not (Test-OriginalFile $launcher 'Engram.exe')) {
+                throw 'Original unavailable for backup: Engram.exe'
+            }
+            Move-Item -LiteralPath $launcher -Destination $keptLauncher -Force
+        }
     }
     
     $Phase = 'replace'
@@ -233,46 +299,47 @@ try {
     } catch {
         Write-Warning 'Could not record rollback progress. Continuing restoration.'
     }
-    try {
-        # Before replacement, only backup copies were written. A failed launcher
-        # move leaves the original in place, so verify it without replaying copies.
-        $ReplacementStarted = $Phase -in @('replace', 'commit_journal')
-        if ($ReplacementStarted) {
-            foreach ($RelPath in $CreatedFiles) {
-                $CreatedPath = Join-Path $TargetDir $RelPath
-                if (Test-Path -LiteralPath $CreatedPath -PathType Leaf) {
-                    Remove-Item -LiteralPath $CreatedPath -Force
-                }
-            }
-            foreach ($RelPath in $BackedUpFiles) {
-                Copy-Item -LiteralPath (Join-Path $BackupDir $RelPath) -Destination (Join-Path $TargetDir $RelPath) -Force
-            }
-        }
-        foreach ($RelPath in $OriginalHashes.Keys) {
+    $restoreOrder = @($OriginalHashes.Keys | Sort-Object { $_ -ne 'Engram.exe' }, { $_ })
+    foreach ($RelPath in $restoreOrder) {
+        try {
             $Restored = Join-Path $TargetDir $RelPath
-            if (-not (Test-Path -LiteralPath $Restored -PathType Leaf) -or
-                (Get-Sha256 $Restored) -ne $OriginalHashes[$RelPath]) {
+            if (Test-OriginalFile $Restored $RelPath) { continue }
+            $kept = Join-Path $BackupDir $RelPath
+            if (-not (Test-OriginalFile $kept $RelPath)) {
+                throw "Original backup unavailable: $RelPath"
+            }
+            Copy-Item -LiteralPath $kept -Destination $Restored -Force
+            if (-not (Test-OriginalFile $Restored $RelPath)) {
                 throw "Rollback verification failed: $RelPath"
             }
+        } catch {
+            $RollbackFailedPaths += $RelPath
         }
-        foreach ($RelPath in $CreatedFiles) {
-            if (Test-Path -LiteralPath (Join-Path $TargetDir $RelPath)) {
+    }
+    foreach ($RelPath in $CreatedFiles) {
+        try {
+            $CreatedPath = Join-Path $TargetDir $RelPath
+            if (Test-Path -LiteralPath $CreatedPath -PathType Leaf) {
+                Remove-Item -LiteralPath $CreatedPath -Force
+            }
+            if (Test-Path -LiteralPath $CreatedPath) {
                 throw "Rollback left candidate file: $RelPath"
             }
+        } catch {
+            $RollbackFailedPaths += $RelPath
         }
-        if ($ReplacementStarted) {
-            foreach ($RelPath in ($CreatedDirectories | Sort-Object { ($_ -split '[\\/]').Count } -Descending)) {
-                $CreatedPath = Join-Path $TargetDir $RelPath
-                if ((Test-Path -LiteralPath $CreatedPath -PathType Container) -and
-                    -not (Get-ChildItem -LiteralPath $CreatedPath -Force | Select-Object -First 1)) {
-                    [System.IO.Directory]::Delete($CreatedPath, $false)
-                }
-            }
-        }
-        $Outcome = 'FAILED_ROLLED_BACK'
-    } catch {
-        $Outcome = 'FAILED_ROLLBACK_FAILED'
     }
+    foreach ($RelPath in ($CreatedDirectories | Sort-Object { ($_ -split '[\\/]').Count } -Descending)) {
+        try {
+            $CreatedPath = Join-Path $TargetDir $RelPath
+            if (Test-Path -LiteralPath $CreatedPath -PathType Container) {
+                [System.IO.Directory]::Delete($CreatedPath, $false)
+            }
+        } catch {
+            $RollbackFailedPaths += $RelPath
+        }
+    }
+    $Outcome = if ($RollbackFailedPaths.Count) { 'FAILED_ROLLBACK_FAILED' } else { 'FAILED_ROLLED_BACK' }
     Write-Journal $Outcome
     exit 1
 }

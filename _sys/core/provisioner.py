@@ -783,18 +783,25 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
     preserve_paths = cfg.get("preserve_paths") or []
     retained = []
     if preserve_paths:
-        retained = [stage / rel for stage in sorted(target_root.glob(f"{name}_v*_tmp"))
+        retained = [f"move {stage / rel} to {active_dir / rel}"
+                    for stage in sorted(target_root.glob(f"{name}_v*_tmp"))
                     for rel in preserve_paths if os.path.lexists(stage / rel)]
-    for ref in backups.scan(sys_dir).valid:
-        source = ref.meta.get("source_path")
-        if (ref.kind == "legacy-old" and ref.meta.get("op_id") == f"provision-{name}"
-                and ref.meta.get("state") == "pending" and isinstance(source, str)
-                and Path(source) == active_dir
-                and os.path.lexists(ref.path / backups.PAYLOAD)):
-            retained.append(ref.path / backups.PAYLOAD)
+        for ref in backups.scan(sys_dir).valid:
+            source = ref.meta.get("source_path")
+            if (ref.kind != "legacy-old" or ref.meta.get("op_id") != f"provision-{name}"
+                    or ref.meta.get("state") not in {"pending", "orphaned"}
+                    or not isinstance(source, str) or Path(source) != active_dir):
+                continue
+            payload = ref.path / backups.PAYLOAD
+            settings = [rel for rel in preserve_paths if os.path.lexists(payload / rel)]
+            if settings and not os.path.lexists(active_dir):
+                locations = ", ".join(str(payload / rel) for rel in settings)
+                retained.append(f"run `engram snapshots restore {ref.path.name} --apply` for {locations}")
+            else:
+                retained.extend(f"move {payload / rel} to {active_dir / rel}" for rel in settings)
     if retained:
-        locations = ", ".join(map(str, retained))
-        return {"status": "error", "detail": f"{name}: recover retained settings before retrying: {locations}"}
+        actions = "\n".join(retained)
+        return {"status": "error", "detail": f"{name}: recover retained settings before retrying.\n{actions}"}
 
     if active_dir.is_dir():
         try:

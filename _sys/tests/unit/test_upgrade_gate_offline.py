@@ -449,6 +449,122 @@ try {
     assert journal["status"] == "FAILED_ROLLED_BACK"
 
 
+@pytest.mark.parametrize("locked_file", ["first", "middle", "last"])
+@pytest.mark.parametrize("changed_before_lock", [False, True])
+def test_helper_continues_rollback_past_locked_core_file(tmp_path, locked_file, changed_before_lock):
+    target, staged = tmp_path / "installed", tmp_path / "staged"
+    files = ["Engram.exe", *(f"_sys/core/{position}.txt" for position in ("first", "middle", "last"))]
+    for root, content in ((target, "old"), (staged, "new")):
+        (root / "_sys/core").mkdir(parents=True)
+        for name in files:
+            (root / name).write_text(content)
+    locked_path = f"_sys/core/{locked_file}.txt"
+    wrapper = r"""
+param($Helper, $PlanPath, $LockedPath, $Changed)
+$plan = Get-Content $PlanPath | ConvertFrom-Json
+function Copy-Item {
+    param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
+    if ($Path -eq "$($plan.staged_dir)\*") {
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath (Join-Path $plan.staged_dir 'Engram.exe') -Destination $Destination
+        foreach ($position in 'first', 'middle', 'last') {
+            $rel = "_sys/core/$position.txt"
+            $to = Join-Path $Destination $rel
+            $from = Join-Path $plan.staged_dir $rel
+            if ($rel -eq $LockedPath) {
+                if ($Changed -eq 'True') { [IO.File]::Copy($from, $to, $true) }
+                $script:lock = [IO.File]::Open($to, 'Open', 'Read', 'Read')
+            }
+            [IO.File]::Copy($from, $to, $true)
+        }
+    } else {
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+    }
+}
+try {
+    & $Helper -PlanPath $PlanPath
+    exit $LASTEXITCODE
+} finally {
+    if ($script:lock) { $script:lock.Dispose() }
+}
+"""
+    run, journal, _ = _helper_fault_fixture(tmp_path, target, staged, wrapper)
+    result = run(locked_path, str(changed_before_lock))
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    state = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert state["failure_phase"] == "replace"
+    for name in files:
+        assert (target / name).read_text() == ("new" if name == locked_path and changed_before_lock else "old")
+    assert state["status"] == ("FAILED_ROLLBACK_FAILED" if changed_before_lock else "FAILED_ROLLED_BACK")
+    assert state.get("rollback_failed_paths", []) == ([locked_path.replace("/", "\\")] if changed_before_lock else [])
+
+
+def _helper_fault_fixture(tmp_path, target, staged, script, **plan_fields):
+    journal, plan, backup = (tmp_path / name for name in ("journal.json", "plan.json", "backup"))
+    plan.write_text(json.dumps(dict(target_dir=str(target), staged_dir=str(staged),
+                                    backup_dir=str(backup), journal_path=str(journal),
+                                    skip_process_wait=True, **plan_fields)), encoding="utf-8")
+    wrapper = tmp_path / "fault.ps1"
+    wrapper.write_text(script, encoding="utf-8")
+    helper = _SYS_DIR / "core/core_update_helper.ps1"
+
+    def run(*args):
+        return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                               "-File", str(wrapper), str(helper), str(plan), *args],
+                              capture_output=True, text=True, timeout=20)
+
+    return run, journal, backup
+
+
+@pytest.mark.parametrize("kill_when", ["after_move", "after_copy"])
+def test_helper_rerun_after_kill_keeps_originals_for_rollback(tmp_path, kill_when):
+    target, staged = tmp_path / "installed", tmp_path / "staged"
+    _setup_baseline_install(target, "3.13.2", b"OLD EXE", b"OLD APP")
+    _setup_baseline_install(staged, "3.13.3", b"NEW EXE", b"NEW APP")
+    (staged / "_sys/new-dir").mkdir()
+    (staged / "_sys/new-dir/new.txt").write_bytes(b"NEW FILE")
+    before = upgrade_harness.take_inventory(target)
+    wrapper = r"""
+param($Helper, $PlanPath, $Fault)
+$plan = Get-Content $PlanPath | ConvertFrom-Json
+function Copy-Item {
+    param($Path, $LiteralPath, $Destination, [switch]$Force, [switch]$Recurse)
+    if ($Fault -eq 'rollback' -and $Destination -like "$($plan.backup_dir)\*") {
+        throw 'attempted to rewrite an original'
+    }
+    if ($Path -eq "$($plan.staged_dir)\*" -and $Fault -eq 'after_move') {
+        [Diagnostics.Process]::GetCurrentProcess().Kill()
+    }
+    if ($LiteralPath) {
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+    } else {
+        Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse
+    }
+    if ($Path -eq "$($plan.staged_dir)\*") {
+        if ($Fault -eq 'after_copy') { [Diagnostics.Process]::GetCurrentProcess().Kill() }
+        if ($Fault -eq 'rollback') { throw 'force rollback after the resumed replacement' }
+    }
+}
+& $Helper -PlanPath $PlanPath
+exit $LASTEXITCODE
+"""
+    run, journal, backup = _helper_fault_fixture(tmp_path, target, staged, wrapper,
+                                                 current_version="3.13.2", target_version="3.13.3")
+    assert run(kill_when).returncode != 0
+    assert json.loads(journal.read_text(encoding="utf-8-sig"))["status"] == "IN_PROGRESS"
+    assert (target / "Engram.exe").exists() == (kill_when == "after_copy")
+    kept = upgrade_harness.take_inventory(backup)
+    assert (backup / "Engram.exe").read_bytes() == b"OLD EXE"
+    assert (backup / "_sys/core/app.py").read_bytes() == b"OLD APP"
+
+    result = run("rollback")
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    state = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert state["status"] == "FAILED_ROLLED_BACK"
+    assert state["failure_phase"] == "replace"
+    upgrade_harness.assert_inventory_identical(before, upgrade_harness.take_inventory(target))
+    upgrade_harness.assert_inventory_identical(kept, upgrade_harness.take_inventory(backup))
+
+
 @pytest.mark.parametrize("undo_fails", [False, True])
 @pytest.mark.parametrize("sys_name", ["_sys", "custom_sys"])
 def test_helper_verified_rollback_inventory(tmp_path, monkeypatch, undo_fails, sys_name):

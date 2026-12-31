@@ -160,8 +160,88 @@ def test_install_atomic_retry_reports_retained_settings(install_env, monkeypatch
     retry = pv._install_atomic("tool", cfg, manifest, target_root, sys_dir)
     assert retry["status"] != "success"
     assert str(remaining.parent if retained_in == "stage" else ref.path / backups.PAYLOAD) in retry["detail"]
+    if retained_in == "backup":
+        assert f"engram snapshots restore {ref.path.name} --apply" in retry["detail"]
+    else:
+        assert f"to {active / 'data'}" in retry["detail"]
     assert remaining.read_text() == "user settings"
     assert not manifest.exists()
+
+
+@pytest.mark.parametrize("has_settings", [False, True])
+@pytest.mark.parametrize("commit_error", [False, True])
+def test_install_atomic_retry_after_interrupted_commit(install_env, monkeypatch, has_settings, commit_error):
+    sys_dir, target_root, active, cfg = install_env
+    settings = active / "data" / "settings.txt"
+    if has_settings:
+        cfg["preserve_paths"] = ["data"]
+        settings.parent.mkdir()
+        settings.write_text("user settings")
+
+    def install():
+        return pv._install_atomic("tool", cfg, active / ".m.json", target_root, sys_dir, force=True)
+
+    def interrupt_commit(ref):
+        if commit_error:
+            raise OSError("commit locked")
+        raise SystemExit("stopped before commit")
+
+    with monkeypatch.context() as faults:
+        faults.setattr(backups, "commit", interrupt_commit)
+        if commit_error:
+            assert install()["detail"] == "commit locked"
+        else:
+            with pytest.raises(SystemExit, match="stopped before commit"):
+                install()
+    ref, = _registered(sys_dir, "legacy-old")
+    assert ref.meta["state"] == "pending"
+    assert (active / "bin.exe").read_text() == "new"
+    assert install()["status"] == "success"
+    if has_settings:
+        assert settings.read_text() == "user settings"
+
+
+@pytest.mark.parametrize("active_exists", [False, True])
+def test_install_atomic_names_orphaned_settings_recovery(install_env, active_exists):
+    sys_dir, target_root, active, cfg = install_env
+    cfg["preserve_paths"] = ["data"]
+    (active / "data").mkdir()
+    (active / "data" / "settings.txt").write_text("user settings")
+    ref = backups.create(sys_dir, "legacy-old", active, reason="interrupted", op_id="provision-tool", label="tool-old")
+    backups.mark_orphaned(ref)
+    if active_exists:
+        active.mkdir()
+
+    retry = pv._install_atomic("tool", cfg, active / ".m.json", target_root, sys_dir, force=True)
+    assert retry["status"] == "error"
+    assert str(ref.path / backups.PAYLOAD / "data") in retry["detail"]
+    if active_exists:
+        assert f"to {active / 'data'}" in retry["detail"]
+    else:
+        assert f"engram snapshots restore {ref.path.name} --apply" in retry["detail"]
+
+
+def test_install_atomic_without_settings_can_retry_after_backup_move(install_env, monkeypatch):
+    sys_dir, target_root, active, cfg = install_env
+    stage = target_root / "tool_v2.0.0_tmp"
+    rename = pv._safe_rename
+
+    def interrupt_swap(src, dst):
+        if src == stage:
+            raise SystemExit("stopped before swap")
+        return rename(src, dst)
+
+    with monkeypatch.context() as faults:
+        faults.setattr(pv, "_safe_rename", interrupt_swap)
+        with pytest.raises(SystemExit, match="stopped before swap"):
+            pv._install_atomic("tool", cfg, active / ".m.json", target_root, sys_dir)
+
+    assert not active.exists()
+    ref, = _registered(sys_dir, "legacy-old")
+    assert ref.meta["state"] == "pending"
+    retry = pv._install_atomic("tool", cfg, active / ".m.json", target_root, sys_dir)
+    assert retry["status"] == "success"
+    assert (active / "bin.exe").read_text() == "new"
 
 
 # ---- layout_migration -----------------------------------------------------------------------------------
