@@ -391,7 +391,8 @@ def test_core_retry_keeps_previous_bytes(tmp_path, mode):
         }
 
 
-def test_core_retry_after_interrupted_preparation_inventories_live_edit(tmp_path):
+@pytest.mark.parametrize("before_pointer", [False, True])
+def test_core_retry_after_interrupted_preparation_inventories_live_edit(tmp_path, before_pointer):
     target, staged = tmp_path / "installed", tmp_path / "staged"
     target.mkdir()
     staged.mkdir()
@@ -404,16 +405,26 @@ def test_core_retry_after_interrupted_preparation_inventories_live_edit(tmp_path
     helper = find_root(__file__) / "core/core_update_helper.ps1"
     wrapper = tmp_path / "interrupt.ps1"
     wrapper.write_text(r"""
-param($Helper, $PlanPath)
+param($Helper, $PlanPath, $BeforePointer)
+$plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
+function Set-Content {
+    param([Parameter(ValueFromPipeline=$true)]$Value, $LiteralPath, $Encoding)
+    process {
+        if ($BeforePointer -eq 'True' -and $LiteralPath -eq "$($plan.journal_path).tmp") { exit 72 }
+        Microsoft.PowerShell.Management\Set-Content @PSBoundParameters
+    }
+}
 function Copy-Item { exit 72 }
 & $Helper -PlanPath $PlanPath
 exit $LASTEXITCODE
 """, encoding="utf-8")
     powershell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
-    interrupted = subprocess.run([*powershell, str(wrapper), str(helper), str(plan)],
+    interrupted = subprocess.run([*powershell, str(wrapper), str(helper), str(plan), str(before_pointer)],
                                  capture_output=True, timeout=25)
     assert interrupted.returncode == 72, interrupted.stdout + interrupted.stderr
-    first = json.loads(journal.read_text(encoding="utf-8-sig"))
+    first_path, = tmp_path.glob("attempt-*/journal.json")
+    assert journal.exists() != before_pointer
+    first = json.loads(first_path.read_text(encoding="utf-8-sig"))
     (target / "app.txt").write_bytes(b"user edit")
     retry = subprocess.run([*powershell, str(helper), str(plan)], capture_output=True, timeout=25)
     assert retry.returncode == 0, retry.stdout + retry.stderr
@@ -421,6 +432,6 @@ exit $LASTEXITCODE
     assert first["status"] == "PREPARING"
     assert receipt["status"] == "COMPLETED"
     assert first["attempt"] != receipt["attempt"]
-    assert (tmp_path / first["attempt"] / "journal.json").is_file()
+    assert json.loads(first_path.read_text(encoding="utf-8-sig"))["status"] == "FAILED_ROLLED_BACK"
     assert (tmp_path / receipt["attempt"] / "backup/app.txt").read_bytes() == b"user edit"
     assert (target / "app.txt").read_bytes() == b"candidate"

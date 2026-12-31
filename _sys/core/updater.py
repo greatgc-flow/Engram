@@ -520,7 +520,11 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     
     want_core = only_set is None or bool(only_set & {"engram", "core"})
     if want_core:
-        version_file = layout_migration.core_update_version_file(_SYS_DIR)
+        try:
+            version_file = layout_migration.core_update_version_file(
+                _SYS_DIR, reconcile=not (args.check or args.dry_run))
+        except OSError as exc:
+            return {"status": "failed", "detail": f"Could not inspect the core update journal: {exc}", "exit_code": 1}
         try:
             from core.version import is_newer_release, load_version_info
             current_version_info = load_version_info(version_file)
@@ -1057,9 +1061,10 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             # Handoff
             print("  - Handing off to core_update_helper.ps1...")
             
-            helper_src = _SYS_DIR / "core" / "core_update_helper.ps1"
             helper_dest = stage / "core_update_helper.ps1"
-            shutil.copyfile(helper_src, helper_dest)
+            with layout_migration.core_update_guard(update_root):
+                helper_src = layout_migration.core_update_helper_file(_SYS_DIR, update_root)
+                shutil.copyfile(helper_src, helper_dest)
 
             plan_payload = {
                 "target_dir": str(_PORTABLE_ROOT),

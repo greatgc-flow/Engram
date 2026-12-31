@@ -751,7 +751,7 @@ def _retained_settings_error(name: str, cfg: dict, active_dir: Path, sys_dir: Pa
     for ref in backups.scan(sys_dir).valid:
         source = ref.meta.get("source_path")
         if (ref.kind != "legacy-old" or ref.meta.get("op_id") != f"provision-{name}"
-                or ref.meta.get("state") not in {"pending", "orphaned"}
+                or ref.meta.get("state") not in {"pending", "orphaned", "restored"}
                 or not isinstance(source, str) or Path(source) != active_dir):
             continue
         payload = ref.path / backups.PAYLOAD
@@ -759,6 +759,8 @@ def _retained_settings_error(name: str, cfg: dict, active_dir: Path, sys_dir: Pa
         if not settings:
             if ref.meta.get("pinned"):
                 backups.unpin(ref)
+        elif ref.meta.get("state") == "restored":
+            continue
         elif not os.path.lexists(active_dir):
             locations = ", ".join(str(payload / rel) for rel in settings)
             retained.append(f"run `engram snapshots restore {ref.path.name} --apply` for {locations}")

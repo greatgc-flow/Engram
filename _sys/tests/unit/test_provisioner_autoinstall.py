@@ -1358,7 +1358,7 @@ def test_install_atomic_swap_locked_defers_and_rolls_back(tmp_path, monkeypatch)
     assert "tool:test_tool" in deferred
 
 
-@pytest.mark.parametrize("fault", ["first_rename_locked", "backup_rename", "settings_rename", "swap_rename",
+@pytest.mark.parametrize("fault", ["first_rename_locked", "backup_rename", "guided_restore", "settings_rename", "swap_rename",
                                    "locked_return", "locked_settings"])
 def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypatch, fault):
     from core import backups
@@ -1383,7 +1383,7 @@ def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypat
         if fault == "locked_settings" and src.name == "npm-global":
             raise PermissionError("settings restore locked")
         rename(src, dst, *args, **kwargs)
-        if ((fault == "backup_rename" and dst.name == backups.PAYLOAD)
+        if ((fault in {"backup_rename", "guided_restore"} and dst.name == backups.PAYLOAD)
                 or (fault == "settings_rename" and src.name == "npm-global")
                 or (fault == "swap_rename" and src == stage)):
             raise SystemExit("interrupted after rename")
@@ -1407,6 +1407,11 @@ def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypat
     ref, = backups.scan(sys_dir).valid
     kept = ref.path / backups.PAYLOAD / settings.relative_to(active)
     assert settings.is_file() or kept.is_file()
+    if fault == "guided_restore":
+        blocked = pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)
+        assert f"engram snapshots restore {ref.path.name} --apply" in blocked["detail"]
+        backups.restore(ref)
+        assert not kept.exists()
     if kept.exists():
         assert ref.meta["pinned"]
         retry = pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)

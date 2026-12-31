@@ -1,9 +1,10 @@
 import json
 import logging
 import os
+import re
 import shutil
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -201,6 +202,7 @@ def merge_declarations_impl(defaults_dir: Path, live_dir: Path, base_state_dir: 
     return all_reports
 
 _CORE_UPDATE_ENDED = {"COMPLETED", "FAILED_ROLLED_BACK", "REFUSED_UNSAFE_PLAN"}
+_CORE_UPDATE_RECOVERY = {"IN_PROGRESS", "REPLACING", "ROLLBACK_IN_PROGRESS", "FAILED_ROLLBACK_FAILED"}
 
 
 def _core_update_journal(path: Path) -> dict:
@@ -227,22 +229,53 @@ def core_update_guard(temp_update_dir: Path):
         yield
 
 
-def core_update_version_file(sys_dir: Path) -> Path:
+def _current_core_update_attempt(pointer: Path, *, reconcile: bool = True) -> tuple[dict, Path]:
+    """Resolve the referenced attempt and refresh its compatibility pointer under the update lock."""
+    current = _core_update_journal(pointer)
+    name = current.get("attempt")
+    if isinstance(name, str) and re.fullmatch(r"attempt-[0-9a-f]{16}", name):
+        folder = pointer.parent / name
+        journal = _core_update_journal(folder / "journal.json")
+        if journal.get("attempt") == name:
+            if reconcile and journal != current:
+                _atomic_write_json(pointer, journal)
+            return journal, folder
+        return current, folder
+    return current, pointer.parent
+
+
+def core_update_version_file(sys_dir: Path, *, reconcile: bool = True) -> Path:
     """Use the original version when a partial replacement has already copied version.json."""
     relative = Path(sys_dir.name) / "core/version.json"
-    for pointer in sorted((sys_dir / "data/temp/core-update").glob("*/journal.json")):
-        current = _core_update_journal(pointer)
-        attempt = current.get("attempt")
-        if isinstance(attempt, str) and Path(attempt).name == attempt and attempt.startswith("attempt-"):
-            folder = pointer.parent / attempt
-            current = _core_update_journal(folder / "journal.json")
-        else:
-            folder = pointer.parent
-        if current.get("status") in {"IN_PROGRESS", "REPLACING", "ROLLBACK_IN_PROGRESS", "FAILED_ROLLBACK_FAILED"}:
-            original = folder / "backup" / relative
-            if original.is_file():
-                return original
+    update_root = sys_dir / "data/temp/core-update"
+    guard = core_update_guard(update_root) if reconcile and update_root.is_dir() else nullcontext()
+    original_version = None
+    with guard:
+        for pointer in sorted(update_root.glob("*/journal.json")):
+            current, folder = _current_core_update_attempt(pointer, reconcile=reconcile)
+            if current.get("status") in _CORE_UPDATE_RECOVERY:
+                original = folder / "backup" / relative
+                if original.is_file() and original_version is None:
+                    original_version = original
+    if original_version is not None:
+        return original_version
     return sys_dir / "core/version.json"
+
+
+def core_update_helper_file(sys_dir: Path, update_root: Path) -> Path:
+    """Choose the helper staged for the active attempt while holding the update lock."""
+    helper = sys_dir / "core/core_update_helper.ps1"
+    for pointer in sorted(update_root.glob("*/journal.json")):
+        current, folder = _current_core_update_attempt(pointer)
+        status = current.get("status")
+        if folder == pointer.parent:
+            continue
+        staged = folder.with_name(folder.name.replace("attempt-", "stage-", 1)) / helper.name
+        if status in _CORE_UPDATE_RECOVERY:
+            return staged
+        if status == "PREPARING":
+            helper = staged
+    return helper
 
 
 def _cleanup_core_update_staging(sys_dir: Path, temp_update_dir: Path) -> None:
@@ -260,14 +293,13 @@ def _cleanup_core_update_versions(sys_dir: Path, temp_update_dir: Path) -> None:
     }
     for version_dir in sorted(p for p in temp_update_dir.iterdir() if p.is_dir()):
         journal_path = version_dir / "journal.json"
-        current = _core_update_journal(journal_path)
+        current, _ = _current_core_update_attempt(journal_path)
         safe_to_remove = current.get("status") in _CORE_UPDATE_ENDED or (
             not journal_path.exists() and not (version_dir / "plan.json").exists())
         label = "core-" + "".join(c if (c.isalnum() or c in "._-") else "-" for c in version_dir.name)[:50]
         reason = f"files replaced by core update {version_dir.name}"
         for attempt in sorted(version_dir.glob("attempt-*")):
-            if (current.get("attempt") == attempt.name and current.get("status") not in _CORE_UPDATE_ENDED
-                    or _core_update_journal(attempt / "journal.json").get("status") not in _CORE_UPDATE_ENDED):
+            if _core_update_journal(attempt / "journal.json").get("status") not in _CORE_UPDATE_ENDED:
                 safe_to_remove = False
                 continue
             try:

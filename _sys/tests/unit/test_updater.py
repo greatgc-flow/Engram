@@ -607,8 +607,9 @@ def test_updater_core_channel_winget(monkeypatch, capsys, tmp_path):
     assert 'Engram core (managed by WinGet — run winget upgrade greatgc-flow.Engram)' in out
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path, interrupted):
+@pytest.mark.parametrize("interruption", [None, "replacing", "mid-copy", "undo-copy",
+                                         "end-update", "end-maintenance"])
+def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path, interruption):
     """Core update staging correctly passes sys_dir_name in plan.json for renamed installations."""
     import core.updater as updater
     import core.version_resolver as version_resolver
@@ -625,22 +626,89 @@ def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path, int
     monkeypatch.setattr(updater, '_SYS_DIR', renamed_sys)
     (renamed_sys / 'core').mkdir(parents=True)
     (renamed_sys / 'core' / 'version.json').write_text('{"version": "1.0.0"}')
-    (renamed_sys / 'core' / 'core_update_helper.ps1').write_text('# dummy ps1')
-    if interrupted:
-        attempt = version_dir / ("attempt-" + "a" * 16)
+    installed_helper = renamed_sys / 'core/core_update_helper.ps1'
+    installed_helper.write_text('# dummy ps1')
+    attempt = version_dir / ("attempt-" + "a" * 16)
+    previous_stage = version_dir / attempt.name.replace("attempt-", "stage-", 1)
+    previous_helper = previous_stage / installed_helper.name
+    pointer = version_dir / "journal.json"
+    if interruption == "replacing":
         original = attempt / "backup/my_runtime/core/version.json"
         original.parent.mkdir(parents=True)
         original.write_text('{"version": "1.0.0"}')
         (renamed_sys / "core/version.json").write_text('{"version": "2.0.0"}')
         pending = json.dumps({"status": "REPLACING", "attempt": attempt.name})
         (attempt / "journal.json").write_text(pending)
-        (version_dir / "journal.json").write_text(pending)
+        pointer.write_text(pending)
+        previous_stage.mkdir()
+        previous_helper.write_bytes(installed_helper.read_bytes())
+    elif interruption:
+        import os
+        if os.name != "nt":
+            pytest.skip("native Windows PowerShell interruption")
+        installed_helper.write_bytes((_SYS_DIR / "core" / installed_helper.name).read_bytes())
+        initial_helper = installed_helper.read_bytes()
+        previous_payload = previous_stage / "staged/_sys/core"
+        previous_payload.mkdir(parents=True)
+        (previous_payload / "version.json").write_text('{"version": "2.0.0"}')
+        candidate_helper = b"# updated helper"
+        (previous_payload / installed_helper.name).write_bytes(candidate_helper)
+        previous_helper.write_bytes(initial_helper)
+        previous_plan = previous_stage / "plan.json"
+        previous_plan.write_text(json.dumps({
+            "target_dir": str(special_root), "staged_dir": str(previous_stage / "staged"),
+            "journal_path": str(pointer), "skip_process_wait": True, "attempt": attempt.name,
+            "sys_dir_name": renamed_sys.name, "current_version": "1.0.0", "target_version": "2.0.0",
+        }))
+        wrapper = previous_stage / "interrupt.ps1"
+        wrapper.write_text(r"""
+param($Helper, $PlanPath, $Fault)
+$plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
+function Copy-Item {
+    param($LiteralPath, $Destination, [switch]$Force)
+    if (($Fault -eq 'mid-copy' -and $LiteralPath -eq (Join-Path $plan.staged_dir '_sys\core\core_update_helper.ps1')) -or
+        ($Fault -eq 'undo-copy' -and $LiteralPath -like '*\backup\*\core\core_update_helper.ps1')) {
+        [IO.File]::WriteAllText($Destination, '{')
+        [Diagnostics.Process]::GetCurrentProcess().Kill()
+    }
+    Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters
+}
+function Set-Content {
+    param([Parameter(ValueFromPipeline=$true)]$Value, $LiteralPath, $Encoding)
+    process {
+        if (($Value | ConvertFrom-Json).status -eq 'COMPLETED') {
+            if ($Fault -eq 'undo-copy') { throw 'force rollback after publication' }
+            if ($Fault -like 'end-*' -and $LiteralPath -eq "$($plan.journal_path).tmp") {
+                [Diagnostics.Process]::GetCurrentProcess().Kill()
+            }
+        }
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath $LiteralPath -Value $Value -Encoding $Encoding
+    }
+}
+& $Helper -PlanPath $PlanPath
+""")
+        powershell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+        killed = subprocess.run([*powershell, str(wrapper), str(previous_helper), str(previous_plan),
+                                 interruption], capture_output=True, timeout=25)
+        assert killed.returncode != 0, killed.stdout + killed.stderr
+        assert json.loads(pointer.read_text(encoding="utf-8-sig"))["status"] == (
+            "ROLLBACK_IN_PROGRESS" if interruption == "undo-copy" else "REPLACING")
+        if interruption == "mid-copy":
+            bytes_at_interruption = installed_helper.read_bytes()
+            # Also exercise a partial installed helper left by an older publisher.
+            installed_helper.write_bytes(b"{")
+        elif interruption == "undo-copy":
+            assert installed_helper.read_bytes() == candidate_helper
+        else:
+            assert json.loads((attempt / "journal.json").read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
 
     # Release zip has standard _sys internal naming per packaging convention
     prebuilt_zip = tmp_path / "release_v2.zip"
     with zipfile.ZipFile(prebuilt_zip, 'w') as zf:
         zf.writestr('_sys/core/version.json', '{"version": "2.0.0"}')
         zf.writestr('Engram.exe', 'dummy exe')
+        if interruption in {"mid-copy", "undo-copy"}:
+            zf.writestr('_sys/core/core_update_helper.ps1', candidate_helper)
 
     import hashlib
     h = hashlib.sha256()
@@ -669,26 +737,53 @@ def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path, int
     class DummyPopen:
         def __init__(self, args, **kwargs):
             popen_args.append((args, kwargs))
-    monkeypatch.setattr(subprocess, 'Popen', DummyPopen)
 
     import core.layout
     monkeypatch.setattr(core.layout, 'INSTALL_ROOT_ENTRIES', ['_sys', 'Engram.exe', 'my_runtime'])
 
-    res = updater.run({'args': []})
+    from core import backups, layout_migration
+    if interruption == "end-maintenance":
+        layout_migration._cleanup_core_update_staging(renamed_sys, version_dir.parent)
+        retained, = [ref for ref in backups.scan(renamed_sys).valid if ref.kind == "core-update"]
+        assert json.loads((retained.path / backups.PAYLOAD / "journal.json").read_text(
+            encoding="utf-8-sig"))["status"] == "COMPLETED"
+        assert not version_dir.exists()
+        return
+
+    with monkeypatch.context() as launch:
+        launch.setattr(subprocess, 'Popen', DummyPopen)
+        res = updater.run({'args': []})
     assert res['status'] == 'success'
+    if interruption == "end-update":
+        assert not popen_args
+        assert json.loads(pointer.read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
+        layout_migration._cleanup_core_update_staging(renamed_sys, version_dir.parent)
+        assert not version_dir.exists()
+        return
     assert len(popen_args) == 1
 
     # Verify plan.json contains the custom sys_dir_name
-    plan_file, = version_dir.glob("stage-*/plan.json")
+    argv = popen_args[0][0]
+    plan_file = Path(argv[argv.index("-PlanPath") + 1])
     assert plan_file.exists()
     plan_data = json.loads(plan_file.read_text(encoding="utf-8"))
     assert plan_data["sys_dir_name"] == "my_runtime"
     assert plan_data["target_dir"] == str(special_root)
     assert plan_data["current_version"] == "1.0.0"
-    if interrupted:
+    if interruption == "replacing":
         assert plan_data["attempt"] != attempt.name
         assert (attempt / "journal.json").read_text() == pending
         assert original.read_text() == '{"version": "1.0.0"}'
+    elif interruption in {"mid-copy", "undo-copy"}:
+        plan_data["skip_process_wait"] = True
+        plan_file.write_text(json.dumps(plan_data))
+        retry = subprocess.run(argv, capture_output=True, timeout=25)
+        assert retry.returncode == 0, retry.stdout + retry.stderr
+        if interruption == "mid-copy":
+            assert bytes_at_interruption == initial_helper
+        assert installed_helper.read_bytes() == candidate_helper
+        assert not list(installed_helper.parent.glob(".engram-update-*.tmp"))
+        assert json.loads(pointer.read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
 
 
 def test_updater_core_staging_renamed_sys_dir_protected_guard(monkeypatch, capsys, tmp_path):

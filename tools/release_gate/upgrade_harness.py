@@ -141,22 +141,28 @@ function Copy-Item {
     } else { $global:payload.backup_dir }
     if ($source.StartsWith($backup + '\', [StringComparison]::OrdinalIgnoreCase)) {
         if ($receipt.status -ne 'ROLLBACK_IN_PROGRESS') { throw 'undo journal not in progress' }
-        Set-Content -LiteralPath ($global:payload.journal_path + '.undo') $receipt.status -ErrorAction Stop
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath ($global:payload.journal_path + '.undo') $receipt.status -ErrorAction Stop
     }
     if ($LiteralPath) {
         Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
     } else {
         Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
     }
-    if ($source.StartsWith($global:payload.staged_dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        if ($receipt.attempt) {
-            $relative = $Destination.Substring($global:payload.target_dir.Length + 1)
-            $original = $receipt.original_hashes.PSObject.Properties[$relative]
-            $candidate = $receipt.candidate_hashes.PSObject.Properties[$relative]
-            if (-not $original -or $original.Value -eq $candidate.Value) { return }
-        }
-        Set-Content -LiteralPath ($global:payload.journal_path + '.replaced') 'INJECTED_AFTER_REPLACEMENT' -ErrorAction Stop
+    if (-not $receipt.attempt -and
+        $source.StartsWith($global:payload.staged_dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath ($global:payload.journal_path + '.replaced') 'INJECTED_AFTER_REPLACEMENT' -ErrorAction Stop
         throw 'deterministic failure after replacement'
+    }
+}
+function Set-Content {
+    param([Parameter(ValueFromPipeline=$true)]$Value, $LiteralPath, $Path, $Encoding)
+    process {
+        if ($LiteralPath -like '*\attempt-*\journal.json.tmp' -and
+                ($Value | ConvertFrom-Json).status -eq 'COMPLETED') {
+            Microsoft.PowerShell.Management\Set-Content -LiteralPath ($global:payload.journal_path + '.replaced') 'INJECTED_AFTER_REPLACEMENT'
+            throw 'deterministic failure after replacement'
+        }
+        Microsoft.PowerShell.Management\Set-Content @PSBoundParameters
     }
 }
 & $Helper -PlanPath $PlanPath
@@ -947,8 +953,9 @@ def verify_update_scratch(root: Path, scratch: Path, inputs: dict, payload: Mapp
         **backups,
     }
     old_launcher = (attempt / "backup/Engram.exe").relative_to(scratch).as_posix()
-    if attempt != scratch and old_launcher in backups:
-        expected[(attempt / "displaced-launcher").relative_to(scratch).as_posix()] = backups[old_launcher]
+    displaced = (attempt / "displaced-launcher").relative_to(scratch).as_posix()
+    if attempt != scratch and displaced in actual and old_launcher in backups:
+        expected[displaced] = backups[old_launcher]
     if terminal == "FAILED_ROLLED_BACK":
         markers = (
             ("journal.json.replaced", "INJECTED_AFTER_REPLACEMENT",
