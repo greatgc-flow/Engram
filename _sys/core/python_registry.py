@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import stat
+from collections import Counter
 from pathlib import Path
 
 from core import env_lock, env_manifest, env_ops, provisioner
@@ -80,7 +81,7 @@ def _table(doc, name):
     return table
 
 
-def _validate(root, doc, *, installation=None, plain=_plain, children=Path.iterdir):
+def _registry_tables(root, doc, installation, plain):
     _shape(doc, _FIELDS)
     _require(doc["schema_version"] == "1.0", "unsupported Python registry schema")
     _require(type(doc["revision"]) is int and doc["revision"] >= 1, "invalid registry revision")
@@ -96,47 +97,67 @@ def _validate(root, doc, *, installation=None, plain=_plain, children=Path.iterd
     _require(bindings.get(DEFAULT) == {"kind": "legacy", "executable_rel": legacy_exe},
              "missing or changed legacy binding")
     plain(root, legacy_exe)
+    return series, builds, envs, bindings
 
-    for key, build in builds.items():
-        _shape(build, _BUILD)
-        minor = build["series"]
-        _require(isinstance(minor, str) and _SERIES.fullmatch(minor) and minor in series,
-                 "build has no compatible series")
-        _require(isinstance(build["version"], str) and
-                 re.fullmatch(re.escape(minor) + r"\.(?:0|[1-9][0-9]*)", build["version"]),
-                 "build needs an exact stable patch")
-        _require((build["implementation"], build["abi"], build["arch"], build["flavor"], build["owner"])
-                 == ("cpython", "cp" + minor.replace(".", ""), "win_amd64", "full", "engram"),
-                 "unsupported CPython build identity")
-        _require(isinstance(build["sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", build["sha256"]),
-                 "invalid artifact SHA-256")
-        _identifier(build["provider"])
-        _identifier(build["artifact_ref"])
-        _require(build["state"] in ("ACTIVE", "RETAINED"), "unsupported build state")
-        expected = f"env/python-versions/{minor}/{key}/python.exe"
-        _require(build["executable_rel"] == expected, "invalid build executable path")
-        plain(root, expected)
+
+def _validate_build(root, key, build, series, plain):
+    _shape(build, _BUILD)
+    minor = build["series"]
+    _require(isinstance(minor, str) and _SERIES.fullmatch(minor) and minor in series,
+             "build has no compatible series")
+    _require(isinstance(build["version"], str) and
+             re.fullmatch(re.escape(minor) + r"\.(?:0|[1-9][0-9]*)", build["version"]),
+             "build needs an exact stable patch")
+    _require((build["implementation"], build["abi"], build["arch"], build["flavor"], build["owner"])
+             == ("cpython", "cp" + minor.replace(".", ""), "win_amd64", "full", "engram"),
+             "unsupported CPython build identity")
+    _require(isinstance(build["sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", build["sha256"]),
+             "invalid artifact SHA-256")
+    _identifier(build["provider"])
+    _identifier(build["artifact_ref"])
+    _require(build["state"] in ("ACTIVE", "RETAINED"), "unsupported build state")
+    expected = f"env/python-versions/{minor}/{key}/python.exe"
+    _require(build["executable_rel"] == expected, "invalid build executable path")
+    plain(root, expected)
+
+
+def _validate_environment(root, key, env, builds, plain, children):
+    _shape(env, "build_id root_rel lock_ref owner generation")
+    _require(_identifier(env["build_id"]) in builds, "unknown environment build")
+    owner = _identifier(env["owner"])
+    _identifier(env["lock_ref"])
+    _require(type(env["generation"]) is int and env["generation"] > 0, "invalid generation")
+    _require(env["root_rel"] in (f"env/python-envs/{owner}/{key}", f"AI/apps/{owner}/envs/{key}"),
+             "invalid managed environment path")
+    if env["root_rel"].startswith("AI/"):
+        _require(all(p.name == "AI" for p in children(root) if p.name.casefold() == "ai"),
+                 "legacy AI directory collision")
+    plain(root, env["root_rel"])
+
+
+def _validate(root, doc, *, installation=None, plain=_plain, children=Path.iterdir, reject=None, reject_series=None):
+    series, builds, envs, bindings = _registry_tables(root, doc, installation, plain)
+    valid_builds = _physical_rows(builds, lambda key, row: _validate_build(root, key, row, series, plain), reject)
+    active = Counter(build["series"] for build in valid_builds.values() if build["state"] == "ACTIVE")
+    valid_series = set()
     for minor, row in series.items():
-        _shape(row, "channel active_build policy")
-        active = builds.get(_identifier(row["active_build"]), {})
-        _require(row["channel"] == "stable" and row["policy"] == "compatible_patch"
-                 and active.get("series") == minor and active.get("state") == "ACTIVE",
-                 "invalid series selection")
-    for key, build in builds.items():
-        _require((series[build["series"]]["active_build"] == key) == (build["state"] == "ACTIVE"),
-                 "inconsistent active build")
-    for key, env in envs.items():
-        _shape(env, "build_id root_rel lock_ref owner generation")
-        _require(_identifier(env["build_id"]) in builds, "unknown environment build")
-        owner = _identifier(env["owner"])
-        _identifier(env["lock_ref"])
-        _require(type(env["generation"]) is int and env["generation"] > 0, "invalid generation")
-        _require(env["root_rel"] in (f"env/python-envs/{owner}/{key}", f"AI/apps/{owner}/envs/{key}"),
-                 "invalid managed environment path")
-        if env["root_rel"].startswith("AI/"):
-            _require(all(p.name == "AI" for p in children(root) if p.name.casefold() == "ai"),
-                     "legacy AI directory collision")
-        plain(root, env["root_rel"])
+        try:
+            _shape(row, "channel active_build policy")
+            selected = valid_builds.get(_identifier(row["active_build"]), {})
+            _require(row["channel"] == "stable" and row["policy"] == "compatible_patch"
+                     and selected.get("series") == minor and selected.get("state") == "ACTIVE",
+                     "invalid series selection")
+            _require(active[minor] == 1, "inconsistent active build")
+        except RegistryError:
+            if reject_series is None:
+                raise
+            reject_series(minor if _SERIES.fullmatch(minor) else None)
+        else:
+            valid_series.add(minor)
+    valid_envs = _physical_rows(envs, lambda key, row: _validate_environment(
+        root, key, row, builds, plain, children), reject)
+    if reject is not None:
+        return valid_builds, valid_envs, valid_series
     for key, binding in bindings.items():
         if key == DEFAULT:
             continue
@@ -146,6 +167,21 @@ def _validate(root, doc, *, installation=None, plain=_plain, children=Path.iterd
                  and binding["build_id"] == env["build_id"] and env["owner"] == key,
                  "unresolved consumer binding")
         _identifier(binding["constraint_ref"])
+    return valid_builds, valid_envs, valid_series
+
+
+def _physical_rows(rows, validate, reject):
+    accepted = {}
+    for key, row in rows.items():
+        try:
+            validate(key, row)
+        except (ValueError, OSError, TypeError, KeyError):
+            if reject is None:
+                raise
+            reject()
+        else:
+            accepted[key] = row
+    return accepted
 
 
 def _unique(pairs):
@@ -182,6 +218,16 @@ def _read(root):
 
 def registry_path(root: Path) -> Path:
     return _state_file(root)
+
+
+def physical_records(root, *, read, plain, children, reject, reject_series):
+    """Read owner-validated physical records without requiring the whole registry to be actionable."""
+    try:
+        raw = read(root, "data/state/" + FILENAME, _MAX_BYTES)
+    except FileNotFoundError:
+        return {}, {}, set()
+    return _validate(root, _parse(raw), installation=lambda path: _installation(path, read=read),
+                     plain=plain, children=children, reject=reject, reject_series=reject_series)
 
 
 def inventory(root: Path) -> dict:

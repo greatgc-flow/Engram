@@ -2,16 +2,22 @@
 
 import os
 import re
+import sys
 import tomllib
 from collections import Counter, defaultdict
+from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path, PurePosixPath
 from time import perf_counter
 from typing import NamedTuple
 
-from core import apps_catalog, apps_store, pack_installed, provisioner, python_registry
+from core import (
+    apps_catalog, apps_pip, apps_pip_runtime, apps_store, pack_installed, pack_update_catalog,
+    provisioner, python_install, python_registry,
+)
 from core.apps_inventory_scan import (
     MODELS, NODE_LOCKS, PACKAGE_DIRS, PYTHON, SERVICES, InventoryScan, join, parent, path_key, plain_absolute,
+    bounded_entries, bounded_metadata, metadata_json, owned_path,
 )
 
 MANAGERS = {
@@ -27,6 +33,7 @@ MANAGER_PROGRAMS = {
 }
 PACKAGE = re.compile(r"(?:@[\w.-]+/)?[\w][\w.+-]{0,149}", re.ASCII)
 VERSION = re.compile(r"[vV]?[0-9][0-9A-Za-z.+!_~-]{0,89}")
+NPM_VERSION = re.compile(r"[vV]?[0-9]+(?:\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 PIP_METADATA = {".dist-info": "metadata", ".egg-info": "pkg-info", ".egg": "EGG-INFO/pkg-info"}
 PIP_FALLBACK = re.compile(r"(.+?)-([0-9][0-9A-Za-z.+!_~-]*)\.(?:dist-info|egg-info|egg)$", re.I)
 INTERPRETERS = (("Scripts", "python.exe"), ("bin", "python"), ("bin", "python3"))
@@ -78,6 +85,360 @@ def pip_version(value):
     public = re.sub(r"(\d)(?:\.0)+(?=[a-z]|\.[a-z]|$)", r"\1", public)
     segments = re.split(r"[-_.]", local)
     return public + plus + ".".join(str(int(part)) if part.isdecimal() else part for part in segments)
+
+
+def receipt_record(path, name, kind, read):
+    data = provisioner.read_install_receipt(path, read=read)
+    return data, provisioner.install_receipt_status(data, name, kind=kind)
+
+
+def npm_identity(data, location):
+    name, version = token(PACKAGE, data.get("name")), token(VERSION, data.get("version"))
+    if not name or not token(NPM_VERSION, version):
+        return name, version, "malformed"
+    return name, version, "valid" if path_key(name) == path_key(location) else "conflicting"
+
+
+def pip_metadata(raw):
+    name, record = apps_pip._metadata(raw)
+    return token(PACKAGE, name), token(VERSION, record["version"])
+
+
+def pip_identity(leaf, name, version):
+    fallback = PIP_FALLBACK.fullmatch(leaf)
+    guess = token(PACKAGE, fallback[1] if fallback else leaf.split(".egg", 1)[0])
+    conflict = (name and guess and normalize_pip_name(name) != normalize_pip_name(guess)
+                or fallback and version and pip_version(version) != pip_version(fallback[2]))
+    identity = "conflicting" if conflict else "confirmed" if name and version else "inferred"
+    return name or guess, version or (fallback[2] if fallback else None), identity
+
+
+READ_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError)
+
+
+class Copy(NamedTuple):
+    owner: str
+    scope: str
+    id: str
+    kind: str
+    installed: str | None = None
+    reason: str | None = None
+    state: str | None = None
+    aliases: tuple[str, ...] = ()
+    lookup: tuple[str, str, str | None] | None = None
+    candidate: str | None = None
+
+
+def copy_version(copy, read, *, absent=False):
+    try:
+        return copy._replace(installed=read())
+    except FileNotFoundError:
+        return copy._replace(reason="not installed" if absent else "metadata-missing")
+    except READ_ERRORS as error:
+        return copy._replace(reason="unreadable" if isinstance(error, OSError) else "malformed")
+
+
+def npm_copies(root, emit):
+    prefix = provisioner.npm_global_dir(root)
+    npm = Copy("bundled-npm", "npm", "npm-root", "npm root", state="bundled", lookup=("npm", "npm", None))
+    bundled = prefix.parent / "node_modules/npm"
+    emit(copy_version(npm, lambda: npm_manifest(bundled, "npm"), absent=True))
+
+    def packages(folder, namespace=""):
+        for path in bounded_entries(folder):
+            name = namespace + path.name
+            if not namespace and re.fullmatch(r"@[a-z0-9_.-]{1,100}", name):
+                try:
+                    packages(path, name + "/")
+                except READ_ERRORS:
+                    emit(Copy("npm", "npm", "namespace", "inspection", reason="unreadable"))
+            elif name == name.lower() and token(PACKAGE, name):
+                emit(copy_version(Copy("npm", "npm", name, "npm package"), lambda: npm_manifest(path, name)))
+
+    try:
+        packages(prefix / "node_modules")
+    except FileNotFoundError:
+        pass
+
+
+def npm_manifest(path, name):
+    _, version, status = npm_identity(metadata_json(path / "package.json"), name)
+    if status != "valid" or version is None:
+        raise ValueError("Invalid npm package identity")
+    return version
+
+
+def pip_copies(prefix, scope, owner, state, emit, *, optional=False, pins=None):
+    runtime = Copy(owner, scope, "python", "pip environment", state=state)
+    folder = plain_absolute(prefix)
+    if optional and not folder.exists():
+        emit(runtime._replace(reason="not installed"))
+        return
+
+    def interpreter_version():
+        config = bounded_metadata(folder / "pyvenv.cfg", 32_000).decode("utf-8-sig")
+        version = apps_pip_runtime.venv_version(apps_pip_runtime.venv_settings(config.splitlines()))
+        require_file(apps_pip_runtime._env_python(folder))
+        if version is None or not token(VERSION, version[1]):
+            raise ValueError("Invalid interpreter version")
+        return version[1]
+
+    observed = copy_version(runtime, interpreter_version)
+    emit(observed)
+    if observed.installed is None:
+        return
+    site = apps_pip_runtime._site(folder, observed.installed)
+    try:
+        for path in bounded_entries(site):
+            layout = PIP_METADATA.get(path.suffix.lower())
+            if not layout and path.suffix.lower() != ".egg-link":
+                continue
+            guess, _, _ = pip_identity(path.name.removesuffix(".egg-link"), None, None)
+            package = Copy("pip-package:" + owner, scope, normalize_pip_name(guess) if guess else "distribution",
+                           "pip package", state=state)
+            if pins and package.id in pins:
+                package = package._replace(candidate=pins[package.id].partition("==")[2])
+            if layout:
+                emit(copy_version(package, lambda: distribution_version(path, layout)))
+            else:
+                emit(package._replace(reason="editable-marker"))
+    except READ_ERRORS:
+        emit(Copy(owner, scope, "site-packages", "inspection", reason="unreadable"))
+
+
+def normalize_pip_name(name):
+    return re.sub(r"[-_.]+", "-", name.casefold())
+
+
+def distribution_version(path, layout):
+    clean = plain_absolute(path)
+    if clean.is_dir():
+        # Directory markers use their canonical spelling on case-sensitive filesystems.
+        clean /= layout.upper()
+    elif path.suffix.lower() != ".egg-info":
+        raise ValueError("Distribution marker must be a directory")
+    name, version = pip_metadata(bounded_metadata(clean, 256_000))
+    _, _, identity = pip_identity(path.name, name, version)
+    if identity != "confirmed" or version is None:
+        raise ValueError("Invalid distribution identity")
+    return version
+
+
+def require_file(path):
+    if not plain_absolute(path).is_file():
+        raise FileNotFoundError(path)
+
+
+def catalogue_tools(root, emit, lookup):
+    for filename in ("runtimes.json", provisioner.TOOL_CATALOG_FILENAME):
+        shipped = metadata_json(root / "defaults" / filename)
+        try:
+            live = metadata_json(root / filename)
+        except FileNotFoundError:
+            live = shipped
+        except READ_ERRORS:
+            emit(Copy("catalogue", "shared", filename, "inspection", reason="malformed"))
+            live = shipped
+        if filename == "runtimes.json":
+            for section, kind in (("runtimes", "runtime"), ("tools", "tool")):
+                table = live.get(section)
+                if not isinstance(table, dict):
+                    emit(Copy("catalogue", "shared", section, "inspection", reason="malformed"))
+                    table = shipped[section]
+                for key, public in shipped[section].items():
+                    provisioned_copy(root, key, kind, table.get(key, public), public, emit, lookup)
+        else:
+            entries = live.get("tools")
+            by_id = {row.get("tool_id"): row for row in entries if isinstance(row, dict)
+                     and isinstance(row.get("tool_id"), str)} if isinstance(entries, list) else {}
+            for public in shipped["tools"]:
+                key = public["tool_id"]
+                provisioned_copy(root, key, "peer", by_id.get(key, public), public, emit, lookup)
+            invalid = (len(entries) - len(by_id)) if isinstance(entries, list) else 1
+            for _ in range(invalid):
+                emit(Copy("catalogue", "shared", filename, "inspection", reason="malformed"))
+
+
+def provisioned_copy(root, key, kind, config, public, emit, lookup):
+    key = apps_catalog.valid_id(key)
+    aliases = tuple(public.get("aliases", ()))
+    package = provisioner.npm_peer_package(public) if kind == "peer" else None
+    if package:
+        try:
+            installed_as = provisioner.npm_peer_package(config)
+            if installed_as is None or not token(PACKAGE, installed_as) or installed_as != installed_as.lower():
+                raise ValueError("Invalid npm peer")
+            owned_path(root, config["install"].get("install_subdir", f"tools/{key}"))
+        except READ_ERRORS:
+            emit(Copy("catalogue", "npm", key, "inspection", reason="malformed"))
+            installed_as = package
+        emit(Copy("npm", "npm", installed_as, "npm package", reason="not installed",
+                  aliases=(key, *aliases), lookup=("npm", package, None) if package == installed_as else None))
+        return
+    public_source = public["source"] if kind == "peer" else public
+    copy = Copy("provisioner", "shared", key, "catalogue", state="receipt", aliases=aliases,
+                lookup=lookup(public_source))
+    present = False
+
+    def version():
+        nonlocal present
+        install = config["install"] if kind == "peer" else config
+        parent_dir = "env" if kind == "runtime" else "tools"
+        folder = owned_path(root, install.get("install_subdir", f"{parent_dir}/{key}"))
+        folder.stat()
+        if not folder.is_dir():
+            raise ValueError("Invalid installation directory")
+        if kind == "runtime":
+            paths = provisioner.runtime_programs(root, key, config)
+            if not any(owned_path(root, path.relative_to(root)).is_file() for path in paths):
+                if owned_path(folder, ".install_manifest.json").exists() or any(
+                    owned_path(root, path.relative_to(root)).exists() for path in paths
+                ):
+                    raise ValueError("Missing runtime program")
+                raise FileNotFoundError
+            present = True
+        else:
+            present = True
+            binary = install.get("bin") or f"{key}.exe"
+            require_file(owned_path(folder, binary))
+            if not provisioner._required_paths_present(folder, install, locate=owned_path):
+                raise ValueError("Missing companion paths")
+        record, status = receipt_record(folder / ".install_manifest.json", key,
+                                        "runtime" if kind == "runtime" else "tool", metadata_json)
+        value = record.get("observed_version") or record["declared_version"]
+        value = value.removeprefix(key + "-") if isinstance(value, str) else None
+        if status != "valid" or not token(VERSION, value):
+            raise ValueError("Invalid installation receipt")
+        return value
+
+    observed = copy_version(copy, version)
+    emit(observed._replace(reason="not installed") if observed.reason == "metadata-missing" and not present else observed)
+
+
+def file_copies(root, emit):
+    catalogue = apps_catalog.shipped_apps(root, read=metadata_json)
+    known = apps_catalog.normalize(catalogue["records"])
+    try:
+        active = apps_store._state(root, read=metadata_json)
+    except FileNotFoundError:
+        active = {}
+    except READ_ERRORS:
+        emit(Copy("apps", "shared", "active.json", "inspection", reason="malformed"))
+        active = {}
+    editor = active.get(apps_store.EDITOR, {})
+    addons = editor.get("addons", {}) if isinstance(editor, dict) else {}
+    if not isinstance(addons, dict):
+        emit(Copy("apps", "shared", "addons", "inspection", reason="malformed"))
+        addons = {}
+    for item in catalogue["items"]:
+        key, owner = apps_catalog.valid_id(item["id"]), item["owner"]
+        if owner not in {"file", "addon", "handoff", "guide"}:
+            continue
+        host = apps_store.EDITOR if owner == "addon" else key
+        rows = addons if owner == "addon" else active
+        variants = known[key]
+        copy = Copy(owner, "shared", key, "catalogue", aliases=tuple(variants[0].get("aliases", ())),
+                    candidate=token(VERSION, variants[0].get("pin")))
+        if key not in rows:
+            emit(copy._replace(reason="not installed"))
+            continue
+        unresolved = False
+        def version():
+            nonlocal unresolved
+            record = rows[key]
+            folder = apps_store._directory(root, host, active[host], plain=owned_path)
+            require_file(apps_store._entry(folder, record))
+            pin = record.get("pin") if owner != "addon" else next(
+                (variant["pin"] for variant in variants if apps_store.digest(variant) == record["ref"]), None)
+            unresolved = owner == "addon" and pin is None
+            if not token(VERSION, pin):
+                raise ValueError("Unresolved app version")
+            return pin
+        observation = copy_version(copy, version)
+        if unresolved:
+            observation = observation._replace(reason="addon-ref-unresolved")
+        emit(observation)
+
+
+def pack_copies(root, emit):
+    plain_absolute(root)
+    catalog, _, _ = pack_update_catalog._read_shipped_catalog(root, now=datetime.now(UTC))
+    raw = pack_installed._registry_bytes(root)
+    owner, records = None, {}
+    if raw is not None:
+        owner = python_registry._installation(root, read=read_owned_bytes)
+        records = pack_installed._registry_entries(owner, raw, catalog, reject=lambda: emit(
+            Copy("pack", "shared", "package-registry.json", "inspection", reason="malformed")))
+    targets = catalog.candidates.keys() | {(key, row["profile"]) for key, row in records.items()}
+    counts = Counter(key for key, _ in targets)
+    for key, profile in sorted(targets):
+        scope = "shared" if counts[key] == 1 else profile
+        copy = Copy("pack", scope, key, "pack")
+        try:
+            if reference := catalog.candidates.get((key, profile)):
+                copy = copy._replace(candidate=pack_installed._release(root, reference).version)
+            row = records.get(key)
+            if row is None or row["profile"] != profile:
+                emit(copy._replace(reason="not installed"))
+                continue
+            pack_installed._verify_owner(root, owner, row)
+            if row["state"] != "INSTALLED":
+                emit(copy._replace(state=row["state"].lower(),
+                                   reason="not installed" if row["state"] == "DATA_RETAINED" else "pack-partial"))
+                continue
+            release = pack_installed._release(root, pack_installed._installed_reference(row, catalog))
+            folder = owned_path(root, row["slot_rel"] + "/app/generations/" + row["active_generation"])
+            complete = all(owned_path(folder, name).is_file() and owned_path(folder, name).stat().st_size == size
+                           for name, (size, _) in release.members.items())
+            emit(copy._replace(installed=release.version if complete else None, state="receipt",
+                               reason=None if complete else "program-missing"))
+        except READ_ERRORS:
+            emit(copy._replace(reason="unreadable"))
+
+
+def read_owned_bytes(root, relative, limit):
+    return bounded_metadata(owned_path(root, relative), limit)
+
+
+def python_copies(root, emit):
+    executable = root / "env/apps-python/python.exe"
+    if plain_absolute(executable).is_file() and executable.samefile(sys.executable):
+        emit(Copy("running-python", "apps", "python", "runtime", ".".join(map(str, sys.version_info[:3])), state="running"))
+    def reject():
+        emit(Copy("python-registry", "shared", python_registry.FILENAME, "inspection", reason="malformed"))
+
+    def reject_series(minor):
+        identity = "py" + minor.replace(".", "") if minor else python_registry.FILENAME
+        emit(Copy("python-registry", "shared", identity, "inspection", reason="invalid-series"))
+
+    try:
+        pins = {"py" + artifact.version.rsplit(".", 1)[0].replace(".", ""): artifact.version
+                for artifact in python_install.parse_offline_artifacts(
+                    bounded_metadata(root / "defaults/python-offline-artifacts.json", 256_000))
+                if re.fullmatch(r"3\.[0-9]+\.[0-9]+", artifact.version)}
+    except READ_ERRORS:
+        pins = {}
+        reject()
+    builds, environments, valid_series = python_registry.physical_records(
+        root, read=read_owned_bytes, plain=owned_path, children=bounded_entries, reject=reject,
+        reject_series=reject_series)
+    observed = set()
+    for key, build in builds.items():
+        minor = build["series"]
+        identity = "py" + minor.replace(".", "")
+        observed.add(identity)
+        state = build["state"].lower() if minor in valid_series else "unknown"
+        copy = Copy("python-registry", key, identity, "extra Python", state=state,
+                    aliases=(identity + "@shared",) if state == "active" else (), candidate=pins.get(identity))
+        def version():
+            require_file(owned_path(root, build["executable_rel"]))
+            return build["version"]
+        emit(copy_version(copy, version))
+    for identity in pins.keys() - observed:
+        emit(Copy("python-registry", "shared", identity, "extra Python",
+                  reason="not installed", candidate=pins[identity]))
+    for scope, env in environments.items():
+        pip_copies(owned_path(root, env["root_rel"]), scope, "python-registry", "active", emit)
 
 
 class Survey(InventoryScan):
@@ -159,11 +520,12 @@ class Survey(InventoryScan):
         key = path_key(folder)
         if key not in self.receipts:
             evidence = self.file(folder, ".install_manifest.json", expected=True)
-            data, status = self.record(evidence, "Provisioner receipt", lambda: provisioner.read_install_receipt(
-                self.base / evidence, read=lambda _: self.json_record(evidence)), optional=True)
-            if data is not None:
-                kind = "runtime" if parent(key) == path_key(self.env_dir) else "tool"
-                status = provisioner.install_receipt_status(data, Path(key).name, kind=kind)
+            kind = "runtime" if parent(key) == path_key(self.env_dir) else "tool"
+            result, status = self.record(evidence, "Provisioner receipt", lambda: receipt_record(
+                self.base / evidence, Path(key).name, kind, lambda _: self.json_record(evidence)), optional=True)
+            data = None
+            if result is not None:
+                data, status = result
                 if status == "valid":
                     self.claim(key, "provisioner", evidence)
                 else:
@@ -368,20 +730,7 @@ class Survey(InventoryScan):
             self.observe(records, site, "Venv package root")
 
     def pip_metadata(self, evidence):
-        values = {}
-        with self.metadata(evidence).open("rb") as stream:
-            remaining = 256_000
-            while remaining > 0:
-                line = stream.readline(min(remaining, 8192))
-                remaining -= len(line)
-                if not line.strip():
-                    break
-                name, _, value = line.partition(b":")
-                if name.lower() in {b"name", b"version"}:
-                    values[name.lower()] = value.strip().decode("utf-8", "replace")
-                if len(values) == 2:
-                    break
-        return token(PACKAGE, values.get(b"name")), token(VERSION, values.get(b"version"))
+        return pip_metadata(self.read_bytes(self.base, evidence, 256_000))
 
     def pip_packages(self, sites):
         for site, prefix in sites:
@@ -414,17 +763,9 @@ class Survey(InventoryScan):
                 status = "malformed"
                 self.limit(evidence, "Python package metadata malformed")
             self.records[path_key(prefix)].append(Observation(evidence, "Python package metadata", status))
-        leaf = path.rsplit("/", 1)[-1]
-        fallback = PIP_FALLBACK.fullmatch(leaf)
-        guessed_name = token(PACKAGE, fallback[1] if fallback else leaf.split(".egg", 1)[0])
-        guessed_version = fallback[2] if fallback else None
-        normalized = lambda value: re.sub(r"[-_.]+", "-", value.casefold())
-        conflict = bool(fallback and ((name and normalized(name) != normalized(fallback[1]))
-                                      or (version and pip_version(version) != pip_version(fallback[2]))))
-        identity, reason = ("conflicting", "Distribution metadata conflicts with the directory identity.") if conflict else (
-            ("confirmed", None) if name and version else
-            ("inferred", "Distribution metadata is incomplete. Filename or directory identity is a guess.")
-        )
+        name, version, identity = pip_identity(path.rsplit("/", 1)[-1], name, version)
+        reason = {"conflicting": "Distribution metadata conflicts with the directory identity.",
+                  "inferred": "Distribution metadata is incomplete. Filename or directory identity is a guess."}.get(identity)
         markers = [evidence or path]
         requested = self.file(path, "requested")
         if requested:
@@ -432,7 +773,7 @@ class Survey(InventoryScan):
         direct_url = self.file(path, "direct_url.json")
         if direct_url:
             markers.append(direct_url)
-        self.package(prefix, "pip", path, name or guessed_name, version or guessed_version, markers,
+        self.package(prefix, "pip", path, name, version, markers,
                      relationship="requested" if requested else "unknown", identity=identity, reason=reason)
 
     def node_environments(self):
@@ -507,12 +848,12 @@ class Survey(InventoryScan):
     def node_package(self, prefix, manager, path, location, top):
         manifest = self.file(path, "package.json", expected=True)
         data, status = self.record(manifest, "npm package manifest", lambda: self.json_record(manifest), optional=True)
-        name, version = token(PACKAGE, (data or {}).get("name")), token(VERSION, (data or {}).get("version"))
+        name, version, identity_status = npm_identity(data or {}, location)
         identity, reason = "confirmed", None
-        if not name or not version:
+        if identity_status == "malformed":
             status = "malformed" if status == "valid" else status
             identity, reason = "inferred", f"npm package manifest {status}. Path identity is a guess."
-        elif path_key(name) != path_key(location):
+        elif identity_status == "conflicting":
             status, identity = "conflicting", "conflicting"
             reason = "npm manifest and package location differ. Alias or conflicting identity needs review."
         shared = path_key(prefix) == path_key(self.npm_prefix)
@@ -527,7 +868,7 @@ class Survey(InventoryScan):
                                    optional=not claim, governs=shared and top and claim))
         if shared and top:
             if identity != "confirmed":
-                if not claim:
+                if not claim and reason:
                     reason += " Excluded from future takeover."
             elif tool:
                 data, status, receipt = self.install_receipt(self.folder(join(self.tools_dir, tool)))

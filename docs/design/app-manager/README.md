@@ -255,6 +255,8 @@ The preview and exported `feature_guidance` show requirements for explicitly sel
 
 For scripted changes, inspect the exported JSON and use `engram apps apply --plan pandoc.json --approve DIGEST`, replacing DIGEST with the reviewed SHA-256. Any change to inputs, host binding, root or registry requires a fresh preview. Query `engram apps path pandoc` and `engram apps check --add pandoc`. Preview `--update`, `--rollback` or `--remove` with `plan --add pandoc` and a new output filename. Update uses the selected **catalog pin**. Existing Engram tools continue to use their own update command.
 
+Use `engram apps check` to review installed versions and consumer policies. The available column reports the provider's version or a shipped candidate. `--offline` skips availability lookups and `--all` includes absent catalogue tools. Use `--json` for full consumer keys, policies and reason codes. Exit 4 identifies an incomplete inspection. For the declaration format, see the [apps command reference](../../cli_reference.md#engram-apps).
+
 | Route | Behavior in this branch |
 |---|---|
 | P, D | File-owned programs and data use a digest cache, per-generation files under `_sys/data/apps/programs`, and a journaled pointer in `_sys/data/state/apps/active.json`. Detach retains files. Changed program files and unknown extra files stop a switch for review. The Notepad++ policy below handles its settings and plugins. A hash match does not certify runtime portability. |

@@ -125,16 +125,16 @@ def _save(root, row):
     return key
 
 
-def _row(root, value):
+def _row(root, value, *, read=apps_catalog.read, resolve_seal=True):
     from core.apps_plan import digest
 
     if isinstance(value, dict):
         return value
-    row = apps_catalog.read(python_registry._plain(root, _object_path(value)))
+    row = read(python_registry._plain(root, _object_path(value)))
     if digest(row) != value:
         raise ValueError("A managed environment record changed. Inspect apps environment state.")
     sealed = row.get("runtime", row)
-    if isinstance(sealed.get("seal"), str):
+    if resolve_seal and isinstance(sealed.get("seal"), str):
         sealed["seal"] = _row(root, sealed["seal"])
     return row
 
@@ -348,8 +348,59 @@ def _retired(home, row):
     return any(home.glob(f"retired-{row['path']}-*"))
 
 
-def _selected(root, record, generation):
-    return _row(root, record["original"] if generation == "original" else record["generations"][generation])
+def _selected(root, record, generation, **options):
+    return _row(root, record["original"] if generation == "original" else record["generations"][generation], **options)
+
+
+def pip_copies(root, read, observe):
+    """Select the original and retained generations without verifying seals or launching them."""
+    from core.apps_inventory_scan import bounded_entries, plain_absolute
+
+    plain_absolute(root)
+    try:
+        index = apps_store._state(root, read=read, state_path=ENVIRONMENT_STATE)
+    except FileNotFoundError:
+        return
+    for scope, record in index.items():
+        try:
+            scope = apps_catalog.valid_id(scope)
+        except ValueError:
+            scope = None
+        if scope is None or not isinstance(record, dict) or not isinstance(record.get("generations"), dict):
+            observe(scope or "pip-environments", None, None, "malformed")
+            continue
+        numbers = list(record["generations"])
+        if "original" in record:
+            numbers.append("original")
+        active = record.get("active")
+        if active not in numbers:
+            observe(scope, None, None, "malformed")
+        retired = None
+        for number in numbers:
+            if not isinstance(number, str) or not re.fullmatch(r"original|[1-9][0-9]{0,8}", number):
+                observe(scope, None, None, "malformed")
+                continue
+            label = scope if number == active else f"{scope}~{number}"
+            try:
+                row = _selected(root, record, number, read=read, resolve_seal=False)
+                if number == "original":
+                    path = Path(row["path"])
+                    if ".." in path.parts or not path.is_relative_to(root.parent):
+                        raise ValueError("Original is outside the installation")
+                    plain_absolute(path)
+                else:
+                    path = generation_path(root, scope, row)
+                    if not plain_absolute(path).exists():
+                        if retired is None:
+                            home = _scope_home(root, scope)
+                            retired = {entry.name.removeprefix("retired-").rsplit("-", 1)[0]
+                                       for entry in bounded_entries(home) if entry.name.startswith("retired-")} if home.exists() else set()
+                        if path.name in retired:
+                            continue
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                observe(label, None, None, "unreadable")
+                continue
+            observe(label, path, "active" if number == active else "kept", None)
 
 
 def _verify_target(root, scope, state, generation, *, item=None, fast=False, added=None):

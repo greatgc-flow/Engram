@@ -99,6 +99,9 @@ call :print_help_file %_HELPVERB%
 exit /b 0
 :verb_help_done
 
+:: The apps parser classifies the check and gates selections against the journal.
+if /i "%SUBCMD%/%~2"=="apps/check" goto :forward_command
+
 :: --- Interrupted environment operation gate (design section 9) ---
 :: A non-terminal env-op journal means a Python/venv swap or relocation was interrupted. Only recovery,
 :: read-only and help verbs may run; everything else (including the first-run bootstrap path, i.e. plain

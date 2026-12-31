@@ -180,12 +180,14 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
 
     return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
 
-def _read_operation(sys_dir: Path | str) -> tuple[list[dict], Optional[dict]]:
+def _read_operation(sys_dir: Path | str, *, read=_read_journal_bytes, strict=False) -> tuple[list[dict], Optional[dict]]:
     path = journal_path(sys_dir)
-    data = _read_journal_bytes(path)
+    data = read(path)
     if data is None:
         return [], None
-    records, _ = _scan_journal(data)
+    records, end = _scan_journal(data)
+    if strict and data[end:].strip():
+        raise JournalUnreadable("Journal has a damaged record")
     try:
         journal = _parse_journal(records)
     except (KeyError, TypeError) as exc:
@@ -219,9 +221,12 @@ def latest_journal(sys_dir: Path | str) -> Optional[dict]:
     return _read_operation(sys_dir)[1]
 
 
-def journal_state(sys_dir: Path | str, *, written: Optional[dict] = None) -> tuple[str, dict | JournalUnreadable | None]:
+def journal_state(sys_dir: Path | str, *, written: Optional[dict] = None,
+                  read=None) -> tuple[str, dict | JournalUnreadable | None]:
     try:
-        journal = latest_journal(sys_dir) if written is None else written
+        journal = written
+        if journal is None:
+            journal = latest_journal(sys_dir) if read is None else _read_operation(sys_dir, read=read, strict=True)[1]
     except JournalUnreadable as error:
         return "pending", error
     if journal is None:

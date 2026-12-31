@@ -1011,9 +1011,9 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
         return {"status": "error", "detail": str(e)}
 
 
-def _required_paths_present(root: Path, cfg: dict) -> bool:
+def _required_paths_present(root: Path, cfg: dict, *, locate=Path.joinpath) -> bool:
     """Declared companion payload directories must exist alongside the binary."""
-    return all((root / rel).is_dir() for rel in cfg.get("required_paths", []))
+    return all(locate(root, rel).is_dir() for rel in cfg.get("required_paths", []))
 
 
 def _already_current(dest_dir: Path, manifest_path: Path, cfg: dict, declared_version, bin_name: str | None) -> bool:
@@ -1557,7 +1557,7 @@ _DEPLOY_DEFERRED_STATUSES = {
 }
 
 
-def _runtime_postcondition(sys_dir: Path, name: str, cfg: dict) -> bool:
+def runtime_programs(sys_dir: Path, name: str, cfg: dict) -> list[Path]:
     runtime_dir = sys_dir / "env" / name
     expected = {
         "python": [portable_python_exe(sys_dir)],
@@ -1569,7 +1569,11 @@ def _runtime_postcondition(sys_dir: Path, name: str, cfg: dict) -> bool:
     if expected is None:
         bin_name = cfg.get("bin")
         expected = [runtime_dir / bin_name] if bin_name else [runtime_dir / ".install_manifest.json"]
-    return any(path.exists() for path in expected)
+    return expected
+
+
+def _runtime_postcondition(sys_dir: Path, name: str, cfg: dict) -> bool:
+    return any(path.exists() for path in runtime_programs(sys_dir, name, cfg))
 
 
 def _tool_postcondition(sys_dir: Path, name: str, cfg: dict) -> bool:

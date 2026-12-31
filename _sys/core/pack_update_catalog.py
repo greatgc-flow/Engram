@@ -187,8 +187,7 @@ def canonical_catalog_bytes(doc):
     return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
-def verify_shipped_catalog(root, *, now):
-    """Read only the release references covered by shipped policy and signature."""
+def _read_shipped_catalog(root, *, now):
     base = "defaults/packages/"
     trust = _document(read_metadata(root, base + "update-trust.json", 65536),
                       _TRUST_FIELDS, "invalid core catalog trust policy", optional=("installed_manifests",))
@@ -212,8 +211,14 @@ def verify_shipped_catalog(root, *, now):
     for scope, release in (*historical.items(), *candidates.items()):
         publisher = approved.get(scope[:2], {}).get("publisher_key_id")
         _require(publisher == release["publisher_key_id"], "release publisher is not approved")
-    signature = read_metadata(root, base + "update-catalog.sig", 64)
+    return UpdateCatalog(sequence, approved, candidates, historical), trust, raw
+
+
+def verify_shipped_catalog(root, *, now):
+    """Read only the release references covered by shipped policy and signature."""
+    catalog, trust, raw = _read_shipped_catalog(root, now=now)
+    signature = read_metadata(root, "defaults/packages/update-catalog.sig", 64)
     executable = _verifier_folder(root, trust["verifier_dependencies"])
     verify_ed25519(executable, trust["verifier_sha256"], trust["public_key_pem"].encode("ascii"),
                    _DOMAIN + raw, signature)
-    return UpdateCatalog(sequence, approved, candidates, historical)
+    return catalog

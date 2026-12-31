@@ -8,14 +8,15 @@ BASELINE_PACKAGES = (
 )
 
 
-def runtime_pins(path=None):
+def runtime_pins(path=None, *, read=None):
     """Read the five direct fresh-install requirements; reject partial manifests."""
     import re
     from pathlib import Path
     path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / "defaults/requirements-runtime.txt"
     pins = {}
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
+        text = path.read_text(encoding="utf-8") if read is None else read(path)
+        for line in text.splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue

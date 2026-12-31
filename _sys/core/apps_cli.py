@@ -52,7 +52,8 @@ def _parser():
     mode = p.add_mutually_exclusive_group()
     for opt in ("update", "rollback", "remove"):
         mode.add_argument("--" + opt, action="store_true")
-    for opt in ("json", "details", "offline", "portable-only"):
+    p.add_argument("--offline", "--off", action="store_true")
+    for opt in ("json", "details", "portable-only", "all"):
         p.add_argument("--" + opt, action="store_true")
     for opt in (
         "category",
@@ -423,6 +424,9 @@ def _main(root, args):
     if args[:1] == ["environment"]:
         return apps_environment_cli.run(root, args[1:])
     a = parser.parse_args(args)
+    version_view = a.action == "check" and not (a.add or a.feature)
+    if a.all and not version_view:
+        parser.error("--all requires a check without a selection")
     if a.action == "inventory":
         from core.apps_inventory_scan import plain_absolute
 
@@ -462,6 +466,27 @@ def _main(root, args):
         parser.error("--lock requires check --add ID --from FILE")
     if a.exit_code is not None and a.action != "system-result":
         parser.error("--exit-code requires system-result")
+    if version_view:
+        if any(v for k, v in vars(a).items() if k not in {"action", "json", "offline", "all"}):
+            parser.error("Use check [--offline] [--all] [--json], or select --add ID or --feature NAME")
+        from core import apps_check
+
+        report = apps_check.inspect(root, offline=a.offline, show_all=a.all)
+        if a.json:
+            print(json.dumps(report))
+        else:
+            for line in apps_check.lines(report):
+                print(line.translate(INVENTORY_TEXT_CONTROLS))
+        return apps_check.INCOMPLETE if report["status"] == "incomplete" else 0
+    if a.action == "check":
+        state, journal = env_ops.journal_state(root)
+        if state == "pending":
+            if isinstance(journal, env_ops.JournalUnreadable):
+                print(journal, file=sys.stderr)
+            else:
+                print("An environment operation was interrupted. Use engram repair --resume or --rollback.",
+                      file=sys.stderr)
+            return 14
     if a.action in ("review-system", "system-result", "detach-system", "import-settings"):
         if a.action == "review-system" and not sys.stdin.isatty():
             parser.error("Use review-system in an interactive Windows terminal")
@@ -574,8 +599,6 @@ def _main(root, args):
     if a.dry_run:
         parser.error("--dry-run requires import")
     if a.action == "recover":
-        from core import env_ops
-
         if args not in (["recover", "resume"], ["recover", "rollback"]):
             parser.error("Use recover resume or recover rollback")
         active = env_ops.active_journal(root)

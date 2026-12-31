@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -41,6 +42,74 @@ def installed(tmp_path):
     env_manifest.write_manifest(root, {"schema_version": 1, "install_id": "fixture-install",
                                        "root": {"physical": str(tmp_path), "logical": str(tmp_path)}})
     return root
+
+
+def test_check_reports_invalid_series_without_claiming_build_is_active(installed):
+    from core import apps_check, python_registry as reg
+
+    shutil.copytree(Path(provisioner.__file__).parents[1] / "defaults", installed / "defaults")
+    doc = candidate()
+    doc["series"]["3.14"]["active_build"] = "missing"
+    path = reg.registry_path(installed)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    build = installed / doc["builds"]["build-a"]["executable_rel"]
+    build.parent.mkdir(parents=True)
+    build.touch()
+    with pytest.raises(reg.RegistryError, match="invalid series selection"):
+        reg.inventory(installed)
+    report = apps_check.inspect(installed, offline=True)
+    assert report["status"] == "incomplete"
+    assert any(row["id"] == "py314" and row["reason"] == "invalid-series" for row in report["rows"])
+    assert [(row["scope"], row["state"]) for row in report["rows"] if row["installed"] == "3.14.10"] == [
+        ("build-a", "unknown")]
+
+
+def test_check_keys_python_builds_by_id_when_a_retained_build_is_named_shared(installed):
+    from core import apps_check, python_registry as reg
+
+    shutil.copytree(Path(provisioner.__file__).parents[1] / "defaults", installed / "defaults")
+    doc = candidate()
+    initial = doc["builds"]["build-a"]
+    doc["builds"]["shared"] = {
+        **initial, "state": "RETAINED", "executable_rel": "env/python-versions/3.14/shared/python.exe",
+    }
+    reg.registry_path(installed).write_text(json.dumps(doc), encoding="utf-8")
+    for build in doc["builds"].values():
+        exe = installed / build["executable_rel"]
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+    report = apps_check.inspect(installed, offline=True)
+    assert {row["state"]: row["key"] for row in report["rows"] if row["installed"] == "3.14.10"} == {
+        "active": "python-registry:py314@build-a", "retained": "python-registry:py314@shared",
+    }
+
+
+def test_check_pins_a_readable_build_with_an_invalid_series_selection(installed):
+    from core import apps_check, python_registry as reg
+
+    shutil.copytree(Path(provisioner.__file__).parents[1] / "defaults", installed / "defaults")
+    doc = candidate()
+    doc["series"]["3.14"]["active_build"] = "missing"
+    build = doc["builds"].pop("build-a")
+    build["executable_rel"] = "env/python-versions/3.14/shared/python.exe"
+    doc["builds"]["shared"] = build
+    reg.registry_path(installed).write_text(json.dumps(doc), encoding="utf-8")
+    executable = installed / build["executable_rel"]
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    key = "python-registry:py314@shared"
+    policy = {"pin": "3.14.10"}
+    (installed / apps_check.CONSUMERS).write_text(json.dumps({"Example": {key: policy}}), encoding="utf-8")
+
+    for show_all in (False, True):
+        report = apps_check.inspect(installed, offline=True, show_all=show_all)
+        rows = [row for row in report["rows"] if row["id"] == "py314"]
+        assert {row["reason"] for row in rows} == {None, "invalid-series"}
+        assert all(row["key"] is None for row in rows if row["reason"])
+        [verified] = [row for row in rows if row["key"] == key]
+        assert (verified["installed"], verified["state"], verified["consumers"]) == (
+            "3.14.10", "unknown", {"Example": policy})
+        assert not any("match" in row for row in report["rows"])
 
 
 @pytest.mark.parametrize("base,venv,status", [(False, False, "ABSENT"), (False, True, "PARTIAL"),

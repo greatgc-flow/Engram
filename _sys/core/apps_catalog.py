@@ -223,11 +223,16 @@ def _extend(data, items, overlay):
                 }
 
 
-def load(root, overlay=None):
-    root = Path(root)
+def shipped_apps(root, *, read=read):
     data = read(root / "defaults/apps.json")
     if data["schema"] != 1 or data["platform"] != "windows-x64":
         raise ValueError("unsupported app catalog")
+    return data
+
+
+def load(root, overlay=None):
+    root = Path(root)
+    data = shipped_apps(root)
     data["overrides"] = {}
     records = normalize([*_host(root, data["overrides"]), *data.pop("records")])
     rows = data["items"]
