@@ -73,13 +73,21 @@ def _run(exe, arguments, *, label, embedded=False, private_errors=False):
     return result.stdout
 
 
+def venv_settings(lines):
+    return dict(line.strip().split(" = ", 1) for line in lines if " = " in line)
+
+
+def venv_version(settings):
+    return re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:\.final\.0)?",
+                        settings.get("version", settings.get("version_info", "")))
+
+
 def _cfg(folder):
     path = folder / "pyvenv.cfg"
     try:
         with path.open(encoding="utf-8") as stream:
-            settings = dict(line.strip().split(" = ", 1) for line in stream if " = " in line)
-        version_info = settings.get("version", settings.get("version_info", ""))
-        version = re.fullmatch(r"(\d+\.\d+\.\d+)(?:\.final\.0)?", version_info)
+            settings = venv_settings(stream)
+        version = venv_version(settings)
         home = Path(settings["home"])
         if version is None or not home.is_absolute() or not home.is_dir():
             raise ValueError

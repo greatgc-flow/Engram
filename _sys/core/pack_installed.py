@@ -82,7 +82,7 @@ def _registry(root, catalog, raw):
     return owner, _registry_entries(owner, raw, catalog)
 
 
-def _registry_entries(owner, raw, catalog=None):
+def _registry_entries(owner, raw, catalog=None, *, reject=None):
     doc = decode_metadata(raw)
     _require(type(doc) is dict and doc.keys() == _HEADER and doc["fixture_only"] is False
              and doc["schema_version"] == "1.0" and type(doc["revision"]) is int
@@ -91,34 +91,45 @@ def _registry_entries(owner, raw, catalog=None):
     _require(doc["installation_id"] == owner, "foreign installation identity")
     indexed = {}
     for row in doc["entries"]:
-        _require(type(row) is dict and row.keys() == _ENTRY, "invalid registry entry")
-        package, profile = row["package_id"], row["profile"]
-        _require(_matches(_ID, package) and _matches(_ID, profile) and package not in indexed,
-                 "invalid or duplicate registry package")
-        _require(not _WINDOWS_DEVICE.fullmatch(package)
-                 and (catalog is None or (package, profile) in catalog.publishers),
-                 "unapproved installed package profile")
-        slot = _COMPAT_SLOTS.get(package, f"packages/{package}")
-        _require(row["slot_rel"] == slot and _matches(_SHA256, row["ownership_receipt_sha256"]),
-                 "invalid registry slot or owner digest")
-        state = row["state"]
-        active, previous, digest = (row[key] for key in
-                                    ("active_generation", "previous_generation", "release_manifest_sha256"))
-        bindings = row["runtime_binding_ids"]
-        _require(state in ("INSTALLED", "DATA_RETAINED", "PARTIAL")
-                 and (active is None or _generation(active)) and (previous is None or _generation(previous))
-                 and (active is None or active != previous)
-                 and (digest is None or _matches(_SHA256, digest))
-                 and type(bindings) is list and len(bindings) <= 64
-                 and all(_matches(_KEY_ID, item) for item in bindings)
-                 and len({item.casefold() for item in bindings}) == len(bindings),
-                 "invalid registry state or references")
-        _require(state != "INSTALLED" or (digest is not None and active == "gen-" + digest),
-                 "installed release does not match its active generation")
-        _require(state != "DATA_RETAINED" or (active is None and previous is None and digest is None and not bindings),
-                 "retained data has managed references")
+        try:
+            package = _registry_entry(row, catalog)
+            _require(package not in indexed, "duplicate registry package")
+        except ValueError:
+            if reject is None:
+                raise
+            reject()
+            continue
         indexed[package] = row
     return indexed
+
+
+def _registry_entry(row, catalog):
+    _require(type(row) is dict and row.keys() == _ENTRY, "invalid registry entry")
+    package, profile = row["package_id"], row["profile"]
+    _require(_matches(_ID, package) and _matches(_ID, profile), "invalid registry package")
+    _require(not _WINDOWS_DEVICE.fullmatch(package)
+             and (catalog is None or (package, profile) in catalog.publishers),
+             "unapproved installed package profile")
+    slot = _COMPAT_SLOTS.get(package, f"packages/{package}")
+    _require(row["slot_rel"] == slot and _matches(_SHA256, row["ownership_receipt_sha256"]),
+             "invalid registry slot or owner digest")
+    state = row["state"]
+    active, previous, digest = (row[key] for key in
+                                ("active_generation", "previous_generation", "release_manifest_sha256"))
+    bindings = row["runtime_binding_ids"]
+    _require(state in ("INSTALLED", "DATA_RETAINED", "PARTIAL")
+             and (active is None or _generation(active)) and (previous is None or _generation(previous))
+             and (active is None or active != previous)
+             and (digest is None or _matches(_SHA256, digest))
+             and type(bindings) is list and len(bindings) <= 64
+             and all(_matches(_KEY_ID, item) for item in bindings)
+             and len({item.casefold() for item in bindings}) == len(bindings),
+             "invalid registry state or references")
+    _require(state != "INSTALLED" or (digest is not None and active == "gen-" + digest),
+             "installed release does not match its active generation")
+    _require(state != "DATA_RETAINED" or (active is None and previous is None and digest is None and not bindings),
+             "retained data has managed references")
+    return package
 
 
 def _inventory(members):

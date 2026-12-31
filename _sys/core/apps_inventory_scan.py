@@ -65,6 +65,45 @@ def plain_absolute(path):
     return native(path)
 
 
+def owned_path(root, relative):
+    path = Path(relative)
+    if path.anchor or ":" in str(path) or any(part.rstrip(" .") != part for part in path.parts if part != "."):
+        raise ValueError("Expected an owner-relative path")
+    return plain_absolute(root / path)
+
+
+def bounded_metadata(path, limit):
+    path = plain_absolute(path)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Expected ordinary metadata file")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Metadata exceeds size limit")
+    return raw
+
+
+def metadata_json(path, limit=1_048_576):
+    value = apps_catalog.decode(bounded_metadata(path, limit).decode("utf-8-sig"))
+    pending = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if depth > 32:
+            raise ValueError("Metadata exceeds depth limit")
+        if isinstance(item, (dict, list)):
+            pending.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    if not isinstance(value, dict):
+        raise ValueError("Expected a metadata object")
+    return value
+
+
+def bounded_entries(path):
+    for index, child in enumerate(plain_absolute(path).iterdir()):
+        if index == 4096:
+            raise ValueError("Directory exceeds entry limit")
+        yield child
+
+
 def join(parent, name):
     return f"{parent}/{name}" if parent != "." else name
 

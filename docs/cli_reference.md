@@ -523,6 +523,7 @@ Usage: engram apps [--update]
        engram apps plan --feature NAME [--choose GROUP=ID]
        engram apps plan --add ID [--update | --rollback | --remove]
        engram apps apply --plan FILE --approve DIGEST
+       engram apps check [--offline] [--all] [--json]
        engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
        engram apps import --from DIR|KIT.json [--dry-run | --save-profile FILE]
                           [--include-plugins] [--json]
@@ -557,6 +558,24 @@ Description:
   means review is needed. Close both copies before comparing.
   Plan with --from compares the reviewed PortaKit jq transition only.
   Check with --from verifies a core or peer download without installing it.
+  Check shows installed tools, consumer targets and inspection errors.
+  --all includes uninstalled catalogue tools. --offline skips availability
+  lookups. --json includes the owner, exact ID, scope, state and reasons.
+  Receipt state identifies versions recorded by the installation owner.
+  Exit 0 means local inspection completed, including offline or absent tools.
+  Exit 4 means some evidence could not be read or verified. A pending journal
+  reports blocked changes. An unreadable journal also returns 4.
+  An optional _sys/data/state/tool-consumers.json records project policies.
+  A declaration can look like this.
+    {"Example project":{"npm:@openai/codex@npm":
+      {"pin":"2.4","tell_first":true,"hold":"release rehearsal"}}}
+  Use the OWNER:ID@SCOPE key shown in the table or the full key from --json.
+  For example, main:python@main selects the interpreter and
+  pip-package:main:python@main selects the pip package. The shorthand
+  ID@SCOPE or ALIAS@SCOPE works when unique, such as codex@npm. Unmatched or
+  ambiguous declarations confer no protection. Pin records an exact version,
+  tell_first requests notice, and hold explains why to defer a change.
+  Check with --add or --feature still previews the selected apps or features.
   For a saved profile, --choose GROUP prompts for a replacement in a TTY.
   Cache verifies original files for offline plans. Run starts a managed EXE
   in the caller directory. External receipts never authorize execution.
@@ -574,7 +593,8 @@ Options:
   --feature NAME     Feature requirements (repeat, default none).
   --choose GROUP[=ID]  Bind a provider (default prompt or pending).
   --category NAME    Filter list (default all).
-  --offline          Refuse online payloads (default online allowed).
+  --offline, --off   Refuse online access (default online allowed).
+  --all              Show absent tools in bare check (default off).
   --portable-only    Block system/conditional routes (default off).
   --overlay FILE     Local guide projection for preview (default none).
   --update           Preview a pin change (default install).
@@ -609,8 +629,8 @@ Exit codes:
   0  Complete or preview ready.
   1  Initialization declined or failed.
   2  Invalid usage or cancelled input.
-  3  Choice, manual action or incomplete check.
-  4  Blocked, invalid data or failed action.
+  3  Choice, manual action or selected check needs review.
+  4  Incomplete version view, blocked action, invalid data or failure.
   5  Stale approval.
   6  Offline cache miss in preview.
   9  Manual result pending, cancelled or unconfirmed.

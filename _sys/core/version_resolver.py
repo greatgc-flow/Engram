@@ -83,12 +83,14 @@ def _cache_get(cache: dict[str, Any], provider: str, discovery_id: str) -> dict[
 
 
 def _cache_put(
-    cache_path: Path,
+    cache_path: Path | None,
     cache: dict[str, Any],
     provider: str,
     discovery_id: str,
     values: dict[str, Any],
 ) -> None:
+    if cache_path is None:
+        return
     provider_cache = cache.setdefault(provider, {})
     if not isinstance(provider_cache, dict):
         provider_cache = {}
@@ -100,6 +102,13 @@ def _cache_put(
     current["last_checked_at"] = _now_utc()
     provider_cache[discovery_id] = current
     _save_cache(cache_path, cache)
+
+
+def _response_body(response, bounded):
+    raw = response.read(2_000_001) if bounded else response.read()
+    if bounded and len(raw) > 2_000_000:
+        raise OSError("Version response exceeds size limit")
+    return raw
 
 
 def _normalize_version(version: str) -> str:
@@ -277,7 +286,7 @@ def _github_from_http_result(
     body: str,
     cached: dict[str, Any],
     cache: dict[str, Any],
-    cache_path: Path,
+    cache_path: Path | None,
     asset_pattern: str | None = None,
 ) -> dict[str, Any]:
     provider = "github_releases"
@@ -422,10 +431,12 @@ def _resolve_github(
     asset_pattern: str | None = None,
     force_refresh: bool = False,
     ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+    *,
+    observe_timeout: float | None = None,
 ) -> dict[str, Any]:
-    cache_path = cache_path or _DEFAULT_CACHE
+    cache_path = (cache_path or _DEFAULT_CACHE) if observe_timeout is None else None
     provider = "github_releases"
-    cache = _load_cache(cache_path)
+    cache = _load_cache(cache_path) if cache_path else {}
     cached = _cache_get(cache, provider, discovery_id)
 
     if not force_refresh and _is_cache_fresh(cached, ttl_seconds):
@@ -443,7 +454,7 @@ def _resolve_github(
 
     etag = cached.get("etag")
 
-    gh_result = _gh_api_latest(discovery_id, str(etag) if etag else None)
+    gh_result = _gh_api_latest(discovery_id, str(etag) if etag else None) if observe_timeout is None else None
     if gh_result is not None:
         status_code, headers, body = gh_result
         return _github_from_http_result(
@@ -464,8 +475,8 @@ def _resolve_github(
     req = urllib.request.Request(url, headers=headers)
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
+        with urllib.request.urlopen(req, timeout=observe_timeout or 30) as resp:
+            body = _response_body(resp, observe_timeout is not None).decode("utf-8", errors="replace")
             return _github_from_http_result(
                 discovery_id=discovery_id,
                 status_code=int(resp.getcode()),
@@ -477,7 +488,7 @@ def _resolve_github(
                 asset_pattern=asset_pattern,
             )
     except urllib.error.HTTPError as exc:
-        body_bytes = exc.read() if hasattr(exc, "read") else b""
+        body_bytes = exc.read() if observe_timeout is None and hasattr(exc, "read") else b""
         body = body_bytes.decode("utf-8", errors="replace") if isinstance(body_bytes, bytes) else str(body_bytes)
         return _github_from_http_result(
             discovery_id=discovery_id,
@@ -499,7 +510,7 @@ def _resolve_github(
         )
 
 
-def _resolve_npm(package: str) -> dict[str, Any]:
+def _resolve_npm(package: str, *, timeout: float | None = None) -> dict[str, Any]:
     provider = "npm"
     encoded = urllib.parse.quote(package, safe="")
     req = urllib.request.Request(
@@ -507,7 +518,7 @@ def _resolve_npm(package: str) -> dict[str, Any]:
         headers={"User-Agent": "portable-dev-version-resolver"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout if timeout is not None else 30) as resp:
             if int(resp.getcode()) != 200:
                 return _result(
                     status="error",
@@ -516,7 +527,7 @@ def _resolve_npm(package: str) -> dict[str, Any]:
                     detail=f"npm returned HTTP {resp.getcode()}",
                     error_type="http_error",
                 )
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            data = json.loads(_response_body(resp, timeout is not None).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
         return _result(
             status="error",
@@ -584,14 +595,14 @@ def _sqlite_rows_from_html(html: str) -> list[list[str]]:
     return rows
 
 
-def _resolve_sqlite(discovery_id: str = "sqlite-tools-win-x64") -> dict[str, Any]:
+def _resolve_sqlite(discovery_id: str = "sqlite-tools-win-x64", *, timeout: float | None = None) -> dict[str, Any]:
     provider = "sqlite_org_page"
     req = urllib.request.Request(
         "https://www.sqlite.org/download.html",
         headers={"User-Agent": "portable-dev-version-resolver"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout if timeout is not None else 30) as resp:
             if int(resp.getcode()) != 200:
                 return _result(
                     status="error",
@@ -600,7 +611,7 @@ def _resolve_sqlite(discovery_id: str = "sqlite-tools-win-x64") -> dict[str, Any
                     detail=f"sqlite.org returned HTTP {resp.getcode()}",
                     error_type="http_error",
                 )
-            html = resp.read().decode("utf-8", errors="replace")
+            html = _response_body(resp, timeout is not None).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return _result(
             status="error",
@@ -709,6 +720,7 @@ def _python_source_catalog(entries: list[dict], today: date) -> dict:
 def _resolve_python(
     cache_path: Path | None = None, *, force_refresh: bool = False,
     ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     provider = "endoflife_python"
     cache = _load_cache(cache_path) if cache_path else {}
@@ -727,7 +739,7 @@ def _resolve_python(
         headers={"User-Agent": "portable-dev-version-resolver"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout if timeout is not None else 30) as resp:
             if int(resp.getcode()) != 200:
                 return _result(
                     status="error",
@@ -736,7 +748,7 @@ def _resolve_python(
                     detail=f"endoflife.date returned HTTP {resp.getcode()}",
                     error_type="http_error",
                 )
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            data = json.loads(_response_body(resp, timeout is not None).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
         return _result(
             status="error",
@@ -809,19 +821,19 @@ def _resolve_python(
     return result
 
 
-def _resolve_vscode(discovery_id: str, cache_path: Path | None = None) -> dict[str, Any]:
+def _resolve_vscode(discovery_id: str, cache_path: Path | None = None, *, timeout: float | None = None) -> dict[str, Any]:
     provider = "vscode_official"
     target = discovery_id or "win32-x64-archive"
     url = f"https://update.code.visualstudio.com/api/update/{target}/stable/latest"
     req = urllib.request.Request(url, headers={"User-Agent": "portable-dev-version-resolver"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout if timeout is not None else 30) as resp:
             code = int(resp.getcode())
             if code == 204:
                 return _result(status="ok", provider=provider, discovery_id=discovery_id, detail="already current")
             if code != 200:
                 return _result(status="error", provider=provider, discovery_id=discovery_id, detail=f"HTTP {code}", error_type="http_error")
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            data = json.loads(_response_body(resp, timeout is not None).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
         return _result(status="error", provider=provider, discovery_id=discovery_id, detail=f"HTTP {exc.code}", error_type="http_error")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -848,15 +860,17 @@ def _resolve_vscode(discovery_id: str, cache_path: Path | None = None) -> dict[s
     )
 
 
-def _resolve_nodejs_lts(discovery_id: str, cache_path: Path | None = None) -> dict[str, Any]:
+def _resolve_nodejs_lts(
+    discovery_id: str, cache_path: Path | None = None, *, observe_timeout: float | None = None,
+) -> dict[str, Any]:
     provider = "nodejs_lts"
     url = "https://nodejs.org/dist/index.json"
     req = urllib.request.Request(url, headers={"User-Agent": "portable-dev-version-resolver"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=observe_timeout or 30) as resp:
             if int(resp.getcode()) != 200:
                 return _result(status="error", provider=provider, discovery_id=discovery_id, detail=f"HTTP {resp.getcode()}", error_type="http_error")
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            data = json.loads(_response_body(resp, observe_timeout is not None).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
         return _result(status="error", provider=provider, discovery_id=discovery_id, detail=f"HTTP {exc.code}", error_type="http_error")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -877,6 +891,8 @@ def _resolve_nodejs_lts(discovery_id: str, cache_path: Path | None = None) -> di
     raw_ver = selected.get("version", "")
     latest_version = _normalize_version(raw_ver)
     dl_url = f"https://nodejs.org/dist/{raw_ver}/node-{raw_ver}-win-x64.zip"
+    if observe_timeout is not None:
+        return _result(status="ok", provider=provider, discovery_id=discovery_id, latest_version=latest_version)
 
     checksum_value = None
     try:
@@ -1231,7 +1247,15 @@ def resolve_latest(
     asset_pattern: str | None = None,
     force_refresh: bool = False,
     ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+    *,
+    observe_timeout: float | None = None,
 ) -> dict[str, Any]:
+    observe = {} if observe_timeout is None else {"observe_timeout": observe_timeout}
+    request = {} if observe_timeout is None else {"timeout": observe_timeout}
+    if observe_timeout is not None:
+        cache_path = None
+        if provider in {"engram_python_candidates", "engram_release"}:
+            return _result(status="manual", provider=provider, discovery_id=discovery_id)
     if provider in ("github_releases", "github_releases_exact"):
         result = _resolve_github(
             discovery_id,
@@ -1239,21 +1263,22 @@ def resolve_latest(
             asset_pattern=asset_pattern,
             force_refresh=force_refresh,
             ttl_seconds=ttl_seconds,
+            **observe,
         )
     elif provider == "vscode_official":
-        result = _resolve_vscode(discovery_id, cache_path)
+        result = _resolve_vscode(discovery_id, cache_path, **request)
     elif provider == "nodejs_lts":
-        result = _resolve_nodejs_lts(discovery_id, cache_path)
+        result = _resolve_nodejs_lts(discovery_id, cache_path, **observe)
     elif provider == "npm":
-        result = _resolve_npm(discovery_id)
+        result = _resolve_npm(discovery_id, **request)
     elif provider == "sqlite_org_page":
-        result = _resolve_sqlite(discovery_id)
+        result = _resolve_sqlite(discovery_id, **request)
     elif provider == "engram_python_candidates":
         result = resolve_python_candidates(cache_path, force_refresh=force_refresh, ttl_seconds=ttl_seconds,
                                            registry_root=_SYS_DIR)
         result = {**result, "provider": provider}
     elif provider == "endoflife_python":
-        result = _resolve_python(cache_path, force_refresh=force_refresh, ttl_seconds=ttl_seconds)
+        result = _resolve_python(cache_path, force_refresh=force_refresh, ttl_seconds=ttl_seconds, **request)
     elif provider == "engram_release":
         result = _resolve_engram_release(
             discovery_id,
