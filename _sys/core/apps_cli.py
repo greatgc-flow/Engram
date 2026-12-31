@@ -7,7 +7,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from core import apps_catalog, apps_plan, apps_store, cli_help
+from core import apps_catalog, apps_environment_cli, apps_plan, apps_store, cli_help
 
 
 def _parser():
@@ -275,8 +275,7 @@ def select(c, ask=input, *, choices=None, initial=(), managed=None):
                     chosen.symmetric_difference_update([key])
 
 
-def _path(v):
-    return Path(os.environ.get("ENGRAM_CALLER_CWD") or ".") / v
+_path = apps_environment_cli.caller_path
 
 
 def _print_plan(body):
@@ -332,6 +331,8 @@ def _run_program(root, args, parser):
 
     if len(args) < 2 or (len(args) > 2 and args[2] != "--"):
         parser.error("Use run ID [-- ARG ...]")
+    if ":" in args[1]:
+        return apps_environment_cli.launch(root, args[1], args[3:], _path("."))
     key = apps_catalog.valid_id(args[1])
     item = apps_catalog.load(root)["items"].get("7zip" if key == "7z" else key)
     if not item or item["owner"] != "file" or item["route"] not in ("P", "C"):
@@ -419,6 +420,8 @@ def _main(root, args):
     parser = _parser()
     if args[:1] == ["run"]:
         return _run_program(root, args, parser)
+    if args[:1] == ["environment"]:
+        return apps_environment_cli.run(root, args[1:])
     a = parser.parse_args(args)
     if a.action == "inventory":
         from core.apps_inventory_scan import plain_absolute
@@ -426,10 +429,10 @@ def _main(root, args):
         allowed = {"action", "inventory_roots", "write_report", "json", "details"}
         if any(value for key, value in vars(a).items() if key not in allowed):
             parser.error("Use inventory [--root DIR] [--json | --details] [--write-report FILE]")
-        report = apps_store.observe(root, inventory_roots=a.inventory_roots or [root.parent])
+        report = apps_store.observe(root, inventory_roots=[_path(path) for path in a.inventory_roots or [root.parent]])
         lines = _inventory_text_lines(report, details=a.details)
         if a.write_report:
-            path = plain_absolute(a.write_report)
+            path = plain_absolute(_path(a.write_report))
             with path.open("x", encoding="utf-8", newline="\n") as output:
                 if a.json:
                     json.dump(report, output, ensure_ascii=True, indent=2)
@@ -576,8 +579,8 @@ def _main(root, args):
         if args not in (["recover", "resume"], ["recover", "rollback"]):
             parser.error("Use recover resume or recover rollback")
         active = env_ops.active_journal(root)
-        if not active or active["kind"] != apps_store.KIND:
-            raise ValueError("No pending app file operation")
+        if not active or active["kind"] not in (apps_store.KIND, env_ops.ENVIRONMENT_KIND):
+            raise ValueError("No pending app operation")
 
         def steps(locked):
             if locked["op_id"] != active["op_id"]:
@@ -717,7 +720,8 @@ def _main(root, args):
             )
         ):
             parser.error("apply requires only --plan PATH and --approve DIGEST")
-        report = apps_store.apply(root, apps_catalog.read(_path(a.plan)), a.approve)
+        plan_path = _path(a.plan)
+        report = apps_store.apply(root, apps_catalog.read(plan_path), a.approve, plan_path=plan_path)
         print(json.dumps(report))
         return 0
     if a.plan or a.approve:
@@ -885,7 +889,7 @@ def run(ctx):
         zipfile.BadZipFile,
     ) as exc:
         print("Apps:", str(exc), file=sys.stderr)
-        if ctx["args"][:1] == ["run"]:
+        if ctx["args"][:1] == ["run"] and ":" not in (ctx["args"] + [""])[1]:
             print("Before using another installation, save new work separately and close both copies.",
                   file=sys.stderr)
         rc = getattr(exc, "exit_code", 4)

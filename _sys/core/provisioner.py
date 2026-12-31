@@ -1628,6 +1628,11 @@ def ensure_virtualenv_module(spec: str = "virtualenv") -> None:
     print("  [OK] virtualenv installed into the embedded Python")
 
 
+def virtualenv_command(executable: Path | str, destination: Path, *, seed: bool = True) -> list[str]:
+    options = [] if seed else ["--no-seed"]
+    return [str(executable), "-m", "virtualenv", *options, str(destination)]
+
+
 def deploy(ctx: dict) -> dict:
     """Install all runtimes, tools, and AI peer CLIs via ensure_runtime/
     ensure_tool/ensure_peer_cli - every entry in runtimes.json/tool-catalog.v1.json is
@@ -1710,7 +1715,7 @@ def deploy(ctx: dict) -> dict:
         if force or not venv_py.exists():
             try:
                 ensure_virtualenv_module(pins["virtualenv"] if fresh_venv else "virtualenv")
-                subprocess.run([sys.executable, "-m", "virtualenv", str(env_dir / "venv")], check=True)
+                subprocess.run(virtualenv_command(sys.executable, env_dir / "venv"), check=True)
                 print("  [OK] venv created")
             except (subprocess.CalledProcessError, OSError) as exc:
                 venv_creation_failed = True

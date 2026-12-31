@@ -262,3 +262,88 @@ def test_T078_registration_is_per_format(c, monkeypatch, capsys):
     assert "registered" in rows["word"]["reason"]
     assert rows["visio"]["operation"] == "block"
     assert rows["winmerge"]["operation"] != "block"
+
+from apps_pip_fixture import mutable_original, offline_pip, pip_source, preview as pip_preview
+from apps_pip_fixture import runtime_home, wheel as pip_wheel
+
+
+@pytest.mark.timeout(180)
+def test_unknown_pip_origin_resolves_with_editable_direct_set(offline_pip):
+    body = pip_preview(offline_pip)["body"]
+    assert body["status"] == "READY", body
+    assert body["target"]["direct"] == {"greeting": "greeting==1.0"}
+    assert sorted(body["target"]["packages"]) == ["greeting", "helper", "pip"]
+    assert any("origin" in line.lower() for line in body["notes"])
+
+
+@pytest.mark.parametrize("source", ["index", "direct", "transitive"])
+@pytest.mark.timeout(180)
+def test_pip_source_only_preview_names_package_without_running_backend(offline_pip, source):
+    from apps_pip_fixture import apply
+    root, _, index = offline_pip
+    apply(offline_pip)
+    marker = root / "backend-ran"
+    archive = index / "source_only-1.0.tar.gz"
+    import tarfile
+    import io
+    with tarfile.open(archive, "w:gz") as out:
+        data = f"from pathlib import Path; Path({str(marker)!r}).touch()".encode()
+        info = tarfile.TarInfo("source_only-1.0/setup.py")
+        info.size = len(data)
+        out.addfile(info, io.BytesIO(data))
+    request = "source-only"
+    if source == "direct":
+        request += " @ " + archive.as_uri()
+    elif source == "transitive":
+        pip_wheel(index, "parent-pkg", "1.0", ("source-only @ " + archive.as_uri(),))
+        request = "parent-pkg"
+    body = pip_preview(offline_pip, operation="add", requirements=[request])["body"]
+    assert body["status"] == "BLOCKED"
+    assert "source-only" in str(body["notes"])
+    assert not marker.exists()
+
+
+@pytest.mark.timeout(180)
+def test_takeover_names_exact_closure_mismatch_and_missing_runtime(mutable_original):
+    _, original, index = mutable_original
+    (index / "helper-1.0-py3-none-any.whl").rename(index / "withheld")
+    pip_wheel(index, "helper", "2.0")
+    body = pip_preview(mutable_original)["body"]
+    assert body["status"] == "BLOCKED"
+    assert "helper" in str(body["notes"])
+    config = original / "pyvenv.cfg"
+    config.write_text("home = " + str(original / "missing-runtime") + "\nversion = 3.13.0\n")
+    body = pip_preview(mutable_original)["body"]
+    assert body["status"] == "BLOCKED"
+    assert "runtime" in str(body["notes"]).lower()
+
+
+@pytest.mark.timeout(180)
+def test_private_preview_diagnostics_stay_local(offline_pip, capsys):
+    import json
+    from core import apps_cli
+    root, original, index = offline_pip
+    private = root.parent / "private-preview.json"
+    assert apps_cli._main(root, [
+        "environment", "preview", "sample", "--takeover", str(original),
+        "--runtime", runtime_home(original),
+        "--index", str(index), "--write-plan", str(private),
+    ]) == 0
+    assert json.loads(private.read_text("utf-8"))["body"]["target"]["original"]["path"] == str(original)
+    assert str(original) not in capsys.readouterr().out
+
+
+def test_embedded_pip_runtime_with_site_override_is_withheld(tmp_path, monkeypatch):
+    from core import apps_pip_runtime
+
+    home = tmp_path / "embedded"
+    home.mkdir()
+    (home / "python313._pth").write_text("python313.zip\nimport site\n", encoding="utf-8")
+    original = tmp_path / "venv"
+    original.mkdir()
+    (original / "pyvenv.cfg").write_text(
+        f"home = {home}\nversion = 3.13.1\ninclude-system-site-packages = false\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(apps_pip_runtime, "_run", lambda *a, **k: pytest.fail("The embedded runtime started."))
+    with pytest.raises(ValueError, match=r"\._pth configuration"):
+        apps_pip_runtime.select_retained_runtime(tmp_path, original, home, tmp_path / "stage")

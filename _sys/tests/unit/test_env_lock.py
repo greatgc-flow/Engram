@@ -45,6 +45,30 @@ def test_second_acquire_while_owner_alive_is_busy(sys_dir):
     assert json.loads(env_lock.lock_path(sys_dir).read_text(encoding="utf-8"))["op_id"] == "op-1"
 
 
+def test_waiting_acquire_retries_until_owner_releases(sys_dir, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    reached_lock = threading.Event()
+    create = env_lock._create_exclusive
+    with env_lock.guard(sys_dir, "first"):
+        with pytest.raises(env_lock.EnvLockBusy):
+            env_lock.acquire(sys_dir, "bounded", wait=0.03)
+
+    def observe(path, record):
+        created = create(path, record)
+        if not created:
+            reached_lock.set()
+        return created
+
+    monkeypatch.setattr(env_lock, "_create_exclusive", observe)
+    with ThreadPoolExecutor() as executor:
+        with env_lock.guard(sys_dir, "first"):
+            future = executor.submit(env_lock.acquire, sys_dir, "second", wait=2)
+            assert reached_lock.wait(1)
+        with future.result(timeout=3) as handle:
+            assert handle.op_id == "second"
+
+
 def test_stale_lock_dead_pid_is_broken(sys_dir):
     probe = _probe_factory({200: 222.0})  # pid 100 is dead
     env_lock.lock_path(sys_dir).write_text(

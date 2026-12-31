@@ -518,6 +518,16 @@ def check_env_lock(sys_dir: Path) -> dict:
                       f"the next mutating operation will break it safely"}
 
 
+def check_managed_pip(sys_dir: Path) -> list[dict]:
+    from core import apps_environment_ops
+
+    try:
+        return apps_environment_ops.managed_findings(sys_dir)
+    except (KeyError, OSError, TypeError, ValueError):
+        return [{"name": "managed_pip", "ok": False, "level": "warning",
+                 "detail": "The managed environment receipt could not be read. Inspect apps environment state."}]
+
+
 def check_elevation() -> dict:
     is_admin = False
     try:
@@ -569,6 +579,7 @@ def run(ctx: dict) -> dict[str, Any]:
         check_legacy_host_integration(base_dir, sys_dir),
         check_registration(base_dir, sys_dir),
         *check_venv(sys_dir),
+        *check_managed_pip(sys_dir),
         check_env_manifest(sys_dir),
         check_root_moved(base_dir, sys_dir),
         check_registry_stale(sys_dir),

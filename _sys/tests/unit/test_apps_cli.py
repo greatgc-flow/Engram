@@ -3,6 +3,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+from apps_pip_fixture import receipt as environment_receipt
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -659,3 +662,29 @@ def test_offline_pack_launcher_is_explicit_and_uses_only_pinned_cache(tmp_path, 
     assert invoke() == 0
     assert python_registry._installation(root) == identity
     assert not (root / "data/state/package-registry.json").exists()
+
+
+@pytest.mark.parametrize("mode", ["resume", "rollback"])
+@pytest.mark.parametrize("point", ["planned", "paths", "torn", "build", "published", "undone"])
+def test_apps_recover_environment_journal(tmp_path, capsys, monkeypatch, mode, point):
+    from core import apps_cli, env_ops
+    from apps_environment_recovery_cases import interrupted_environment
+
+    before, after = interrupted_environment(tmp_path, monkeypatch, point)
+    forward = mode == "resume" and point in ("build", "published")
+    expected_exit = 12 if mode == "resume" and point == "undone" else 0
+    assert apps_cli._main(tmp_path, ["recover", mode]) == expected_exit
+    assert ("COMMITTED" if forward else "ROLLED_BACK") in capsys.readouterr().out
+    assert environment_receipt(tmp_path) == (after if forward else before)
+    assert env_ops.active_journal(tmp_path) is None
+
+
+def test_apps_recover_keeps_legacy_file_journal(tmp_path):
+    from core import apps_cli, apps_store, env_ops
+    with pytest.raises(env_ops.SimulatedCrash):
+        env_ops.execute(
+            tmp_path, apps_store.KIND, apps_store._steps(tmp_path, False),
+            prepare_once=lambda: {"before": {}, "after": {}}, crash_after="apps-switch",
+        )
+    assert apps_cli._main(tmp_path, ["recover", "rollback"]) == 0
+    assert env_ops.active_journal(tmp_path) is None
