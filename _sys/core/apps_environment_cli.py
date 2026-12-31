@@ -17,28 +17,24 @@ def caller_path(value):
 
 
 def _command(*arguments):
-    # PowerShell accepts both plain arguments and single-quoted literal paths.
     if os.name == "nt":
         return " ".join(arg if arg and all(c.isalnum() or c in "-_./:\\" for c in arg)
-                        else "'" + arg.replace("'", "''") + "'" for arg in arguments)
+                        else '"' + arg + '"' for arg in arguments)
     return shlex.join(arguments)
 
 
-def _print_preview(body):
-    target = body.get("target", {})
-    changes = target.get("changes", {}) if body["operation"] != "rollback" else body.get("changes", {})
+def _print_review(review, target):
+    changes = review["changes"]
     print("Added", ", ".join(f"{name} {new}" for name, (old, new) in changes.items()
                              if old is None and new is not None) or "none", sep=": ")
     print("Updated", ", ".join(f"{name} {old} -> {new}"
                                for name, (old, new) in changes.items() if old and new) or "none", sep=": ")
-    print("Removed", ", ".join(f"{name} ({reason})" for name, reason in body.get(
-        "removed", target.get("removed", {})).items()) or "none", sep=": ")
+    print("Removed", ", ".join(f"{name} ({reason})" for name, reason in review["removed"].items()) or "none", sep=": ")
     print("Found by hand", ", ".join(
         f"{name} {old} -> {new}" if old else f"{name} {new} (added by hand)"
         for name, (old, new) in target.get("found_by_hand", {}).items()
     ) or "none", sep=": ")
-    print("Requested", ", ".join(body.get("direct", target.get("direct", {})).values()) or "none", sep=": ")
-    print("Notes", " ".join(body["notes"]) or "none", sep=": ")
+    print("Requested", ", ".join(review["direct"].values()) or "none", sep=": ")
 
 
 def launch(root, binding, args, cwd):
@@ -64,9 +60,6 @@ def run(root, args):
     mode.add_argument("--update", action="append", metavar="REQUIREMENT")
     mode.add_argument("--rollback", metavar="GENERATION")
     mode.add_argument("--adopt", action="store_true", help="Review packages installed or updated with pip by hand.")
-    preview.add_argument("--index", metavar="WHEEL_DIRECTORY")
-    preview.add_argument("--index-url", "--extra-index-url", "--extra-index", help=argparse.SUPPRESS)
-    preview.add_argument("--wheel", action="append", default=[])
     preview.add_argument("--direct", action="append", metavar="INSTALLED_PACKAGE")
     preview.add_argument("--runtime", metavar="REVIEWED_PYTHON_HOME")
     preview.add_argument("--write-plan", required=True)
@@ -74,8 +67,13 @@ def run(root, args):
     listing.add_argument("scope")
     clean = commands.add_parser("clean-leftovers", description="Remove unreferenced generation, input and build folders.")
     clean.add_argument("scope")
-    rebuild = commands.add_parser("rebuild", description="Replay damaged embedded generations offline.")
+    rebuild = commands.add_parser("rebuild", description="Preview rebuilding damaged embedded generations.")
     rebuild.add_argument("scope")
+    rebuild.add_argument("--write-plan")
+    for planner in (preview, rebuild):
+        planner.add_argument("--index", metavar="WHEEL_DIRECTORY")
+        planner.add_argument("--index-url", "--extra-index-url", "--extra-index", help=argparse.SUPPRESS)
+        planner.add_argument("--wheel", action="append", default=[])
     discard = commands.add_parser("discard-preview", description="Delete one staging folder shown by list.")
     discard.add_argument("scope")
     discard.add_argument("folder")
@@ -91,16 +89,18 @@ def run(root, args):
     retire.add_argument("generation")
     retire.add_argument("--apply", action="store_true")
     selected = parser.parse_args(args)
-    if selected.action == "preview" and selected.index_url is not None:
+    if selected.action in ("preview", "rebuild") and selected.index_url is not None:
         preview.error("Custom, credentialed and extra indexes are blocked. Use the default HTTPS index or --index.")
     if selected.action == "list":
         print(json.dumps(apps_environment_ops.managed_inventory(root, selected.scope)))
         return 0
     if selected.action == "clean-leftovers":
-        print(json.dumps(apps_environment_ops.clean_leftovers(root, selected.scope)))
-        return 0
-    if selected.action == "rebuild":
-        print(json.dumps(apps_environment_ops.rebuild_environments(root, selected.scope)))
+        import sys
+
+        removed, kept = apps_environment_ops.clean_leftovers(root, selected.scope)
+        for folder, reason in kept.items():
+            print(f"Kept {folder}: {reason}", file=sys.stderr)
+        print(json.dumps(removed))
         return 0
     if selected.action == "discard-preview":
         apps_environment_ops.discard_preview(root, selected.scope, selected.folder)
@@ -113,21 +113,28 @@ def run(root, args):
         result = apps_environment_ops.retire_generation(root, selected.scope, selected.generation)
         print("Retired", result.name, "and kept its files.")
         return 0
-    if (selected.runtime or selected.direct) and not selected.takeover:
-        preview.error("--runtime and --direct require takeover")
-    if selected.rollback and (selected.index or selected.wheel):
-        preview.error("Rollback uses retained inputs. Omit --index and --wheel.")
-    operation = next(name for name in ("takeover", "add", "update", "adopt", "rollback") if getattr(selected, name))
+    if selected.action == "preview":
+        if (selected.runtime or selected.direct) and not selected.takeover:
+            preview.error("--runtime and --direct require takeover")
+        if selected.rollback and (selected.index or selected.wheel):
+            preview.error("Rollback uses retained inputs. Omit --index and --wheel.")
+        operation = next(name for name in ("takeover", "add", "update", "adopt", "rollback")
+                         if getattr(selected, name))
+    else:
+        operation = "rebuild"
     paths = {key: caller_path(value) if value is not None else None for key, value in (
-        ("original", selected.takeover), ("index", selected.index), ("runtime", selected.runtime),
+        ("original", getattr(selected, "takeover", None)), ("index", selected.index),
+        ("runtime", getattr(selected, "runtime", None)),
     )}
     envelope = apps_plan.resolve(None, {
         "kind": "apps-environment", "adapter": "pip", "scope": selected.scope, "operation": operation,
         **paths, "wheels": [caller_path(wheel) for wheel in selected.wheel],
-        "requirements": selected.add or selected.update or [],
-        "generation": selected.rollback, "direct": selected.direct,
+        "requirements": getattr(selected, "add", None) or getattr(selected, "update", None) or [],
+        "generation": getattr(selected, "rollback", None), "direct": getattr(selected, "direct", None),
     }, {"sys_dir": root})
-    output = apps_environment_ops.absolute_plain(caller_path(selected.write_plan))
+    output = apps_environment_ops.absolute_plain(caller_path(
+        selected.write_plan or apps_environment_ops.preview_filename(selected.scope),
+    ))
     body = envelope["body"]
     if body["status"] == "BLOCKED":
         apps_environment_ops.write_plan(output, body)
@@ -135,8 +142,13 @@ def run(root, args):
         print(apps_environment_ops.preview_advice(operation))
         return 3
     digest = apps_environment_ops.write_plan(output, body)
-    _print_preview(body)
-    if operation != "rollback":
+    if operation != "rebuild":
+        _print_review(body, body.get("target", {}))
+    for number, review in body.get("reviews", {}).items():
+        print(f"Generation {number}")
+        _print_review(review, body.get("targets", {}).get(number, {}))
+    print("Notes", " ".join(body["notes"]) or "none", sep=": ")
+    if operation not in ("rollback", "rebuild"):
         print("After applying, preview an offline return with",
               apps_environment_ops.preview_command(selected.scope, "--rollback", "1"))
     print("Review the plan and its evidence before applying.")

@@ -100,10 +100,12 @@ def _bindings(raw, package):
     return result
 
 
-def _installed(folder, version):
+def _installed(folder, version, *, verify_launchers=True):
     site = _site(folder, version)
     environments.absolute_plain(site)
-    if not site.is_dir() or not _env_python(folder).is_file():
+    if not verify_launchers and not site.exists():
+        return {}, {}, set(), {}
+    if not site.is_dir() or (verify_launchers and not _env_python(folder).is_file()):
         raise ValueError("Choose a complete Python virtual environment.")
     packages, bindings, requested, origins = {}, {}, set(), {}
     for info in sorted(site.iterdir()):
@@ -127,28 +129,24 @@ def _installed(folder, version):
         if origin.is_file():
             origins[name] = json.loads(origin.read_text("utf-8"))
     scripts = _env_python(folder).parent
-    for binding in bindings.values():
+    for binding in bindings.values() if verify_launchers else ():
         filename = binding["name"] + (".exe" if os.name == "nt" else "")
         if not (scripts / filename).is_file():
             raise ValueError(f"The entry point {binding['name']} is missing its launcher in {binding['package']}.")
     return packages, bindings, requested, origins
 
 
-def observe_generation(root, target, folder):
+def observe_generation(target, folder):
     from core.apps_plan import digest
-    from core.apps_pip_runtime import verify_build_runtime
 
-    verify_build_runtime(root, target, folder)
-    installed, bindings, requested, origins = _installed(folder, target["runtime"]["identity"]["version"])
+    installed, bindings, requested, origins = _installed(
+        folder, target["runtime"]["identity"]["version"], verify_launchers=False,
+    )
     # Only the archive hash is needed to match a direct install to a reviewed wheel.
     hashes = {name: origin.get("archive_info", {}).get("hashes", {}).get("sha256")
-              for name, origin in origins.items() if installed[name] != target["packages"].get(name)}
+              for name, origin in origins.items()}
     snapshot = digest([installed, bindings, sorted(requested), hashes])
-    return snapshot, installed, requested, hashes
-
-
-def installed_packages(folder, target):
-    return _installed(folder, target["runtime"]["identity"]["version"])[0]
+    return snapshot, installed, requested, hashes, bindings
 
 
 def package_for_file(root, target, relative):
@@ -278,7 +276,7 @@ def _pip(exe, manager, args, *, interpreter="", embedded=False, online=()):
 
 
 def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, rejected, *,
-                embedded=False, online=False, pip_site=None):
+                embedded=False, online=False, pip_site=None, dependencies=True):
     if not requested:
         return {}, {}, {}
     stage = wheelhouse.parent
@@ -294,6 +292,7 @@ def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, re
     try:
         _pip(exe, manager, [
             "install", "--dry-run", "--ignore-installed", "--report", report, "--only-binary=:all:",
+            *([] if dependencies else ["--no-deps"]),
             *index_options, "--find-links", wheelhouse, "-r", requirements, "-c", pins,
         ], embedded=embedded, online=(apps_pip_index.DEFAULT_URL, downloads, os.environ.get("PIP_CONFIG_FILE", ""),
                                      pip_site or "")
@@ -328,6 +327,7 @@ def resolve_pip(exe, manager, wheelhouse, requested, constraints, candidates, re
                 raise ValueError(f"{filename} differs from a reviewed local wheel.")
             if not dest.exists():
                 path.rename(dest)
+            candidates[filename] = row
         name = row["name"]
         if (name != _name(item["metadata"]["name"]) or row["version"] != item["metadata"]["version"]
                 or info.get("archive_info", {}).get("hashes", {}).get("sha256") != row["sha256"]):
@@ -392,12 +392,12 @@ def _preview(root, request, previous, notes, stage):
         requirements = list(direct.values())
     else:
         pip_site = request.get("pip_site")
-        runtime = previous["runtime"]
+        runtime = request["rebuild_runtime"] if operation == "rebuild" else previous["runtime"]
         packages = dict(previous["packages"])
         bindings, origins = {}, {}
         direct = dict(previous["direct"])
         if observed := request.get("observed"):
-            _, installed, manual_requested, manual_hashes = observed
+            _, installed, manual_requested, manual_hashes, _ = observed
             for name, row in installed.items():
                 old = packages.get(name)
                 if old is None or old["version"] != row["version"]:
@@ -412,7 +412,7 @@ def _preview(root, request, previous, notes, stage):
         requirements = request.get("requirements", [])
         if operation == "adopt" and not found:
             raise ValueError("No newly installed packages or versions were found. Preview rollback to undo file edits.")
-        if not requirements and operation != "adopt":
+        if not requirements and operation not in ("adopt", "rebuild"):
             raise ValueError(f"Name at least one package to {operation}.")
     changes = set()
     for requirement in requirements:
@@ -455,26 +455,50 @@ def _preview(root, request, previous, notes, stage):
             candidates[file] = {**row, **artifact, "name": name, "bindings": scripts}
     release = changes - found.keys() if operation == "update" else set()
 
-    def resolve(unpinned):
+    embedded = bool(runtime.get("embedded"))
+    online = request.get("index") is None
+    if online:
+        apps_pip_index.checked_environment()
+
+    for name, (_, version) in sorted(found.items()):
+        spec = f"{name}=={version}"
+        try:
+            try:
+                resolve_pip(exe, manager, wheelhouse, [spec], [], candidates, rejected,
+                            embedded=embedded, dependencies=False)
+            except ValueError:
+                if not online:
+                    raise
+                resolve_pip(exe, manager, wheelhouse, [spec], [], candidates, rejected,
+                            embedded=embedded, online=True, pip_site=pip_site, dependencies=False)
+        except ValueError as error:
+            raise ValueError(f"{spec} was installed by hand and has no usable wheel for the selected Python. "
+                             f"{error} Supply a reviewed wheel or run `pip uninstall {name}` in "
+                             "that environment and repeat the preview.") from error
+
+    def resolve(unpinned, *, use_index=online):
         pins = [f"{name}=={row['version']}" for name, row in sorted(packages.items()) if name not in unpinned]
         specs = sorted(set(direct.values()) | {name for name in packages if name not in direct})
         return resolve_pip(
             exe, manager, wheelhouse, specs, pins, candidates, rejected,
-            embedded=bool(runtime.get("embedded")), online=online, pip_site=pip_site,
+            embedded=embedded, online=use_index, pip_site=pip_site,
         )
 
-    online = request.get("index") is None
-    if online:
-        apps_pip_index.checked_environment()
     try:
-        resolved, scripts, artifacts = resolve(release)
+        if operation == "rebuild":
+            try:
+                resolved, scripts, artifacts = resolve(release, use_index=False)
+            except ValueError:
+                if not online:
+                    raise
+                resolved, scripts, artifacts = resolve(release)
+        else:
+            resolved, scripts, artifacts = resolve(release)
     except ValueError:
         reachable = _reachable(packages, release)
         if reachable == release:
             raise
         resolved, scripts, artifacts = resolve(reachable - _BOOTSTRAP - found.keys())
-    if missing := packages.keys() - resolved.keys():
-        raise ValueError("The proposed change omits installed packages: " + ", ".join(sorted(missing)))
     if operation == "takeover":
         differences = sorted(name for name in packages.keys() | resolved.keys()
                              if packages.get(name) != resolved.get(name))
@@ -486,19 +510,14 @@ def _preview(root, request, previous, notes, stage):
             checksum = archive_info.get("hashes", {}).get("sha256")
             if checksum != artifacts[name]["sha256"]:
                 raise ValueError(f"{name} has a local, Git or private source without matching approved wheel evidence.")
-    elif previous["bindings"].keys() - scripts.keys():
-        raise ValueError("The proposed change removes a required entry point. Review the package request.")
     for name in found.keys() & manual_hashes.keys():
-        if manual_hashes[name] != artifacts[name]["sha256"]:
+        if name in artifacts and manual_hashes[name] != artifacts[name]["sha256"]:
             raise ValueError(f"{name} has a direct install without matching reviewed wheel evidence.")
-    baseline = previous["packages"] if previous else {}
     return {
         "adapter": "pip", "direct": direct, "packages": resolved, "bindings": scripts, "artifacts": artifacts,
         "runtime": runtime, "staged_wheels": str(wheelhouse),
         "index": {"url": apps_pip_index.DEFAULT_URL} if online else {"wheel_directory": str(request["index"])},
-        "removed": {},
         "found_by_hand": found,
-        "changes": environments.package_changes(baseline, resolved),
         **({"original": original} if original else {}),
     }
 
@@ -514,6 +533,29 @@ def _checked_wheels(wheelhouse, target):
         wheel = python_registry._plain(wheelhouse, file)
         if apps_artifact.hashed(wheel) != artifact["sha256"]:
             raise ValueError(f"The approved wheel {file} changed. Create a fresh preview.")
+
+
+def retained_wheels(root, generations, versions):
+    for row in generations:
+        for name, artifact in row["artifacts"].items():
+            package = (name, row["packages"][name]["version"])
+            if package not in versions:
+                continue
+            try:
+                wheel = python_registry._plain(_inputs_path(root, row["inputs"]), "wheels/" + artifact["file"])
+                if apps_artifact.hashed(wheel) == artifact["sha256"]:
+                    yield package, wheel
+            except (OSError, ValueError):
+                continue
+
+
+def cleanup_packages(folder):
+    if os.name == "nt":
+        versions = [""]
+    else:
+        versions = [path.name.removeprefix("python") for path in (folder / "lib").glob("python*")]
+    return {(name, row["version"]) for version in versions
+            for name, row in _installed(folder, version, verify_launchers=False)[0].items()}
 
 
 # WIRING-EXEMPT: DYNAMIC_ENTRYPOINT reason="Registered by apps_environment_ops for the pip adapter."

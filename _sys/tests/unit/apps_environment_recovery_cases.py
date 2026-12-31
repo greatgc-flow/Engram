@@ -8,7 +8,7 @@ from core.apps_plan import digest
 
 def interrupted_environment(root, monkeypatch, point):
     before = {}
-    after = {"sample": {"active": "1", "original": {}, "generations": {"1": {}}}}
+    after = {"sample": {"active": "1", "original": {}, "generations": {"1": {"packages": {}}}}}
     root.mkdir(parents=True, exist_ok=True)
     if point in ("planned", "paths", "torn"):
         journal = env_ops.journal_path(root)
@@ -24,8 +24,10 @@ def interrupted_environment(root, monkeypatch, point):
 
     publish = apps_environment_ops.publish
     monkeypatch.setattr(apps_environment_ops, "_verify_target", lambda *args: None)
+    monkeypatch.setattr(apps_environment_ops, "_observe_selected", lambda *args: ("", {}, set(), {}, {}))
+    approval = apps_environment_ops._save(root, {"observations": {}})
 
-    def interrupted_build(ctx, _before):
+    def interrupted_build(ctx, _before, _body):
         ctx.checkpoint({"attempt": {"candidate": "reserved", "inputs": "reserved"}})
         raise env_ops.SimulatedCrash()
 
@@ -34,7 +36,7 @@ def interrupted_environment(root, monkeypatch, point):
         raise env_ops.SimulatedCrash()
 
     monkeypatch.setattr(apps_environment_ops, "_after_image",
-                        interrupted_build if point == "build" else lambda ctx, before: after)
+                        interrupted_build if point == "build" else lambda ctx, before, body: after)
     monkeypatch.setattr(apps_environment_ops, "publish", interrupted_switch)
     with pytest.raises(env_ops.SimulatedCrash):
         env_ops.execute(
@@ -42,12 +44,12 @@ def interrupted_environment(root, monkeypatch, point):
             prepare_once=lambda: {
                 "version": 2, "root_id": apps_store._root_id(root), "before": digest(before),
                 "previous": None, "replaced": None,
-                "plan": {"scope": "sample", "operation": "update", "adapter": "sample"},
+                "plan": {"scope": "sample", "operation": "update", "adapter": "sample", "approval": approval},
             },
         )
     if point == "undone":
         with pytest.raises(env_ops.SimulatedCrash):
             env_ops.rollback(root, lambda journal: apps_store.recovery_steps(root, journal))
-    monkeypatch.setattr(apps_environment_ops, "_after_image", lambda ctx, before: after)
+    monkeypatch.setattr(apps_environment_ops, "_after_image", lambda ctx, before, body: after)
     monkeypatch.setattr(apps_environment_ops, "publish", publish)
     return before, after

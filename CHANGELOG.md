@@ -9,7 +9,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 ### Added
 
 - `engram apps inventory` reports installed components, environment package counts, ownership evidence and coverage limits in text or JSON. It can scan multiple installations and save an explicitly requested local report.
-- `engram apps environment` previews wheel-only pip takeover and package changes, including manual installs and upgrades, from the default HTTPS index or reviewed local wheels. It shows the package changes and apply command, keeps approval evidence beside the plan, and resolves paths from the caller's folder. Base caches and user data stay outside runtime seals. Doctor gives one offline rebuild command per affected embedded environment, preserving the active selection. Leftover build folders can be listed and explicitly removed.
+- `engram apps environment` previews wheel-only pip takeover and package changes, including manual installs and upgrades, from the default HTTPS index or reviewed local wheels. It shows the package changes and apply command, keeps approval evidence beside the plan, and resolves paths from the caller's folder. Base caches and user data stay outside runtime seals. Doctor gives one rebuild preview command per affected embedded environment.
 
 ### Changed
 
@@ -17,6 +17,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 
 ### Fixed
 
+- Embedded environment rebuilds require approval, keep the active selection and carry forward hand-installed packages with usable wheels. Rollback previews match the packages removed on apply. Adoption lists removed entry points for approval, cleanup preserves the only retained copy of a package version in a leftover generation, and printed approvals accept paths with spaces in Command Prompt and PowerShell.
 - Managed Python environments stay usable after ordinary imports and local file additions. Package changes preserve previously installed packages and extras, and rollback can rebuild a damaged retained full runtime from its verified base. Environment listings include preview sizes and support explicit preview cleanup.
 - Core-only updates leave unrelated setup, app, and virtual environment directories untouched.
 - Core updates keep the previous launcher in the update backup folder and restore it from there on rollback.

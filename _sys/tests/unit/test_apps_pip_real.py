@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 from threading import Thread
 
 import pytest
@@ -76,7 +77,7 @@ def test_embedded_local_folders_survive_cleanup(embedded, tmp_path):
 
 
 @pytest.mark.timeout(180)
-def test_preview_paths_use_caller(offline_pip, tmp_path, monkeypatch):
+def test_preview_paths_use_caller(offline_pip, tmp_path, monkeypatch, capfd):
     root, original, index = offline_pip
     caller = tmp_path / "caller with spaces"
     caller.mkdir()
@@ -90,7 +91,32 @@ def test_preview_paths_use_caller(offline_pip, tmp_path, monkeypatch):
                             "--wheel", relative(next(index.glob("helper-*.whl")))) == 0
     plan = caller / "takeover.json"
     assert plan.is_file()
-    assert _command_apply(root, plan) == 0
+    if os.name != "nt":
+        assert _command_apply(root, plan) == 0
+        return
+    launcher = tmp_path / "launch.py"
+    launcher.write_text(
+        f"import sys\nsys.path.insert(0, {str(Path(__file__).resolve().parents[2])!r})\n"
+        f"from pathlib import Path\nfrom core import apps_cli\n"
+        f"raise SystemExit(apps_cli.run({{'sys_dir': Path({str(root)!r}), "
+        "'args': sys.argv[2:]})['exit_code'])\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "engram.cmd").write_text(f'@"{sys.executable}" "{launcher}" %*\n', encoding="utf-8")
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    command = capfd.readouterr().out.splitlines()[-1]
+    for shell in ("cmd.exe", "powershell.exe"):
+        if shell == "cmd.exe":
+            invocation = f'cmd.exe /d /s /c "{command}"'
+        else:
+            script = tmp_path / "apply.ps1"
+            script.write_text(command + "\n", encoding="utf-8")
+            invocation = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        result = subprocess.run(invocation, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        if shell == "cmd.exe":
+            assert _command_preview(offline_pip, "return.json", "--rollback", "1") == 0
+            command = capfd.readouterr().out.splitlines()[-1]
 
 
 @pytest.mark.timeout(180)
@@ -118,7 +144,8 @@ def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd):
     manual.unlink()
     assert _command_preview(offline_pip, tmp_path / "missing.json", "--add", "extra",
                             "--index", str(index)) == 3
-    assert "manual" in capfd.readouterr().out
+    blocked = capfd.readouterr().out
+    assert "manual==1.0" in blocked and "pip uninstall manual" in blocked
     assert apps_environment_ops.receipt(root)["sample"]["active"] == "1"
     assert _command_apply(root, tmp_path / "missing.json") != 0
     assert "repeat preview" in capfd.readouterr().err
@@ -160,6 +187,64 @@ def test_preview_approval_summary_and_sidecar(offline_pip, tmp_path, capfd):
     assert _command_apply(root, plan) != 0
     evidence.write_text(data, encoding="utf-8")
     assert _command_apply(root, plan) == 0
+
+
+@pytest.mark.timeout(180)
+def test_rollback_only_added_packages_and_adopt_removed_entry_point(offline_pip, tmp_path, capfd):
+    from core.apps_pip_runtime import _env_python
+
+    root, _, index = offline_pip
+    apply(offline_pip)
+    first = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    folder = apps_environment_ops.generation_path(root, "sample", first)
+    manual = wheel(index, "manual", "1.0")
+    upgrade = wheel(index, "greeting", "2.0")
+
+    def install(folder, source):
+        subprocess.run([str(_env_python(folder)), "-I", "-m", "pip", "install", "--no-index",
+                        "--no-deps", str(source)], check=True, capture_output=True)
+
+    install(folder, manual)
+    plan = tmp_path / "rollback.json"
+    assert _command_preview(offline_pip, plan, "--rollback", "1") == 0
+    assert "Removed: manual (absent from rollback target 1)" in capfd.readouterr().out
+    install(folder, upgrade)
+    assert _command_apply(root, plan) != 0
+    assert "Installed Python packages in generation 1 changed" in capfd.readouterr().err
+    install(folder, next(index.glob("greeting-1.0-*.whl")))
+    replay = tmp_path / "replay.json"
+    assert _command_preview(offline_pip, replay, "--rollback", "1") == 0
+    assert _command_apply(root, replay) == 0
+    restored = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    rebuilt = apps_environment_ops.generation_path(root, "sample", restored)
+    assert rebuilt != folder
+    assert apps_cli._main(root, ["run", "sample:python", "--", "-c",
+                                "import importlib.util; assert importlib.util.find_spec('manual') is None"]) == 0
+    assert apps_cli._main(root, ["environment", "clean-leftovers", "sample"]) == 0
+    cleaned = capfd.readouterr()
+    assert folder.is_dir() and folder.name in cleaned.err and "manual==1.0" in cleaned.err
+
+    install(rebuilt, upgrade)
+    adopt = tmp_path / "adopt-entry.json"
+    assert _command_preview(offline_pip, adopt, "--adopt", "--index", str(index)) == 0
+    assert "Removed: greeting: hello (entry point removed)" in capfd.readouterr().out
+    approved = json.loads(adopt.read_text("utf-8"))
+    with pytest.raises(env_ops.SimulatedCrash):
+        apps_store.apply(root, approved, approved["digest"], plan_path=adopt, crash_after="environment-switch")
+    published = apps_environment_ops.receipt(root)["sample"]
+    adopted = apps_environment_ops.generation_path(root, "sample", published["generations"]["2"])
+    install(adopted, manual)
+    assert apps_cli._main(root, ["recover", "rollback"]) == 13
+    assert "Generation 2 has unreviewed packages: manual" in capfd.readouterr().out
+    assert apps_environment_ops.receipt(root)["sample"] == published
+    subprocess.run([str(_env_python(adopted)), "-I", "-m", "pip", "uninstall", "-y", "manual"],
+                   check=True, capture_output=True)
+    assert apps_cli._main(root, ["recover", "rollback"]) == 0
+    adopt_again = tmp_path / "adopt-entry-again.json"
+    assert _command_preview(offline_pip, adopt_again, "--adopt", "--index", str(index)) == 0
+    assert _command_apply(root, adopt_again) == 0
+    assert apps_cli._main(root, ["run", "sample:python", "--", "-c", "import greeting"]) == 0
+    assert apps_cli.run({"sys_dir": root, "args": ["run", "sample:hello"]})["exit_code"] != 0
 
 
 @pytest.mark.timeout(180)
@@ -222,7 +307,8 @@ def test_previews_are_listed_and_discarded(offline_pip, tmp_path, capsys):
     arguments = ['preview', 'sample', '--takeover', str(original), '--runtime', runtime_home(original),
                  '--index', str(index), '--write-plan', str(tmp_path / 'blocked.json'), '--direct', 'missing']
     assert apps_environment_cli.run(root, arguments) == 3
-    assert preview(offline_pip)['body']['status'] == 'READY'
+    approved = preview(offline_pip)
+    assert approved['body']['status'] == 'READY'
     capsys.readouterr()
     assert apps_environment_cli.run(root, ['list', 'sample']) == 0
     rows = json.loads(capsys.readouterr().out)
@@ -230,6 +316,9 @@ def test_previews_are_listed_and_discarded(offline_pip, tmp_path, capsys):
     for row in rows:
         assert apps_environment_cli.run(root, ['discard-preview', 'sample', row['folder']]) == 0
     assert apps_environment_ops.managed_inventory(root, 'sample') == []
+    with pytest.raises(ValueError, match="approved preview folder is missing"):
+        apps_store.apply(root, approved, approved["digest"])
+    assert apps_environment_ops.receipt(root) == {}
 
 
 def test_cleanup_only_removes_unreferenced_managed_folders(offline_pip, capsys):
@@ -285,8 +374,11 @@ def test_main_venv_stays_with_provisioner(tmp_path):
 
 
 @pytest.mark.timeout(180)
-def test_embedded_takeover_and_runtime_drift(embedded, monkeypatch, tmp_path, capfd):
+@pytest.mark.parametrize("simple_index", ["responses"], indirect=True)
+def test_embedded_takeover_and_runtime_drift(embedded, simple_index, monkeypatch, tmp_path, capfd):
     root, _, index = embedded
+    site, requests = simple_index
+    monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
     marker = tmp_path / "started"
     monkeypatch.setenv("TEST_PACKAGE_STARTUP", str(marker))
     changed = root / "env/python/changed.txt"
@@ -314,24 +406,58 @@ def test_embedded_takeover_and_runtime_drift(embedded, monkeypatch, tmp_path, ca
     assert apps_cli._main(root, ["recover", "resume"]) == 0
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
     assert "hello 2.0" in capfd.readouterr().out
+    manual = wheel(index, "manual", "1.0")
     index.rename(index.with_name("offline"))
     apply(embedded, operation="rollback", generation="1")
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
     assert "hello 1.0" in capfd.readouterr().out
     apply(embedded, operation="rollback", generation="3")
+    before = apps_environment_ops.receipt(root)["sample"]
+    folder = apps_environment_ops.generation_path(root, "sample", before["generations"]["3"])
+    first = apps_environment_ops.generation_path(root, "sample", before["generations"]["1"])
+    for destination, filename in ((first, "extra-1.0-py3-none-any.whl"), (folder, manual.name)):
+        subprocess.run([str(root / "env/python/python.exe"), "-I", "-m", "pip", "install", "--no-index",
+                        "--prefix", str(destination), str(index.with_name("offline") / filename)],
+                       check=True, capture_output=True)
     changed.write_text("replacement", encoding="utf-8")
     with pytest.raises(ValueError, match="changed.txt"):
         apps_environment_ops.resolve_entry_point(root, "sample", "hello")
     findings = doctor.check_managed_pip(root)
     commands = [finding["detail"].split("Run ")[-1] for finding in findings if "Run " in finding["detail"]]
-    assert commands == ["engram apps environment rebuild sample"]
-    assert apps_cli._main(root, commands[0].split()[2:]) == 0
+    assert len(commands) == 1 and commands[0].startswith("engram apps environment rebuild sample")
+    reviewed = tmp_path / "reviewed"
+    reviewed.mkdir()
+    for action in (("--add", "another"), ("--adopt",)):
+        assert _command_preview(embedded, tmp_path / f"{action[0]}.json", *action, "--index", str(reviewed)) == 3
+        assert "engram apps environment rebuild sample" in capfd.readouterr().out
+    page = site / "simple/manual"
+    page.mkdir(parents=True)
+    (page / "index.html").write_text('<a href="manual-1.0.tar.gz">source only</a>', encoding="utf-8")
+    assert apps_cli._main(root, [*commands[0].split()[2:], "--write-plan",
+                                 str(tmp_path / "blocked-rebuild.json")]) == 3
+    blocked = capfd.readouterr().out
+    assert "manual==1.0" in blocked and "pip uninstall manual" in blocked
+    assert apps_environment_ops.receipt(root)["sample"] == before
+    assert "/simple/manual/" in requests.read_text("utf-8")
+    (page / manual.name).write_bytes((index.with_name("offline") / manual.name).read_bytes())
+    (page / "index.html").write_text(f'<a href="{manual.name}">wheel</a>', encoding="utf-8")
+    rebuild = tmp_path / "rebuild.json"
+    assert apps_cli._main(root, [*commands[0].split()[2:], "--write-plan", str(rebuild)]) == 0
+    summary = capfd.readouterr().out
+    assert "manual 1.0 (added by hand)" in summary and "extra 1.0 (added by hand)" in summary
+    assert apps_environment_ops.receipt(root)["sample"]["generations"]["3"]["path"] == folder.name
+    fetched = requests.read_text("utf-8")
+    assert "/simple/manual/" + manual.name in fetched and "/simple/extra/" not in fetched
+    assert _command_apply(root, rebuild) == 0
+    assert requests.read_text("utf-8") == fetched
+    assert apps_cli._main(root, ["run", "sample:python", "--", "-c", "import manual"]) == 0
     state = apps_environment_ops.receipt(root)["sample"]
     assert state["active"] == "3"
     assert len({row["runtime"]["seal"]["digest"] for row in state["generations"].values()}) == 1
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
     assert "hello 2.0" in capfd.readouterr().out
     apply(embedded, operation="rollback", generation="1")
+    assert apps_cli._main(root, ["run", "sample:python", "--", "-c", "import extra"]) == 0
     exe, args = apps_environment_ops.resolve_entry_point(root, "sample", "hello")
     assert subprocess.run([str(exe), *args], check=True, capture_output=True, text=True).stdout.strip() == "hello 1.0"
 

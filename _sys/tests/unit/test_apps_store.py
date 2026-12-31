@@ -1568,8 +1568,8 @@ def test_replay_inputs_are_retained_only_after_build_start(offline_pip, monkeypa
 
 
 @pytest.mark.timeout(180)
-def test_retirement_rename_alone_records_retired_generation(offline_pip):
-    from core import apps_environment_ops
+def test_retirement_rename_alone_records_retired_generation(offline_pip, capsys):
+    from core import apps_cli, apps_environment_ops
     root, _, index = offline_pip
     pip_apply(offline_pip)
     pip_wheel(index, "extra", "1.0")
@@ -1578,8 +1578,13 @@ def test_retirement_rename_alone_records_retired_generation(offline_pip):
     before = apps_environment_ops.receipt(root)
     with pytest.raises(ValueError):
         apps_environment_ops.retire_generation(root, "sample", "1")
-    retired = apps_environment_ops.retire_generation(root, "sample", "2")
-    assert retired.is_dir()
+    folder = apps_environment_ops.generation_path(root, "sample", before["sample"]["generations"]["2"])
+    assert apps_cli._main(root, ["environment", "retire", "sample", "2"]) == 0
+    assert folder.is_dir()
+    assert "keep its files" in capsys.readouterr().out
+    assert apps_cli._main(root, ["environment", "retire", "sample", "2", "--apply"]) == 0
+    retired, = folder.parent.glob(f"retired-{folder.name}-*")
+    assert apps_environment_ops._adapter("pip").cleanup_packages(retired) >= {("extra", "1.0")}
     assert apps_environment_ops.receipt(root) == before
     assert pip_preview(offline_pip, operation="rollback", generation="2")["body"]["status"] == "BLOCKED"
 

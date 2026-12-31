@@ -308,7 +308,8 @@ def _do_rollback(ctx: OpContext, started_a: list[Step], append_record: Callable,
             fail_name = started_a[-1].name if started_a else "unknown"
         append_record("STEP", name=fail_name, state="failed(undo)", error=str(e))
         append_record("PHASE", name="ROLLBACK_FAILED")
-        return {"status": "failed", "operation": ctx.kind, "op_id": ctx.op_id, "phase": "ROLLBACK_FAILED", "detail": f"rollback failed on {fail_name}", "failed_step": fail_name, "exit_code": 13}
+        detail = str(e) if ctx.kind == ENVIRONMENT_KIND else f"rollback failed on {fail_name}"
+        return {"status": "failed", "operation": ctx.kind, "op_id": ctx.op_id, "phase": "ROLLBACK_FAILED", "detail": detail, "failed_step": fail_name, "exit_code": 13}
 
 def _peek_op_id(sys_dir: Path) -> str:
     records = read_journal(sys_dir)
