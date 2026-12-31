@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import csv
+from importlib import machinery, metadata
 import importlib.util
 import json
 import ntpath
@@ -23,67 +24,6 @@ SCOPE = "main"
 RECORD = "data/state/main-venv.json"
 INPUTS = "data/state/main-venv-inputs"
 _GENERATED_METADATA = {"RECORD", "REQUESTED", "INSTALLER", "direct_url.json"}
-_TAGS = """
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from pip._vendor.packaging.tags import sys_tags
-print(json.dumps([str(tag) for tag in sys_tags()]))
-"""
-_CHECK_CLOSURE = """
-import json, sys
-sys.path.insert(0, sys.argv[2])
-from pip._vendor.packaging.requirements import Requirement
-from pip._vendor.packaging.utils import canonicalize_name
-
-packages, direct = json.load(open(sys.argv[1], encoding='utf-8'))
-extras = {name: set(Requirement(spec).extras) for name, spec in direct.items() if name in packages}
-checked = set()
-while remaining := {(name, extra) for name in packages for extra in extras.get(name, set()) | {''}} - checked:
-    for name, extra in sorted(remaining):
-        checked.add((name, extra))
-        for text in packages[name]['dependencies']:
-            requirement = Requirement(text)
-            if requirement.marker and not requirement.marker.evaluate({'extra': extra}):
-                continue
-            dependency = canonicalize_name(requirement.name)
-            installed = packages.get(dependency, {}).get('version')
-            if not installed or not requirement.specifier.contains(installed, prereleases=True):
-                sys.exit(f"{name} requires {requirement.name}{requirement.specifier}, found {installed or 'missing'}.")
-            extras.setdefault(dependency, set()).update(requirement.extras)
-"""
-_CHECK_REMOVALS = """
-from importlib import machinery, metadata
-import json, os, sys
-from pathlib import Path
-
-site = Path(sys.argv[1])
-packages, removed = json.load(sys.stdin)
-for package in packages:
-    if next(metadata.Distribution.discover(name=package, path=[str(site)]), None) is not None:
-        sys.exit(f'{package} is still discoverable through Python distribution metadata.')
-
-# Limit import lookup to the changed site directory. A shared namespace or
-# another distribution's module can legitimately remain there.
-names = set()
-for relative in removed:
-    first, *rest = Path(relative).parts
-    if not rest:
-        first = next((first[:-len(suffix)] for suffix in machinery.all_suffixes()
-                      if first.endswith(suffix)), '')
-    if first.isidentifier() and first != '__pycache__':
-        names.add(first)
-removed = {os.path.normcase(str(site / relative)) for relative in removed}
-for name in sorted(names):
-    spec = machinery.PathFinder.find_spec(name, [str(site)])
-    if spec is None:
-        continue
-    if spec.origin is not None:
-        if os.path.normcase(spec.origin) not in removed:
-            continue
-    elif any(any(Path(path).iterdir()) for path in spec.submodule_search_locations or ()):
-        continue
-    sys.exit(f'{name} is still discoverable through Python import lookup.')
-"""
 
 
 def folder(root):
@@ -118,6 +58,8 @@ def _declarations(root):
 
 
 def _runtime(root):
+    from pip._vendor.packaging.tags import sys_tags
+
     live = folder(root)
     python_registry._plain(live, "pyvenv.cfg")
     if not provisioner.venv_python_exe(root).is_file():
@@ -128,7 +70,7 @@ def _runtime(root):
         raise ValueError(f"Main uses Python {version} at a different runtime than the installed base "
                          f"Python {runtime['identity']['version']}. Repair the interpreter first.")
     exe, manager = pip_runtime._tools(home, runtime)
-    tags = json.loads(pip_runtime._run(exe, ["-c", _TAGS, manager], label="Main Python wheel tags", embedded=True))
+    tags = [str(tag) for tag in sys_tags()]
     return runtime["identity"] | {"tags": tags, "sha256": runtime["seal"]["digest"]}, exe, manager
 
 
@@ -286,19 +228,15 @@ def _verified(path, checksum):
     return path
 
 
-def _retain(source, destination, checksum):
+def _retain(source, destination, checksum, work):
     if destination.exists():
         _verified(destination, checksum)
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="retain-", dir=destination.parent) as scratch:
-        prepared = Path(scratch) / "input"
-        shutil.copyfile(source, prepared)
-        _verified(prepared, checksum)
-        with prepared.open("r+b") as stream:
-            os.fsync(stream.fileno())
-        prepared.rename(destination)
-        file_exchange._sync_dir(destination.parent)
+    prepared = work / "retained-input"
+    file_exchange._copy(source, prepared, checksum)
+    prepared.rename(destination)
+    file_exchange._sync_dir(destination.parent)
 
 
 def _payload(package):
@@ -601,24 +539,57 @@ def _project(preserved, installed, bindings, selected, install):
     return {"packages": result, "bindings": bindings}
 
 
-def _verify_closure(exe, manager, stage, target):
-    evidence = stage / "closure.json"
-    metadata = {name: {key: row[key] for key in ("version", "dependencies")}
-                for name, row in target["packages"].items()}
-    evidence.write_text(json.dumps([metadata, target["direct"]]), encoding="utf-8")
-    pip_runtime._run(exe, ["-c", _CHECK_CLOSURE, evidence, manager], label="Main Python dependency check", embedded=True)
+def _verify_closure(target):
+    from pip._vendor.packaging.requirements import Requirement
+
+    packages = target["packages"]
+    extras = {name: set(Requirement(spec).extras) for name, spec in target["direct"].items() if name in packages}
+    checked = set()
+    while remaining := {(name, extra) for name in packages for extra in extras.get(name, set()) | {""}} - checked:
+        for name, extra in sorted(remaining):
+            checked.add((name, extra))
+            for text in packages[name]["dependencies"]:
+                requirement = Requirement(text)
+                if requirement.marker and not requirement.marker.evaluate({"extra": extra}):
+                    continue
+                dependency = apps_pip._name(requirement.name)
+                installed = packages.get(dependency, {}).get("version")
+                if not installed or not requirement.specifier.contains(installed, prereleases=True):
+                    raise ValueError(f"{name} requires {requirement.name}{requirement.specifier}, "
+                                     f"found {installed or 'missing'}.")
+                extras.setdefault(dependency, set()).update(requirement.extras)
 
 
-def _verify_removals(exe, live, version, current, target, changes):
+def _verify_removals(live, version, current, target, changes):
     removed = current["packages"].keys() - target["packages"].keys()
     if not removed:
         return
     site = pip_runtime._site(live, version)
+    metadata.MetadataPathFinder().invalidate_caches()
+    for name in sorted(removed):
+        if next(metadata.distributions(name=name, path=[str(site)]), None) is not None:
+            raise ValueError(f"{name} is still discoverable through Python distribution metadata.")
+
     owned = {live / path for name in removed for path in current["packages"][name]["files"]}
-    paths = [change.path.relative_to(site).as_posix() for change in changes
-             if change.after is None and change.path in owned and change.path.is_relative_to(site)]
-    pip_runtime._run(exe, ["-c", _CHECK_REMOVALS, site], label="Main Python removal check",
-                     embedded=True, input_text=json.dumps([sorted(removed), paths]))
+    paths = {change.path for change in changes
+             if change.after is None and change.path in owned and change.path.is_relative_to(site)}
+    names = set()
+    for path in paths:
+        first, *rest = path.relative_to(site).parts
+        if not rest:
+            first = next((first[:-len(suffix)] for suffix in machinery.all_suffixes() if first.endswith(suffix)), "")
+        if first.isidentifier() and first != "__pycache__":
+            names.add(first)
+    # A shared namespace or another distribution's module can legitimately remain.
+    normalized = {os.path.normcase(str(path)) for path in paths}
+    for name, spec in pip_runtime.site_specs(site, sorted(names)).items():
+        if spec is None:
+            continue
+        if spec.origin is not None and os.path.normcase(spec.origin) not in normalized:
+            continue
+        if spec.origin is None and any(any(Path(path).iterdir()) for path in spec.submodule_search_locations or ()):
+            continue
+        raise ValueError(f"{name} is still discoverable through Python import lookup.")
 
 
 def _previous(root, record, current, identity, declarations):
@@ -737,7 +708,7 @@ def preview(root, request, body):
         )
         staged = _stage_packages(stage / "staged", folder(root), identity, exe, manager, wheelhouse, install)
         target = current | _project(preserved, staged, bindings, packages, install) | {"direct": direct}
-    _verify_closure(exe, manager, stage, target)
+    _verify_closure(target)
     _paths(folder(root), current, target, cache, lambda path, checksum: None)
     _check_pending(root)
     if _read(root)[0] != raw:
@@ -793,7 +764,7 @@ def apply(root, body, *, crash_after=None):
     after = json.dumps({"schema": 1, "current": target, "previous": prior},
                        ensure_ascii=True, sort_keys=True).encode("ascii") + b"\n"
 
-    def recheck():
+    def recheck(work):
         if _read(root)[0] != raw or _runtime(root)[0] != identity or _declarations(root) != current["declarations"]:
             raise apps_store.Stale("Main record, Python or provisioner declarations changed. Create a fresh preview.")
         actual, actual_cache = _observe(root, identity)
@@ -813,13 +784,13 @@ def apply(root, body, *, crash_after=None):
                     _verified(destination, checksum)
                     continue
                 source = live / path if live_files.get(path) == checksum else prepared(path, checksum)
-                _retain(source, destination, checksum)
+                _retain(source, destination, checksum, work)
             for row in revision["packages"].values():
                 artifact = row["artifact"]
                 if "file" in artifact:
                     destination = _wheel_input(root, artifact)
                     source = destination if destination.exists() else python_registry._plain(stage, "wheels/" + artifact["file"])
-                    _retain(source, destination, artifact["sha256"])
+                    _retain(source, destination, artifact["sha256"], work)
 
     def verify():
         actual, actual_cache = _observe(root, identity)
@@ -827,7 +798,7 @@ def apply(root, body, *, crash_after=None):
             raise ValueError("Main package ownership, payload or bindings differ from the approved revision.")
         if _affected_cache(live_files, _files(target), actual_cache):
             raise ValueError("A changed source acquired new bytecode. Close users of main before retrying.")
-        _verify_removals(provisioner.portable_python_exe(root), live, identity["version"], current, target, changes)
+        _verify_removals(live, identity["version"], current, target, changes)
 
     return file_exchange.execute(root, changes, record_path, raw, after, verify=verify, recheck=recheck,
                                  crash_after=crash_after)

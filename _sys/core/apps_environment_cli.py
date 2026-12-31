@@ -31,7 +31,7 @@ def _print_review(review, target):
 
 def launch(root, binding, args, cwd):
     scope, entry = binding.split(":", 1)
-    with env_lock.guard(root, "apps-environment-launch", wait=2):
+    with env_lock.guard(root, "apps-environment-launch", wait=2, settle_exchange=False):
         executable, command = apps_environment_ops.resolve_entry_point(root, scope, entry)
         scripts = executable.parent
         environ = os.environ.copy()

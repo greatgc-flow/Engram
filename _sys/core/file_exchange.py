@@ -293,7 +293,7 @@ def _publication(path, prepared, expected):
 def _restore(ctx):
     root, intent = ctx.sys_dir.absolute(), ctx.intent
     work = ctx.paths["work"]
-    if work != env_ops.journal_path(root).parent / ctx.op_id:
+    if work.parent != _work_home(root) or work.name != ctx.op_id:
         raise ValueError(f"Exchange journal refers to another installation: {work}")
     plain_absolute(work)
     paths = [root / row["path"] for row in intent["files"]]
@@ -341,8 +341,6 @@ def _restore(ctx):
             raise ValueError("Unexpected bytes preserved at " + ", ".join(problems))
     except (OSError, ValueError) as exc:
         raise ValueError(f"{exc}. Run engram repair --rollback after clearing the obstruction.") from exc
-    finally:
-        shutil.rmtree(retry)
 
 
 def recovery_steps(active):
@@ -351,68 +349,54 @@ def recovery_steps(active):
     return [env_ops.Step("exchange", lambda ctx: None, _restore)]
 
 
-def _committed_work(root, journal):
-    if not journal or journal["kind"] != env_ops.FILE_EXCHANGE_KIND or journal["phase"] != "COMMITTED":
-        return None
-    home = env_ops.journal_path(root).parent.absolute()
-    op_id = journal["op_id"]
-    if not isinstance(op_id, str):
-        return None
-    work = home / op_id
-    if (work.parent == home and work.name == op_id and journal["paths"].get("work") == str(work)
-            and os.path.lexists(native(work))):
-        return work
-    return None
+def _work_home(root):
+    return env_ops.journal_path(root).parent.absolute() / env_ops.FILE_EXCHANGE_KIND
 
 
-def clean_committed(root, journal, *, required=False):
-    """Reclaim a committed exchange's private files while holding the writer lock."""
-    work = _committed_work(root, journal)
-    if work is None:
-        return None
+def settle(root):
+    """Reclaim all private exchange work under the writer lock when the journal is terminal."""
+    home = _work_home(root)
+    journal = None
     try:
-        shutil.rmtree(plain_absolute(work))
-        _sync_dir(work.parent)
-    except (OSError, ValueError) as exc:
-        detail = (f"The change is in force. Exchange cleanup failed for {work}: {exc}\n"
-                  "After clearing the obstruction, run:\nengram repair --rollback")
-        if required:
-            raise ValueError(detail) from exc
-        print(detail, file=sys.stderr)
-        return "The committed revision is intact."
-    return "The committed revision is intact. Removed the file exchange's private files."
-
-
-def recover(root, active=None):
-    root = Path(root).absolute()
-    active = active or env_ops.active_journal(root)
-    if active and active["kind"] != env_ops.FILE_EXCHANGE_KIND:
-        return None
-    if not active:
+        if _info(home) is None:
+            return None, None
         journal = env_ops.latest_journal(root)
-        if _committed_work(root, journal) is None:
+        if env_ops._blocking_journal(journal):
+            return journal, None
+        shutil.rmtree(plain_absolute(home))
+        _sync_dir(home.parent)
+    except (OSError, ValueError, env_ops.JournalError) as exc:
+        print(f"Warning: Exchange cleanup could not finish for {home}: {exc}\n"
+              "After clearing the obstruction, run:\nengram repair --rollback", file=sys.stderr)
+        detail = "Exchange cleanup is pending."
+    else:
+        detail = "Removed private file exchange work."
+    if journal and journal["kind"] == env_ops.FILE_EXCHANGE_KIND and journal["phase"] == "COMMITTED":
+        detail = "The committed revision is intact."
+    return journal, detail
+
+
+def recover(root):
+    root = Path(root).absolute()
+    if not os.path.lexists(native(_work_home(root))):
+        return None
+    with env_lock.guard(root, env_ops.new_op_id("exchange-recovery"), settle_exchange=False):
+        journal, detail = settle(root)
+        if detail:
+            return {"status": "success", "op_id": journal["op_id"] if journal else None,
+                    "phase": journal["phase"] if journal else None, "detail": detail}
+        if journal is None or journal["kind"] != env_ops.FILE_EXCHANGE_KIND:
             return None
-        with env_lock.guard(root, env_ops.new_op_id("exchange-recovery")):
-            locked = env_ops.latest_journal(root)
-            if not locked or locked["op_id"] != journal["op_id"] or locked["phase"] != "COMMITTED":
-                raise env_ops.JournalError("The file exchange changed before recovery.")
-            detail = clean_committed(root, locked) or "The committed revision is intact."
-        return {"status": "success", "op_id": locked["op_id"], "phase": "COMMITTED", "detail": detail}
-    def steps_for(locked):
-        if locked["op_id"] != active["op_id"]:
+
+    def steps_for(active):
+        if active["op_id"] != journal["op_id"]:
             raise env_ops.JournalError("The file exchange changed before recovery.")
-        return recovery_steps(locked)
+        return recovery_steps(active)
 
-    result = env_ops.rollback(root, steps_for)
-    if result["phase"] == "ROLLED_BACK":
-        work = env_ops.journal_path(root).parent / active["op_id"]
-        if active["paths"].get("work") == str(work) and work.is_dir():
-            plain_absolute(work)
-            shutil.rmtree(work)
-    return result
+    return env_ops.rollback(root, steps_for)
 
 
-def execute(root, changes, record, before, after, *, verify, recheck=lambda: None, crash_after=None):
+def execute(root, changes, record, before, after, *, verify, recheck=lambda work: None, crash_after=None):
     """The caller supplies approved before/after images and verifies package-specific invariants.
 
     Undo is another approved exchange, with the retained revision's bytes as prepared inputs.
@@ -420,16 +404,11 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda: Non
     root = Path(os.path.abspath(root))
     changes = list(changes)
     op_id = env_ops.new_op_id(env_ops.FILE_EXCHANGE_KIND)
-    work = env_ops.journal_path(root).parent / op_id
-    plain_absolute(work.parent)
-    created = False
+    work = _work_home(root) / op_id
 
     def prepare():
-        nonlocal created
-        recheck()
-        plain_absolute(work)
-        work.mkdir()
-        created = True
+        plain_absolute(work).mkdir(parents=True)
+        recheck(work)
         paths = [item.path for item in changes]
         parents = _layout(root, [*paths, record], work)
         if record.parent in parents:
@@ -473,16 +452,6 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda: Non
         if before != after:
             _publication(record, work / "record-after" if after is not None else None, _hash(before))
 
-    def finalize():
-        if not created:
-            return
-        journal = env_ops.latest_journal(root)
-        if journal and journal["op_id"] == op_id and journal["phase"] == "COMMITTED":
-            clean_committed(root, journal)
-        elif not env_ops._blocking_journal(journal) or journal["op_id"] != op_id:
-            shutil.rmtree(plain_absolute(work))
-            _sync_dir(work.parent)
-
     return env_ops.execute(root, env_ops.FILE_EXCHANGE_KIND, [env_ops.Step("exchange", apply, _restore)],
-                           paths={"work": work}, op_id=op_id, prepare_once=prepare, finalize=finalize,
+                           paths={"work": work}, op_id=op_id, prepare_once=prepare,
                            crash_after=crash_after)

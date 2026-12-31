@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -234,7 +235,9 @@ def acquire(
     process_probe: ProcessProbe = default_process_probe,
     path: Optional[Path] = None,
     wait: float = 0,
+    settle_exchange: bool = True,
 ) -> LockHandle:
+    writer = path is None and settle_exchange
     path = lock_path(sys_dir) if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
     pid = os.getpid() if pid is None else pid
@@ -247,7 +250,18 @@ def acquire(
     stale_attempts = 0
     while stale_attempts < 5:
         if _create_exclusive(path, record):
-            return LockHandle(path, op_id, pid)
+            handle = LockHandle(path, op_id, pid)
+            if writer:
+                from core import file_exchange
+
+                try:
+                    journal, detail = file_exchange.settle(sys_dir)
+                    if detail and journal and journal["phase"] == "COMMITTED":
+                        print(detail, file=sys.stderr)
+                except BaseException:
+                    handle.release()
+                    raise
+            return handle
         owner = _read_owner(path)
         if _owner_is_stale(owner, process_probe, path):
             _break_stale(path, owner)

@@ -1,43 +1,19 @@
 """Stage and verify an exact CPython distribution for managed environments."""
 
-import json
+from importlib.machinery import PathFinder
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+import sys
+import sysconfig
 
 from core import apps_artifact, apps_environment_ops as environments, env_overrides, provisioner, python_registry
 
 _RETAINED_RUNTIME = re.compile(r"r-[a-f0-9]{16}-[a-f0-9]{16}")
 _RUNTIME_HOME = "data/apps/runtimes"
 
-
-_PYTHON_PROBE = """
-import sys
-site_off = bool(sys.flags.no_site and 'site' not in sys.modules)
-import json, sysconfig
-from pathlib import Path
-if sys.argv[1] == 'embedded':
-    from importlib.machinery import PathFinder
-    paths = [sys.argv[2]]
-    manager = paths[0] if all(PathFinder.find_spec(name, paths) for name in ('pip', 'virtualenv')) else ''
-else:
-    import ensurepip
-    bundle = Path(ensurepip.__file__).parent / '_bundled'
-    wheels = sorted(bundle.glob('pip-*.whl'))
-    manager = str(wheels[0]) if len(wheels) == 1 else ''
-print(json.dumps({
-    'site_off': site_off,
-    'version': '.'.join(map(str, sys.version_info[:3])),
-    'implementation': sys.implementation.name,
-    'abi': sys.implementation.cache_tag,
-    'platform': sysconfig.get_platform(),
-    'free_threaded': bool(sysconfig.get_config_var('Py_GIL_DISABLED')),
-    'manager': manager,
-}))
-"""
 
 def _env_python(folder):
     return folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -49,21 +25,16 @@ def _site(folder, version):
     return folder / "lib" / ("python" + ".".join(version.split(".")[:2])) / "site-packages"
 
 
-def _run(exe, arguments, *, label, embedded=False, site_enabled=False, private_errors=False, input_text=None):
-    if embedded and not site_enabled and os.name == "nt":
-        # The embedded DLL's ._pth can override -S. Give the child a site-free path configuration.
-        with tempfile.TemporaryDirectory(prefix="engram-python-") as scratch:
-            launch = Path(scratch)
-            for source in [exe, *exe.parent.glob("*.dll")]:
-                destination = launch / source.name
-                try:
-                    os.link(source, destination)
-                except OSError:
-                    shutil.copyfile(source, destination)
-            paths = [*exe.parent.glob("python*.zip"), exe.parent]
-            (launch / "python._pth").write_text("\n".join(map(str, paths)), encoding="utf-8")
-            return _run(launch / exe.name, arguments, label=label, private_errors=private_errors,
-                        input_text=input_text)
+def site_specs(site, names):
+    path = str(site)
+    sys.path_importer_cache.pop(path, None)
+    try:
+        return {name: PathFinder.find_spec(name, [path]) for name in names}
+    finally:
+        sys.path_importer_cache.pop(path, None)
+
+
+def _run(exe, arguments, *, label, embedded=False, private_errors=False):
     environ = {
         key: value for key, value in os.environ.items()
         if not key.upper().startswith(("PYTHON", "PIP_", "ENGRAM_PIP_"))
@@ -81,8 +52,8 @@ def _run(exe, arguments, *, label, embedded=False, site_enabled=False, private_e
     )
     try:
         result = subprocess.run(
-            [str(exe), "-I", "-B", *([] if site_enabled else ["-S"]), *map(str, arguments)], env=environ,
-            cwd=exe.parent, capture_output=True, encoding="utf-8", errors="replace", input=input_text,
+            [str(exe), "-I", "-B", *([] if embedded else ["-S"]), *map(str, arguments)], env=environ,
+            cwd=exe.parent, capture_output=True, encoding="utf-8", errors="replace",
             timeout=180, check=False,
         )
     except subprocess.TimeoutExpired as error:
@@ -219,17 +190,15 @@ def select_retained_runtime(root, original, choice, stage):
     if _unsafe_pth(staged):
         raise ValueError("The reviewed runtime gained a ._pth startup override. Create a fresh preview.")
     exe = _runtime_exe(staged)
-    observed = json.loads(_run(exe, ["-c", _PYTHON_PROBE, "full"], label="Exact Python runtime verification"))
-    manager = observed.pop("manager")
-    if not observed.pop("site_off") or observed["version"] != version or not manager:
+    wheels = list(_site(staged, version).parent.glob("ensurepip/_bundled/pip-*.whl"))
+    if not exe.is_file() or len(wheels) != 1:
         raise ValueError(f"Python {version} requires an exact, site-disabled distribution with pinned bundled pip.")
-    manager_path = environments.absolute_plain(manager)
-    if not manager_path.is_relative_to(staged):
-        raise ValueError("Bundled pip must come from the reviewed runtime.")
+    manager_path = environments.absolute_plain(wheels[0])
     location = {"retained": staged.name} if retained else {"source": str(staged)}
-    original_runtime = {"path": str(home), "seal": seal, "identity": observed}
+    identity = {"version": version}
+    original_runtime = {"path": str(home), "seal": seal, "identity": identity}
     return runtime | location | {
-        "identity": observed, "build_id": build_id,
+        "identity": identity, "build_id": build_id,
         "executable": exe.relative_to(staged).as_posix(), "manager": manager_path.relative_to(staged).as_posix(),
         "manager_sha256": apps_artifact.hashed(manager_path),
     }, original_runtime
@@ -239,15 +208,17 @@ def _embedded_runtime(root):
     exe = provisioner.portable_python_exe(root)
     home = exe.parent
     seal = _base_seal(root, home, embedded=True)
-    observed = json.loads(_run(exe, ["-c", _PYTHON_PROBE, "embedded", _site(home, "")],
-                               label="Provisioned Python verification", embedded=True))
-    manager = observed.pop("manager")
-    if not observed.pop("site_off") or not manager:
+    manager = _site(home, "")
+    if not all(site_specs(manager, ("pip", "virtualenv")).values()):
         raise ValueError("The provisioned embedded Python needs its own pip and virtualenv. Repair Python first.")
     runtime = {
-        "embedded": True, "seal": seal, "identity": observed,
-        "executable": exe.name, "manager": "Lib/site-packages",
-        "manager_sha256": apps_artifact.hashed(Path(manager) / "pip/__init__.py"),
+        "embedded": True, "seal": seal, "identity": {
+            "version": ".".join(map(str, sys.version_info[:3])),
+            "implementation": sys.implementation.name, "abi": sys.implementation.cache_tag,
+            "platform": sysconfig.get_platform(), "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+        },
+        "executable": exe.name, "manager": manager.relative_to(home).as_posix(),
+        "manager_sha256": apps_artifact.hashed(manager / "pip/__init__.py"),
     }
     verify_runtime_seal(root, runtime)
     return runtime

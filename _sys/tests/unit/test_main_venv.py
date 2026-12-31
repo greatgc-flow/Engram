@@ -77,27 +77,29 @@ def install(live, index, *specs):
 
 
 @pytest.mark.timeout(150)
-def test_main_checks_do_not_run_startup_hooks(installation, tmp_path):
+def test_main_checks_do_not_run_startup_hooks(installation, tmp_path, monkeypatch):
     root, live, index = installation
-    markers = []
     base = provisioner.portable_python_exe(root).parent
     unrelated = base / "Lib/site-packages/known-99.0.dist-info"
     unrelated.mkdir()
     (unrelated / "METADATA").write_text("Name: known\nVersion: 99.0\n", encoding="utf-8")
-    for folder in (base, live):
-        marker = tmp_path / (folder.name + "-started")
-        markers.append(marker)
-        (folder / "Lib/site-packages/startup_probe.pth").write_text(
-            f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n", encoding="utf-8")
+    marker = tmp_path / "live-started"
+    (live / "Lib/site-packages/startup_probe.pth").write_text(
+        f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n", encoding="utf-8")
 
     takeover = tmp_path / "takeover.json"
     assert preview(root, takeover, "--takeover", "--index", index) == 0
     assert apply(root, takeover) == 0
     plan = tmp_path / "remove.json"
     assert preview(root, plan, "--remove", "known", "--index", index) == 0
-    assert apply(root, plan) == 0
+    with monkeypatch.context() as patch:
+        def no_child(*args, **kwargs):
+            pytest.fail("Applying a staged removal started a child process")
+
+        patch.setattr(subprocess, "run", no_child)
+        assert apply(root, plan) == 0
     assert not (live / "Lib/site-packages/known.py").exists()
-    assert not [marker.name for marker in markers if marker.exists()]
+    assert not marker.exists()
 
 
 @pytest.mark.timeout(150)
@@ -112,7 +114,7 @@ def test_main_reports_cleanup_failure_after_commit(installation, tmp_path, monke
     rmtree = shutil.rmtree
 
     def block_cleanup(path, *args, **kwargs):
-        if (Path(path) / "record-before").is_file():
+        if next(Path(path).glob("*/record-before"), None):
             raise PermissionError("simulated sharing violation")
         return rmtree(path, *args, **kwargs)
 
@@ -126,8 +128,8 @@ def test_main_reports_cleanup_failure_after_commit(installation, tmp_path, monke
     assert work.is_dir()
     output = capsys.readouterr()
     message = output.out + output.err
-    assert "change is in force" in message
-    assert str(work) in message
+    assert "Warning: Exchange cleanup" in message
+    assert str(work.parent) in message
     assert "engram repair --rollback" in message.splitlines()
     assert repair.repair_main({"sys_dir": root, "base_dir": tmp_path, "args": ["--rollback"]})["exit_code"] == 0
     assert not work.exists()

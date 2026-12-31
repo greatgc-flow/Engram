@@ -82,6 +82,90 @@ def test_failed_verification_restores_before_image(exchange):
     assert_original(exchange)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
+def test_locked_journal_after_commit_is_warning(exchange, monkeypatch, capsys):
+    import msvcrt
+
+    root, _, record, _ = exchange
+    append_fn = env_ops._append_record_fn
+    locked = None
+
+    def wrap(*args):
+        append = append_fn(*args)
+
+        def append_and_lock(event, **fields):
+            nonlocal locked
+            append(event, **fields)
+            if event == "PHASE" and fields["name"] == "COMMITTED":
+                locked = env_ops.journal_path(root).open("r+b")
+                msvcrt.locking(locked.fileno(), msvcrt.LK_NBLCK, 1)
+
+        return append_and_lock
+
+    monkeypatch.setattr(env_ops, "_append_record_fn", wrap)
+    try:
+        assert apply(exchange)["exit_code"] == 0
+        assert "engram repair --rollback" in capsys.readouterr().err.splitlines()
+    finally:
+        if locked is not None:
+            locked.close()
+    assert record.read_bytes() == b"new revision"
+
+
+@pytest.mark.parametrize("boundary", ["before-journal", "after-rollback", "after-commit"])
+def test_ordinary_writer_settles_interrupted_exchange(exchange, boundary):
+    from core import apps_environment_ops
+
+    root, tree, record, _ = exchange
+    code = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from core import env_ops, file_exchange as fx
+root, tree, record = map(Path, sys.argv[2:5])
+boundary = sys.argv[5]
+copy = fx._copy
+append_fn = env_ops._append_record_fn
+
+def copy_or_exit(*args):
+    copy(*args)
+    if boundary == 'before-journal':
+        os._exit(32)
+
+def wrap(*args):
+    append = append_fn(*args)
+    def append_or_exit(event, **fields):
+        append(event, **fields)
+        terminal = 'ROLLED_BACK' if boundary == 'after-rollback' else 'COMMITTED'
+        if event == 'PHASE' and fields['name'] == terminal:
+            os._exit(32)
+    return append_or_exit
+
+def verify():
+    if boundary == 'after-rollback':
+        raise ValueError('planned validation refusal')
+
+fx._copy = copy_or_exit
+env_ops._append_record_fn = wrap
+path, prepared = tree / 'a', root.parent / 'a'
+fx.execute(root, [fx.Change(path, fx.digest(path), prepared, fx.digest(prepared))],
+           record, b'old revision', b'new revision', verify=verify)
+"""
+    child = subprocess.run([sys.executable, "-B", "-c", code, str(Path(__file__).resolve().parents[2]),
+                            str(root), str(tree), str(record), boundary], capture_output=True, timeout=25)
+    assert child.returncode == 32, child.stderr.decode(errors="replace")[-1200:]
+    home = env_ops.journal_path(root).parent
+    work = [path for path in home.iterdir() if path.is_dir()]
+    assert len(work) == 1 and any(work[0].iterdir())
+    apps_environment_ops.clean_leftovers(root, "demo")
+    assert not work[0].exists() or not any(work[0].iterdir())
+    if boundary == "after-commit":
+        assert record.read_bytes() == b"new revision"
+        assert (tree / "a").read_bytes() == b"A"
+    else:
+        assert_original(exchange)
+
+
 @pytest.mark.parametrize("boundary", ["rename", "publication", "commit", "next-writer"])
 def test_process_exit_and_idempotent_recovery(exchange, boundary, capsys):
     from core import repair
@@ -136,9 +220,9 @@ fx.execute(root, changes, record, b'old revision', b'new revision', verify=lambd
     else:
         assert record.read_bytes() == b"new revision"
     if boundary in ("commit", "next-writer"):
-        work = env_ops.journal_path(root).parent / env_ops.read_journal(root)[0]["op_id"]
+        work = Path(env_ops.latest_journal(root)["paths"]["work"])
         assert (work / "record-before").is_file()
-        neighbor = work.with_name("unrelated")
+        neighbor = work.parent.with_name("unrelated")
         neighbor.mkdir()
         if boundary == "commit":
             result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--rollback"]})
@@ -146,7 +230,8 @@ fx.execute(root, changes, record, b'old revision', b'new revision', verify=lambd
             detail = capsys.readouterr().out
             assert result["detail"] in detail
         else:
-            def check_cleanup():
+            def check_cleanup(new_work):
+                assert new_work.parent == work.parent
                 assert not work.exists()
 
             result = file_exchange.execute(root, [], record, b"new revision", b"new revision",
