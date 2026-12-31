@@ -111,7 +111,7 @@ def test_install_atomic_swap_failure_restores_from_the_registry(install_env, mon
 
 
 @pytest.mark.parametrize("retained_in", ["stage", "backup"])
-def test_install_atomic_retry_reports_retained_settings(install_env, monkeypatch, retained_in):
+def test_install_atomic_retry_reports_retained_settings(install_env, retained_in):
     sys_dir, target_root, active, cfg = install_env
     cfg["preserve_paths"] = ["data"]
     settings = active / "data/settings.txt"
@@ -119,41 +119,15 @@ def test_install_atomic_retry_reports_retained_settings(install_env, monkeypatch
     settings.write_text("user settings")
     stage = target_root / "tool_v2.0.0_tmp"
     manifest = active / ".m.json"
-    rename = pv._safe_rename
-    move = pv.shutil.move
-    identity = backups._identity
-    verification_failed = False
-
-    def blocked_rename(src, dst):
-        if src == stage or (retained_in == "backup" and src.name == backups.PAYLOAD):
-            raise PermissionError("swap locked")
-        return rename(src, dst)
-
-    def blocked_return(src, dst):
-        if retained_in == "stage" and Path(src) == stage / "data":
-            raise PermissionError("settings return locked")
-        return move(src, dst)
-
-    def failed_verification(path):
-        nonlocal verification_failed
-        if path.name == backups.PAYLOAD and path.exists() and not verification_failed:
-            verification_failed = True
-            raise OSError("backup identity read failed")
-        return identity(path)
-
-    with monkeypatch.context() as faults:
-        faults.setattr(pv, "_safe_rename", blocked_rename)
-        faults.setattr(pv.shutil, "move", blocked_return)
-        if retained_in == "backup":
-            faults.setattr(backups, "_identity", failed_verification)
-        first = pv._install_atomic("tool", cfg, manifest, target_root, sys_dir)
-    assert first["status"] == "in_use_retry_at_session_boundary"
-    ref, = _registered(sys_dir, "legacy-old")
+    ref = backups.create(sys_dir, "legacy-old", active, reason="interrupted",
+                         op_id="provision-tool", label="tool-old")
+    payload = ref.path / backups.PAYLOAD
     if retained_in == "backup":
-        assert ref.meta["state"] == "pending" and not active.exists()
-        remaining = ref.path / backups.PAYLOAD / "data/settings.txt"
+        remaining = payload / "data/settings.txt"
     else:
-        assert ref.meta["state"] == "restored"
+        # Reproduce a legacy stage left behind when the settings move back failed.
+        stage.mkdir()
+        (payload / "data").rename(stage / "data")
         remaining = stage / "data/settings.txt"
     assert remaining.read_text() == "user settings"
 
@@ -163,6 +137,7 @@ def test_install_atomic_retry_reports_retained_settings(install_env, monkeypatch
     if retained_in == "backup":
         assert f"engram snapshots restore {ref.path.name} --apply" in retry["detail"]
     else:
+        assert f"create {active} if missing" in retry["detail"]
         assert f"to {active / 'data'}" in retry["detail"]
     assert remaining.read_text() == "user settings"
     assert not manifest.exists()

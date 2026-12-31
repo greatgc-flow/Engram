@@ -1358,6 +1358,65 @@ def test_install_atomic_swap_locked_defers_and_rolls_back(tmp_path, monkeypatch)
     assert "tool:test_tool" in deferred
 
 
+@pytest.mark.parametrize("fault", ["backup_rename", "settings_rename", "swap_rename",
+                                   "locked_return", "locked_settings"])
+def test_node_update_keeps_complete_npm_global_outside_stage(tmp_path, monkeypatch, fault):
+    from core import backups
+
+    sys_dir = _make_sys_dir(tmp_path)
+    active = sys_dir / "env/nodejs"
+    stage = active.with_name("nodejs_v2_tmp")
+    settings = active / "npm-global/node_modules/example/package.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_bytes(b'{"name":"example"}')
+    cfg = {"url": "https://example.invalid/node.exe", "version": "2",
+           "install_mechanism": "exe_tool", "bin": "node.exe"}
+    (sys_dir / "runtimes.json").write_text(json.dumps({"runtimes": {"nodejs": cfg}}))
+    monkeypatch.setattr(pv, "_secure_download", lambda url, dest: dest.write_bytes(b"new Node"))
+    rename, move = pv._safe_rename, pv.shutil.move
+
+    def interrupt_rename(src, dst, *args, **kwargs):
+        if fault == "locked_return" and (src == stage or src.name == backups.PAYLOAD):
+            raise PermissionError("swap and backup restore locked")
+        if fault == "locked_settings" and src.name == "npm-global":
+            raise PermissionError("settings restore locked")
+        rename(src, dst, *args, **kwargs)
+        if ((fault == "backup_rename" and dst.name == backups.PAYLOAD)
+                or (fault == "settings_rename" and src.name == "npm-global")
+                or (fault == "swap_rename" and src == stage)):
+            raise SystemExit("interrupted after rename")
+
+    def interrupt_legacy_move(src, dst):
+        if Path(src).parent == stage and fault == "locked_return":
+            raise PermissionError("legacy settings return locked")
+        move(src, dst)
+        if fault == "settings_rename" and Path(src).name == "npm-global":
+            raise SystemExit("interrupted after settings rename")
+
+    with monkeypatch.context() as faults:
+        faults.setattr(pv, "_safe_rename", interrupt_rename)
+        faults.setattr(pv.shutil, "move", interrupt_legacy_move)
+        if fault in {"locked_return", "locked_settings"}:
+            assert pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)["status"] != "success"
+        else:
+            with pytest.raises(SystemExit, match="interrupted"):
+                pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)
+
+    ref, = backups.scan(sys_dir).valid
+    kept = ref.path / backups.PAYLOAD / settings.relative_to(active)
+    assert settings.is_file() or kept.is_file()
+    if kept.exists():
+        assert ref.meta["pinned"]
+        retry = pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)
+        assert retry["status"] == "error"
+        assert str(ref.path / backups.PAYLOAD / "npm-global") in retry["detail"]
+        assert kept.read_bytes() == b'{"name":"example"}'
+    else:
+        assert settings.read_bytes() == b'{"name":"example"}'
+        assert pv.ensure_runtime("nodejs", sys_dir=sys_dir, force=True)["status"] == "success"
+        assert settings.read_bytes() == b'{"name":"example"}'
+
+
 def test_seed_vscode_default_settings_disables_update_mode(tmp_path):
     vscode_dir = tmp_path / "env" / "vscode"
     pv.seed_vscode_default_settings(vscode_dir)

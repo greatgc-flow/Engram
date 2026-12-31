@@ -1,4 +1,5 @@
 import json
+import hashlib
 import subprocess
 import os
 from pathlib import Path
@@ -330,3 +331,58 @@ exit $LASTEXITCODE
     if not transient:
         assert receipt["failure_phase"] == "commit_journal"
         assert "private-path" not in str(receipt)
+
+
+@pytest.mark.parametrize("mode", ["ended", "completed_without_backup", "resume",
+                                  "resume_rollback", "replace_unavailable"])
+def test_core_retry_keeps_previous_bytes(tmp_path, mode):
+    target, staged, backup = (tmp_path / name for name in ("installed", "staged", "backup"))
+    for folder in (target, staged):
+        folder.mkdir()
+    original, edit, candidate = b"old", b"user edit after interruption", b"candidate"
+    if mode != "completed_without_backup":
+        backup.mkdir()
+        (backup / "app.txt").write_bytes(original)
+    (target / "app.txt").write_bytes(edit)
+    (target / "added.txt").write_bytes(b"user-owned added path")
+    (staged / "app.txt").write_bytes(candidate)
+    (staged / "added.txt").write_bytes(candidate)
+    journal, plan = (tmp_path / name for name in ("journal.json", "plan.json"))
+    digest = "-".join(f"{byte:02X}" for byte in hashlib.sha256(original).digest())
+    journal.write_text(json.dumps(dict(
+        status={"ended": "FAILED_ROLLED_BACK", "completed_without_backup": "COMPLETED"}.get(mode, "IN_PROGRESS"),
+        original_hashes={"app.txt": digest}, created_files=["added.txt"], created_directories=[],
+    )))
+    plan.write_text(json.dumps(dict(target_dir=str(target), staged_dir=str(staged),
+                                    backup_dir=str(backup), journal_path=str(journal),
+                                    skip_process_wait=True)))
+    helper = find_root(__file__) / "core/core_update_helper.ps1"
+    if mode in {"resume_rollback", "replace_unavailable"}:
+        source = helper.read_text(encoding="utf-8")
+        if mode == "resume_rollback":
+            source = source.replace("$Phase = 'replace'", "throw 'replacement could not start'")
+        else:
+            boundary = "[IO.File]::Replace($journalTemp, $JournalPath, [NullString]::Value)"
+            assert boundary in source
+            source = source.replace(boundary, "throw [IO.IOException]::new('Replace unavailable', -2147024846)")
+        helper = tmp_path / "fault.ps1"
+        helper.write_text(source, encoding="utf-8")
+    run = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                          "Bypass", "-File", str(helper), str(plan)],
+                         capture_output=True, timeout=25)
+    rollback = mode == "resume_rollback"
+    assert run.returncode == int(rollback), run.stdout + run.stderr
+    receipt = json.loads(journal.read_text(encoding="utf-8-sig"))
+    assert receipt["status"] == ("FAILED_ROLLED_BACK" if rollback else "COMPLETED")
+    assert (target / "app.txt").read_bytes() == (original if rollback else candidate)
+    if mode in {"ended", "completed_without_backup"}:
+        assert (backup / "app.txt").read_bytes() == edit
+        assert (backup / "added.txt").read_bytes() == b"user-owned added path"
+        if mode == "ended":
+            kept, = map(Path, receipt["retained_paths"])
+            assert (kept / "app.txt").read_bytes() == original
+    else:
+        assert (backup / "app.txt").read_bytes() == original
+        assert {Path(path).read_bytes() for path in receipt["retained_paths"]} == {
+            edit, b"user-owned added path"
+        }

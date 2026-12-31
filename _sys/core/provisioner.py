@@ -732,20 +732,39 @@ def _copy_preserve_tree(src_dir: Path, dest_dir: Path, strip_components: int = 0
             shutil.copy2(str(file_path), str(target_path))
 
 
-def _migrate_preserve_paths(old_dir: Path, tmp_dir: Path, preserve_paths: list) -> None:
-    """Move mutable-state subdirectories (e.g. nodejs's npm-global, which
-    holds the installed claude/codex peer CLIs) from the OLD active dir into
-    the staged tmp_dir before the atomic swap finalizes - otherwise a
-    routine tool/runtime update silently destroys that state."""
-    for rel in preserve_paths:
-        src = old_dir / rel
-        if not src.exists():
+def _retained_settings_error(name: str, cfg: dict, active_dir: Path, sys_dir: Path) -> dict | None:
+    from core import backups
+
+    preserve_paths = cfg.get("preserve_paths") or []
+    if not preserve_paths:
+        return None
+
+    def move_instructions(source: Path, rel: str) -> str:
+        dest = active_dir / rel
+        if os.path.lexists(dest):
+            return f"settings at {source / rel}; reconcile with {dest} before retrying"
+        return f"create {dest.parent} if missing, then move {source / rel} to {dest}"
+
+    retained = [move_instructions(stage, rel)
+                for stage in sorted(active_dir.parent.glob(f"{name}_v*_tmp"))
+                for rel in preserve_paths if os.path.lexists(stage / rel)]
+    for ref in backups.scan(sys_dir).valid:
+        source = ref.meta.get("source_path")
+        if (ref.kind != "legacy-old" or ref.meta.get("op_id") != f"provision-{name}"
+                or ref.meta.get("state") not in {"pending", "orphaned"}
+                or not isinstance(source, str) or Path(source) != active_dir):
             continue
-        dest = tmp_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True) if dest.is_dir() else dest.unlink()
-        shutil.move(str(src), str(dest))
+        payload = ref.path / backups.PAYLOAD
+        settings = [rel for rel in preserve_paths if os.path.lexists(payload / rel)]
+        if settings and not os.path.lexists(active_dir):
+            locations = ", ".join(str(payload / rel) for rel in settings)
+            retained.append(f"run `engram snapshots restore {ref.path.name} --apply` for {locations}")
+        else:
+            retained.extend(move_instructions(payload, rel) for rel in settings)
+    if retained:
+        actions = "\n".join(retained)
+        return {"status": "error", "detail": f"{name}: recover retained settings before retrying.\n{actions}"}
+    return None
 
 
 def _safe_rename(src: Path, dst: Path, max_retries: int = 5, initial_delay: float = 0.1) -> None:
@@ -781,27 +800,8 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
     active_dir = target_root / name
     tmp_dir = target_root / f"{name}_v{declared_version}_tmp"
     preserve_paths = cfg.get("preserve_paths") or []
-    retained = []
-    if preserve_paths:
-        retained = [f"move {stage / rel} to {active_dir / rel}"
-                    for stage in sorted(target_root.glob(f"{name}_v*_tmp"))
-                    for rel in preserve_paths if os.path.lexists(stage / rel)]
-        for ref in backups.scan(sys_dir).valid:
-            source = ref.meta.get("source_path")
-            if (ref.kind != "legacy-old" or ref.meta.get("op_id") != f"provision-{name}"
-                    or ref.meta.get("state") not in {"pending", "orphaned"}
-                    or not isinstance(source, str) or Path(source) != active_dir):
-                continue
-            payload = ref.path / backups.PAYLOAD
-            settings = [rel for rel in preserve_paths if os.path.lexists(payload / rel)]
-            if settings and not os.path.lexists(active_dir):
-                locations = ", ".join(str(payload / rel) for rel in settings)
-                retained.append(f"run `engram snapshots restore {ref.path.name} --apply` for {locations}")
-            else:
-                retained.extend(f"move {payload / rel} to {active_dir / rel}" for rel in settings)
-    if retained:
-        actions = "\n".join(retained)
-        return {"status": "error", "detail": f"{name}: recover retained settings before retrying.\n{actions}"}
+    if retained := _retained_settings_error(name, cfg, active_dir, sys_dir):
+        return retained
 
     if active_dir.is_dir():
         try:
@@ -895,6 +895,10 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
         prepared: list[backups.BackupRef] = []
         moved = False
         backup_warning = ""
+        def prepare_backup(ref: backups.BackupRef) -> None:
+            prepared.append(ref)
+            if preserve_paths:
+                backups.pin(ref)
 
         def move_to_backup(src: str, dst: str) -> None:
             nonlocal moved
@@ -908,7 +912,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                 old_ref = backups.create(
                     sys_dir, "legacy-old", active_dir, reason=f"replaced by {name} {declared_version}",
                     op_id=f"provision-{name}", label=f"{name}-old",
-                    rename=move_to_backup, on_prepared=prepared.append)
+                    rename=move_to_backup, on_prepared=prepare_backup)
                 old_dir = old_ref.path / backups.PAYLOAD
             except (OSError, backups.BackupVerificationError) as e:
                 detail = f"Backup failed: {e}"
@@ -922,6 +926,8 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                             raise FileExistsError(f"restore target already exists: {active_dir}")
                         _safe_rename(old_dir, active_dir)
                         backups.restore(ref)
+                        if preserve_paths:
+                            backups.unpin(ref)
                     except (OSError, backups.BackupVerificationError) as recovery:
                         detail += f"; backup recovery failed for {old_dir}: {recovery}"
                         if not os.path.lexists(active_dir):
@@ -934,33 +940,43 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                     _add_deferred(sys_dir, name, kind)
                     return {"status": "in_use_retry_at_session_boundary", "detail": detail}
 
+        settings = [rel for rel in preserve_paths if old_ref is not None and os.path.lexists(old_dir / rel)]
         try:
-            if old_ref is not None and preserve_paths:
-                _migrate_preserve_paths(old_dir, tmp_dir, preserve_paths)
+            if old_ref is not None:
+                for rel in settings:
+                    shipped = tmp_dir / rel
+                    if shipped.is_dir() and not shipped.is_symlink():
+                        shutil.rmtree(shipped)
+                    elif os.path.lexists(shipped):
+                        shipped.unlink()
             _safe_rename(tmp_dir, active_dir)
         except OSError as e:
             detail = f"Swap to active locked: {e}"
-            settings_recovered = True
-            if preserve_paths and old_ref is not None and old_dir.exists():
-                for rel in preserve_paths:
-                    moved_dest = tmp_dir / rel
-                    orig_src = old_dir / rel
-                    if moved_dest.exists() and not orig_src.exists():
-                        try:
-                            orig_src.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.move(str(moved_dest), str(orig_src))
-                        except OSError as recovery:
-                            settings_recovered = False
-                            detail += f"; settings remain in {moved_dest}: {recovery}"
             if old_ref is not None and old_dir.exists() and not active_dir.exists():
                 try:
                     backups.restore(old_ref, rename=lambda s, d: _safe_rename(Path(s), Path(d)))
+                    if preserve_paths:
+                        backups.unpin(old_ref)
                 except (OSError, ValueError, backups.BackupVerificationError) as recovery:
                     detail += f"; backup recovery failed for {old_dir}: {recovery}"
-            if settings_recovered:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
             _add_deferred(sys_dir, name, kind)
             return {"status": "in_use_retry_at_session_boundary", "detail": detail}
+
+        # Existing settings move straight from the pinned backup into the live
+        # tree. A failed rename leaves the guarded backup as the source of truth.
+        if old_ref is not None:
+            for rel in settings:
+                dest = active_dir / rel
+                try:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    if os.path.lexists(dest):
+                        raise FileExistsError(dest)
+                    _safe_rename(old_dir / rel, dest)
+                except OSError as e:
+                    return {"status": "error", "detail": f"Settings restore from {old_dir / rel} to {dest} failed: {e}"}
+            if preserve_paths:
+                backups.unpin(old_ref)
 
         manifest = {
             "tool" if kind == "tool" else "runtime": name,
@@ -1035,7 +1051,8 @@ def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None
     declared_version = cfg.get("version")
     bin_name = cfg.get("bin", f"{name}.exe")
     if not force and _already_current(dest_dir, manifest_path, cfg, declared_version, bin_name):
-        return {"status": "already_current", "detail": "Version matches manifest"}
+        return (_retained_settings_error(name, cfg, dest_dir, sys_dir)
+                or {"status": "already_current", "detail": "Version matches manifest"})
 
     mechanism = cfg.get("install_mechanism", "zip_tool")
     if mechanism in ("zip_tool", "exe_tool", "sfx_exe"):
@@ -1161,7 +1178,8 @@ def ensure_runtime(name: str, orch: dict | None = None, sys_dir: Path | None = N
         bin_name = cfg.get("bin")
 
     if not force and _already_current(dest_dir, manifest_path, cfg, declared_version, bin_name):
-        return {"status": "already_current", "detail": "Version matches manifest"}
+        return (_retained_settings_error(name, cfg, dest_dir, sys_dir)
+                or {"status": "already_current", "detail": "Version matches manifest"})
     if not force and name == "git" and manifest_path.exists():
         # git.exe's exact subpath varies (cmd/ vs bin/); fall back to a
         # path-agnostic existence check for the already-current fast path.
