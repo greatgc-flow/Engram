@@ -8,18 +8,12 @@ import sys
 import pytest
 
 from test_journal_gates_and_verbs import REPO_ROOT, _run, run_engram
-from pycopy import base_python_exe, copy_python as copy_base_python
+from pycopy import copy_python
 from _sys.core.env_ops import _encode_record, journal_blocks, journal_path
 from core import backups, file_exchange
 from core.env_ops import SimulatedCrash
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows entry points")
-
-
-def copy_python(executable):
-    copy_base_python(executable)
-    for extension in base_python_exe().parent.glob("*.pyd"):
-        shutil.copy2(extension, executable.parent)
 
 
 def break_python(executable):
@@ -375,16 +369,29 @@ def test_selector_preserves_literal_percent_in_installation_path(installation):
     assert journal_blocks(system) is None
 
 
-def test_bootstrap_refuses_when_the_journal_verifier_is_missing(installation):
+@pytest.mark.parametrize("entry, args", [
+    ("engram.cmd", ["tidy", "--dry-run"]),
+    ("_sys/core/bootstrap.bat", ["--skip-update"]),
+    ("_sys/core/dispatch.bat", ["repair", "--archive-journal"]),
+])
+def test_refuses_when_the_journal_verifier_is_missing(installation, entry, args):
     root, system = installation
+    copy_python(system / "env/python/python.exe")
     journal = journal_path(system)
     journal.write_bytes(b"")
-    helper = system / "core/journal_runtime.bat"
-    assert helper.is_file()
-    helper.unlink()
-    result = _run(system / "core/bootstrap.bat", ["--skip-update"], root)
-    assert result.returncode == 14 and "new folder" in result.stdout, result.stdout + result.stderr
+    helpers = [system / "core" / name for name in ("journal_runtime.bat", "journal_recovery.py")]
+    for helper in helpers:
+        helper.unlink()
+    result = _run(root / entry, args, root)
+    output = result.stdout + result.stderr
+    assert result.returncode == 14 and "same Engram release" in output, output
+    assert all(helper.name in output for helper in helpers) and "is not recognized" not in output, output
     assert journal.read_bytes() == b""
+
+    for helper in helpers:
+        shutil.copy2(REPO_ROOT / "_sys/core" / helper.name, helper)
+    preview = run_engram(root, "repair", "--archive-journal")
+    assert preview.returncode == 0 and "Last readable records" in preview.stdout, preview.stdout + preview.stderr
 
 
 @pytest.mark.parametrize("ended", [False, True])

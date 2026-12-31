@@ -107,6 +107,7 @@ set "_JOURNAL_STATUS=0"
 set "_JOURNAL_PY="
 set "_JOURNAL_ACTIVE=0"
 if not exist "%SYS_PATH%\data\state\env-op.journal.jsonl" goto :journal_gate_pass
+if not exist "%SYS_PATH%\core\journal_runtime.bat" goto :journal_helper_missing
 :: Launch can check the journal in the Python process it already needs.
 if exist "%SYS_PATH%\env\python\python.exe" if not exist "%SYS_PATH%\env\python\.packs-only" (
     if "%SUBCMD%"=="" goto :cmd_open
@@ -372,6 +373,12 @@ goto :forward_command
 :journal_blocked
 "%SYS_PATH%\core\journal_runtime.bat" report
 echo Use the same Engram release in a new folder and keep this installation for recovery.
+exit /b 14
+
+:journal_helper_missing
+echo [Error] "%SYS_PATH%\core\journal_runtime.bat" is missing. 1>&2
+echo Unpack the same Engram release in a new folder. 1>&2
+echo Restore missing journal_runtime.bat and journal_recovery.py files from its _sys\core into this installation's core folder, then retry. 1>&2
 exit /b 14
 
 :: ----------------------------------------------------------------------------

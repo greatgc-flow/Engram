@@ -1,8 +1,8 @@
 """Test helper: place a runnable copy of the *base* interpreter at ``dest_exe``.
 
 ``sys.executable`` is a DLL-less launcher when pytest runs under a venv, so copying it alone fails with
-0xC0000135. The base interpreter is copied together with its top-level DLLs / stdlib zip / ``._pth``; a full
-(non-embeddable) install additionally gets a ``pyvenv.cfg`` whose ``home`` points at the base install.
+0xC0000135. Preserve the embedded interpreter's layout. For a full installation, use the same
+``._pth`` mechanism to reach the base standard library and extensions without copying its tree.
 """
 import shutil
 import sys
@@ -19,8 +19,12 @@ def copy_python(dest_exe) -> Path:
     base = base_python_exe()
     base_dir = base.parent
     for f in base_dir.iterdir():
-        if f.is_file() and (f == base or f.suffix.lower() in (".dll", ".zip", "._pth") or f.name.endswith("._pth")):
+        if f.is_file() and (f == base or f.suffix.lower() in (".dll", ".pyd", ".zip", "._pth")):
             shutil.copy(f, dest_exe.parent / (dest_exe.name if f == base else f.name))
     if not any(base_dir.glob("python*._pth")):
-        (dest_exe.parent / "pyvenv.cfg").write_text(f"home = {base_dir}\n", encoding="utf-8")
+        # With a colocated pyvenv.cfg, Python 3.14's path initialization and site
+        # disagree about the environment prefix. This executable is a portable base.
+        dest_exe.with_suffix("._pth").write_text(
+            f".\n{base_dir / 'Lib'}\n{base_dir / 'DLLs'}\nimport site\n", encoding="utf-8",
+        )
     return dest_exe

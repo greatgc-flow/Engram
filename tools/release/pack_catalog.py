@@ -124,6 +124,7 @@ _BOOTSTRAP = ("core/version.json", "core/core_update_helper.ps1", "core/pack_ins
               "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
               "defaults/requirements-runtime.txt", "defaults/windows-bootstrap-cp315.lock.txt",
               "dispatch.json", "core/dispatch.bat", "core/dispatcher.py",
+              "core/journal_runtime.bat", "core/journal_recovery.py",
               "core/apps_store.py", "core/env_manifest.py",
               "core/pack_launch.py", "core/pack_install.py", "core/pack_cli.py",
               "core/python_cli.py", "core/apps_cli.py", "defaults/tool-catalog.v1.json",

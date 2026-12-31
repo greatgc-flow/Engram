@@ -32,11 +32,17 @@ set "SYS_DIR=%ENGRAM_SYS_DIR%"
 :: A non-terminal env-op journal means a Python swap was interrupted. Extracting a fresh Python now would
 :: collide with the half-swapped tree, so refuse before anything is downloaded or created.
 if not exist "%SYS_DIR%\data\state\env-op.journal.jsonl" goto :journal_clear
+if not exist "%SYS_DIR%\core\journal_runtime.bat" goto :journal_helper_missing
 set "_JOURNAL_STATUS=0"
 call "%%SYS_DIR%%\core\journal_runtime.bat" select
 if "%_JOURNAL_STATUS%"=="80" goto :journal_clear
 "%SYS_DIR%\core\journal_runtime.bat" report
 echo Use the same Engram release in a new folder and keep this installation for recovery.
+exit /b 14
+:journal_helper_missing
+echo [Error] "%SYS_DIR%\core\journal_runtime.bat" is missing. 1>&2
+echo Unpack the same Engram release in a new folder. 1>&2
+echo Restore missing journal_runtime.bat and journal_recovery.py files from its _sys\core into this installation's core folder, then retry. 1>&2
 exit /b 14
 :journal_clear
 setlocal enabledelayedexpansion

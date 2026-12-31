@@ -6,6 +6,7 @@ set "SYS_DIR=%~dp0.."
 set "PY=%SYS_DIR%\env\python\python.exe"
 
 if not exist "%SYS_DIR%\data\state\env-op.journal.jsonl" goto :check_python
+if not exist "%SYS_DIR%\core\journal_runtime.bat" goto :journal_helper_missing
 if /i "%~1"=="repair" goto :journal_python
 if /i "%~1"=="doctor" goto :journal_python
 if /i "%~1"=="start" goto :launch_with_journal
@@ -113,11 +114,13 @@ call "%%SYS_DIR%%\core\journal_runtime.bat" select
 if "%_JOURNAL_KIND%/%_JOURNAL_STATUS%"=="primary/80" goto :launch
 
 :journal_refused
-if exist "%SYS_DIR%\core\journal_runtime.bat" (
-    call "%%SYS_DIR%%\core\journal_runtime.bat" report 1>&2
-) else (
-    echo Use the same Engram release in a new folder and keep this installation for recovery. 1>&2
-)
+call "%%SYS_DIR%%\core\journal_runtime.bat" report 1>&2
+exit /b 14
+
+:journal_helper_missing
+echo [Error] "%SYS_DIR%\core\journal_runtime.bat" is missing. 1>&2
+echo Unpack the same Engram release in a new folder. 1>&2
+echo Restore missing journal_runtime.bat and journal_recovery.py files from its _sys\core into this installation's core folder, then retry. 1>&2
 exit /b 14
 
 :apps_only

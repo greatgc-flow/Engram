@@ -150,8 +150,20 @@ def _cmd(path, args, cwd):
 
 def _install_host(root):
     _runner(root / "env/python")
-    for path in (SYS / "core").glob("*.py"):
-        shutil.copy2(path, root / "core" / path.name)
+    # catalog_inputs supplies the verifier pinned by its signed test catalog.
+    shutil.copytree(SYS / "core", root / "core", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "pack-verifier"))
+
+
+def test_host_fixture_copies_journal_recovery_files(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "_runner", lambda destination: None)
+    verifier = tmp_path / "core/pack-verifier/openssl.exe"
+    verifier.parent.mkdir(parents=True)
+    verifier.write_bytes(b"fixture verifier")
+    _install_host(tmp_path)
+    for name in ("journal_runtime.bat", "journal_recovery.py"):
+        assert (tmp_path / "core" / name).read_bytes() == (SYS / "core" / name).read_bytes()
+    assert verifier.read_bytes() == b"fixture verifier"
 
 
 @pytest.mark.parametrize("package", ["contentflow", "ai"])
@@ -320,11 +332,9 @@ def test_batch_gate_routes_pack_recovery(update_root, make_release, provision):
     with pytest.raises(env_ops.SimulatedCrash):
         pack_install.install(update_root, pack.package, pack.source, yes=True, dry_run=False,
                              confirm=None, crash_after=pack_apply.STAGE)
+    _install_host(update_root)
     cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
     (update_root / "core/dispatch.bat").write_text("@echo DISPATCH=%*\n@exit /b 0\n", encoding="ascii")
-    shutil.copy2(SYS / "core/env_ops.py", update_root / "core")
-    shutil.copy2(SYS / "core/journal_runtime.bat", update_root / "core")
-    _runner(update_root / "env/python")
     assert _cmd(cmd, "pack list", update_root.parent).returncode == 14
     result = _cmd(cmd, "update --yes", update_root.parent)
     assert result.returncode == 0 and "DISPATCH=update --yes" in result.stdout
@@ -334,7 +344,6 @@ def test_remove_dry_run_keeps_the_entire_tree(update_root, make_release, provisi
     pack = make_release()
     assert _install(update_root, pack)["exit_code"] == 0
     _install_host(update_root)
-    shutil.copy2(SYS / "core/dispatch.bat", update_root / "core")
     shutil.copy2(SYS / "dispatch.json", update_root)
     cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
@@ -421,11 +430,9 @@ def test_interrupted_remove_restores_partial_quarantine(update_root, make_releas
             pack_remove.remove(update_root, pack.package, yes=True, dry_run=False, confirm=None)
     assert not pack.shim.exists() and not pack.generation.exists() and pack.venv.is_dir()
     assert env_ops.active_journal(update_root)["kind"] == pack_remove.KIND
+    _install_host(update_root)
     cmd = shutil.copy2(SYS.parent / "engram.cmd", update_root.parent)
     (update_root / "core/dispatch.bat").write_text("@echo DISPATCH=%*\n@exit /b 0\n", encoding="ascii")
-    shutil.copy2(SYS / "core/env_ops.py", update_root / "core")
-    shutil.copy2(SYS / "core/journal_runtime.bat", update_root / "core")
-    _runner(update_root / "env/python")
     assert _cmd(cmd, "pack list", update_root.parent).returncode == 14
     if recovery == "update":
         result = _cmd(cmd, "update --yes", update_root.parent)

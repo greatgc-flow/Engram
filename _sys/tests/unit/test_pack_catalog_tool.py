@@ -238,16 +238,11 @@ def transition_root(tmp_path):
     defaults = root / "defaults/packages"
     shutil.copytree(source / "defaults/packages", defaults)
     shutil.copyfile(source.parent / "engram.cmd", root.parent / "engram.cmd")
-    for name in ("dispatch.json", "core/dispatch.bat", "core/dispatcher.py", "core/pack_launch.py",
-                 "core/pack_install.py", "core/pack_cli.py", "core/python_cli.py", "core/apps_cli.py",
-                 "core/apps_store.py", "core/env_manifest.py",
-                 "defaults/tool-catalog.v1.json",
+    shutil.copytree(source / "core", root / "core",
+                    ignore=shutil.ignore_patterns("__pycache__", "pack-verifier", "release-manifests"))
+    for name in ("dispatch.json", "defaults/tool-catalog.v1.json",
                  "defaults/runtimes.json", "defaults/apps.json", "defaults/python-offline-artifacts.json",
-                 "core/bootstrap.bat", "core/bootstrap_pip.py", "core/python_install.py", "core/python_provider.py",
-                 "core/version.json", "core/core_update_helper.ps1", "core/pack_installed.py",
-                 "core/python_artifact.py", "core/apps_artifact.py", "core/python_manager.py",
-                 "defaults/requirements-runtime.txt", "defaults/windows-bootstrap-cp315.lock.txt",
-                 "core/pack_artifact.py", "core/pack_update_catalog.py"):
+                 "defaults/requirements-runtime.txt", "defaults/windows-bootstrap-cp315.lock.txt"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, root / name)
     verifier = root / "core/pack-verifier"
@@ -598,6 +593,7 @@ def test_T099_start_docker_only_on_hosted_windows(monkeypatch):
     ("updated", "core/dispatcher.py"), ("fresh", "defaults/tool-catalog.v1.json"),
     ("fresh", "core/bootstrap_pip.py"), ("updated", "defaults/windows-bootstrap-cp315.lock.txt"),
     ("fresh", "core/bootstrap.bat"), ("updated", "defaults/python-offline-artifacts.json"),
+    ("fresh", "core/journal_runtime.bat"), ("updated", "core/journal_recovery.py"),
     ("updated", "core/pack_artifact.py"), ("fresh", "defaults/apps.json"),
 ])
 def test_T097_channel_bootstrap_drift(transition_root, tmp_path, channel, name):
@@ -918,7 +914,8 @@ def test_T098_fresh_root_comes_from_a_portable_archive(tmp_path):
     drill.extract_fresh_candidate(target)
     root = target / "_sys"
     manifest = json.loads((root / "core/release-manifest.json").read_bytes())
-    for name in ("engram.cmd", "_sys/core/bootstrap.bat", "_sys/defaults/windows-bootstrap-cp315.lock.txt"):
+    for name in ("engram.cmd", "_sys/core/bootstrap.bat", "_sys/core/journal_runtime.bat",
+                 "_sys/core/journal_recovery.py", "_sys/defaults/windows-bootstrap-cp315.lock.txt"):
         assert sha256((target / name).read_bytes()).hexdigest().upper() == manifest["files"][name]
     assert not any((root / name).exists() for name in ("runtimes.json", "tool-catalog.v1.json", "data", "env/python"))
     marker = target / "keep"
