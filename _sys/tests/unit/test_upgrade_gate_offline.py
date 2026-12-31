@@ -60,6 +60,23 @@ _assert_inventory_identical = upgrade_harness.assert_inventory_identical
 _seed_user_data = upgrade_harness.seed_user_data
 
 
+def test_public_update_reports_bounded_legacy_rollback_evidence(tmp_path, monkeypatch):
+    receipt = tmp_path / "_sys/data/temp/core-update/3.11.14/journal.json"
+    receipt.parent.mkdir(parents=True)
+    output = "stale line\n" * 20 + "handoff\n" + "x" * 5000 + "\nFile busy: C:\\Users\\Private Person\\Engram.exe"
+
+    def run(*args, **kwargs):
+        receipt.write_text(json.dumps({"status": "FAILED_ROLLED_BACK", "created_files": ["private/name"]}))
+        return SimpleNamespace(stdout=output, stderr="Reported on stderr", returncode=0)
+    monkeypatch.setattr(upgrade_harness.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="FAILED_ROLLED_BACK") as exc:
+        upgrade_harness.public_update(tmp_path, tmp_path / "_sys", tmp_path / "fault", {}, "3.11.14", "COMPLETED")
+    detail = str(exc.value)
+    assert "created_files=1" in detail and "File busy: <path>" in detail and "Reported on stderr" in detail
+    assert "Private Person" not in detail and "private/name" not in detail and "stale line" not in detail
+    assert len(detail) < 1000
+
+
 @pytest.mark.skipif(os.name != "nt", reason="native historical Windows updater")
 def test_v31113_updater_accepts_pack_free_candidate_and_preserves_installed_packages(tmp_path):
     from tools.winget.build_package import create_portable_archive

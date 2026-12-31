@@ -907,6 +907,7 @@ def test_T099_extended_drill_seals_runtime_inputs(tmp_path, monkeypatch):
         assert kit.read("_sys/defaults/windows-bootstrap-cp315.lock.txt") == drill.bootstrap_pip.WHEEL_LOCK.read_bytes()
 
 
+@pytest.mark.timeout(180)
 def test_T098_fresh_root_comes_from_a_portable_archive(tmp_path):
     from tools.feasibility import windows_pack_recovery as drill
 
@@ -1030,6 +1031,7 @@ def test_T097_candidate_manifest_before_staging(tmp_path, damage):
         drill.verify_portable((payload, sha256(payload).hexdigest()))
 
 
+@pytest.mark.timeout(180)
 @pytest.mark.parametrize("retain", [False, True])
 def test_T098_clean_install_uses_the_compared_zip(tmp_path, monkeypatch, retain):
     from tools.feasibility import windows_pack_recovery as drill
@@ -1059,6 +1061,7 @@ def test_T098_clean_install_uses_the_compared_zip(tmp_path, monkeypatch, retain)
     assert len(seen) == 2 and seen[0] == seen[1] and seen[0]
 
 
+@pytest.mark.timeout(180)
 def test_T098_channel_rejection_stops_before_install(tmp_path, monkeypatch):
     from tools.feasibility import windows_pack_recovery as drill
 

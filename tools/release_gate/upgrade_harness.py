@@ -178,6 +178,14 @@ def build_subprocess_env(overrides: dict) -> dict:
     return env
 
 
+def _update_output_tail(output: str) -> str:
+    safe_lines = []
+    for line in [line.strip() for line in output.splitlines() if line.strip()][-4:]:
+        line = re.sub(r"(?i)(?:file:|[a-z]:[\\/]|(?<!\S)[\\/]).*", "<path>", line)
+        safe_lines.append("<path>" if re.search(r"[\\/]", line) else line[:160])
+    return "\n".join(safe_lines) or "no output"
+
+
 def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version: str, expected: str,
                   *, continuity: bool = False, interpreter: Path | None = None) -> str | None:
     import time
@@ -213,8 +221,6 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
                                 env=build_subprocess_env(env),
                                 cwd=target, timeout=120, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace")
-        sys.stdout.write(result.stdout)
-        sys.stderr.write(result.stderr)
         if result.returncode:
             raise RuntimeError(f"public updater failed: {result.returncode}")
         output = result.stdout + "\n" + result.stderr
@@ -225,9 +231,7 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
             break
         time.sleep(0.1)
     if not journal_path.exists():
-        lines = [line.strip() for line in output.splitlines() if line.strip()]
-        last_line = lines[-1] if lines else "no output"
-        raise RuntimeError(f"updater did not start a core update: {last_line}")
+        raise RuntimeError(f"updater did not start a core update: {_update_output_tail(output)}")
 
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -250,8 +254,11 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
         if type(code) is not int:
             code = "unknown"
         detail = f"expected {expected}, got {journal['status']} phase={phase} code={code}"
+        if isinstance(journal.get("created_files"), list):
+            detail += f" created_files={len(journal['created_files'])}"
         if continuity and isinstance(journal.get("reason"), str):
-            detail += "\n" + journal["reason"]
+            detail += "\n" + _update_output_tail(journal["reason"])
+        detail += "\nUpdater console tail:\n" + _update_output_tail(output)
         raise RuntimeError(detail)
     if expected == "FAILED_ROLLED_BACK" and not continuity:
         undo = journal_path.with_suffix(".json.undo")
