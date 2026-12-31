@@ -1,0 +1,193 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from core import env_ops, file_exchange
+
+
+@pytest.fixture
+def exchange(tmp_path):
+    root = tmp_path / "_sys"
+    tree = root / "env" / "files"
+    tree.mkdir(parents=True)
+    record = root / "data" / "state" / "files.json"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(b"old revision")
+    changes = []
+    for name in ("a", "b", "c"):
+        live = tree / name
+        live.write_bytes(name.encode())
+        prepared = tmp_path / name
+        prepared.write_bytes(name.upper().encode())
+        changes.append(file_exchange.Change(live, file_exchange.digest(live), prepared,
+                                            file_exchange.digest(prepared)))
+    return root, tree, record, changes
+
+
+def apply(exchange, *, verify=lambda: None):
+    root, _, record, changes = exchange
+    return file_exchange.execute(root, changes, record, b"old revision", b"new revision", verify=verify)
+
+
+def assert_original(exchange):
+    root, tree, record, _ = exchange
+    assert [p.read_bytes() for p in sorted(tree.iterdir())] == [b"a", b"b", b"c"]
+    assert record.read_bytes() == b"old revision"
+    assert env_ops.active_journal(root) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing")
+def test_locked_file_prevents_first_write(exchange):
+    _, tree, _, _ = exchange
+    with (tree / "c").open("rb"):
+        result = apply(exchange)
+    assert result["status"] == "failed"
+    assert str(tree / "c") in result["detail"]
+    assert_original(exchange)
+
+
+@pytest.mark.parametrize("name", ["a", "b", "c"])
+def test_failed_incoming_rename_restores_before_image(exchange, name, monkeypatch):
+    _, tree, _, _ = exchange
+    rename = file_exchange._Rename.rename
+    failed = False
+
+    def fail_once(handle, destination):
+        nonlocal failed
+        if destination == tree / name and not failed:
+            failed = True
+            raise PermissionError(destination)
+        rename(handle, destination)
+
+    monkeypatch.setattr(file_exchange._Rename, "rename", fail_once)
+    assert apply(exchange)["phase"] == "ROLLED_BACK"
+    assert failed
+    assert_original(exchange)
+
+
+@pytest.mark.parametrize("boundary", ["rename", "publication", "commit"])
+def test_process_exit_and_idempotent_recovery(exchange, boundary):
+    root, tree, _, _ = exchange
+    code = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from core import env_ops, file_exchange as fx
+root, tree, record = map(Path, sys.argv[2:5])
+boundary = sys.argv[5]
+rename = fx._Rename.rename
+publication = fx._publication
+append_fn = env_ops._append_record_fn
+def rename_or_exit(handle, destination):
+    if boundary == 'rename' and destination == tree / 'b':
+        os._exit(37)
+    rename(handle, destination)
+def publish_or_exit(*args):
+    publication(*args)
+    if boundary == 'publication':
+        os._exit(37)
+def wrap_append(*args):
+    append = append_fn(*args)
+    def append_or_exit(event, **fields):
+        append(event, **fields)
+        if boundary == 'commit' and event == 'PHASE' and fields['name'] == 'COMMITTED':
+            os._exit(37)
+    return append_or_exit
+fx._Rename.rename = rename_or_exit
+fx._publication = publish_or_exit
+env_ops._append_record_fn = wrap_append
+changes = [fx.Change(tree / 'a', fx.digest(tree / 'a'), None, None)]
+for name in ('added/file', 'b', 'c'):
+    prepared = root.parent / ('a' if '/' in name else name)
+    changes.append(fx.Change(tree / name, fx.digest(tree / name), prepared, fx.digest(prepared)))
+fx.execute(root, changes, record, b'old revision', b'new revision', verify=lambda: None)
+"""
+    record = exchange[2]
+    core_root = Path(__file__).resolve().parents[2]
+    child = subprocess.run([sys.executable, "-B", "-c", code, str(core_root), str(root), str(tree),
+                            str(record), boundary], capture_output=True, timeout=20)
+    assert child.returncode == 37, child.stderr.decode(errors="replace")
+    assert not (tree / "a").exists()
+    assert (tree / "added" / "file").read_bytes() == b"A"
+    if boundary == "rename":
+        assert not (tree / "b").exists()
+    else:
+        assert record.read_bytes() == b"new revision"
+    file_exchange.recover(root)
+    if boundary == "commit":
+        assert (tree / "b").read_bytes() == b"B"
+        assert (tree / "c").read_bytes() == b"C"
+        assert record.read_bytes() == b"new revision"
+    else:
+        assert_original(exchange)
+    journal = env_ops.journal_path(root)
+    snapshots = [(path, path.stat().st_mtime_ns) for path in [journal, *tree.rglob("*"), record]]
+    file_exchange.recover(root)
+    assert [(path, path.stat().st_mtime_ns) for path, _ in snapshots] == snapshots
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing")
+def test_locked_publication_rolls_back(exchange):
+    _, tree, record, _ = exchange
+
+    def verify():
+        assert (tree / "c").read_bytes() == b"C"
+
+    with record.open("rb"):
+        result = apply(exchange, verify=verify)
+    assert result["phase"] == "ROLLED_BACK"
+    assert str(record) in result["detail"]
+    assert_original(exchange)
+
+
+def test_publication_flush_failure_restores_record_and_files(exchange, monkeypatch):
+    _, _, record, _ = exchange
+    sync_file = file_exchange._sync_file
+
+    def fail_after_publication(path):
+        if path == record and record.read_bytes() == b"new revision":
+            raise OSError("publication flush failed")
+        sync_file(path)
+
+    monkeypatch.setattr(file_exchange, "_sync_file", fail_after_publication)
+    result = apply(exchange)
+    assert result["phase"] == "ROLLED_BACK"
+    assert "publication flush failed" in result["detail"]
+    assert_original(exchange)
+
+
+def test_successful_reverse_exchange_restores_retained_bytes(exchange):
+    root, tree, record, _ = exchange
+    paths = list(sorted(tree.iterdir()))
+    kept = [root.parent / f"kept-{path.name}" for path in paths]
+    for path, copy in zip(paths, kept):
+        copy.write_bytes(path.read_bytes())
+    assert apply(exchange)["phase"] == "COMMITTED"
+    changes = [file_exchange.Change(path, file_exchange.digest(path), copy, file_exchange.digest(copy))
+               for path, copy in zip(paths, kept)]
+    result = file_exchange.execute(root, changes, record, b"new revision", b"old revision", verify=lambda: None)
+    assert result["phase"] == "COMMITTED"
+    assert_original(exchange)
+
+
+def test_repair_rolls_back_before_diagnosing_venv(exchange, monkeypatch):
+    from core import repair
+
+    root, _, _, _ = exchange
+
+    def interrupt():
+        raise env_ops.SimulatedCrash
+
+    def detect(*args, **kwargs):
+        pytest.fail("pending exchange must be handled before checking a venv")
+
+    with pytest.raises(env_ops.SimulatedCrash):
+        apply(exchange, verify=interrupt)
+    monkeypatch.setattr(repair, "detect", detect)
+    monkeypatch.setattr(repair.layout_migration, "supported_layout", lambda *args, **kwargs: True)
+    result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--rollback"]})
+    assert result["exit_code"] == 0
+    assert_original(exchange)

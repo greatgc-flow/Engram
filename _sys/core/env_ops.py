@@ -10,6 +10,7 @@ from typing import Callable, Optional
 
 JOURNAL_FILENAME = "env-op.journal.jsonl"
 ENVIRONMENT_KIND = "apps-environment"
+FILE_EXCHANGE_KIND = "file-exchange"
 # A step with one of these records was part of the journaled plan: resume/rollback must find it again.
 _RECORDED_STATES = ("started", "done", "failed")
 
@@ -308,7 +309,8 @@ def _do_rollback(ctx: OpContext, started_a: list[Step], append_record: Callable,
             fail_name = started_a[-1].name if started_a else "unknown"
         append_record("STEP", name=fail_name, state="failed(undo)", error=str(e))
         append_record("PHASE", name="ROLLBACK_FAILED")
-        detail = str(e) if ctx.kind == ENVIRONMENT_KIND else f"rollback failed on {fail_name}"
+        detail = (str(e) if ctx.kind in (ENVIRONMENT_KIND, FILE_EXCHANGE_KIND)
+                  else f"rollback failed on {fail_name}")
         return {"status": "failed", "operation": ctx.kind, "op_id": ctx.op_id, "phase": "ROLLBACK_FAILED", "detail": detail, "failed_step": fail_name, "exit_code": 13}
 
 def _peek_op_id(sys_dir: Path) -> str:
@@ -419,17 +421,38 @@ def execute(
                     append_record("STEP", name=step.name, state="failed", error=str(e))
                     steps_state[step.name] = "failed"
                     result = _do_rollback(ctx, started_a, append_record, steps_state)
-                    if kind == ENVIRONMENT_KIND and result["phase"] == "ROLLED_BACK":
+                    if kind in (ENVIRONMENT_KIND, FILE_EXCHANGE_KIND) and result["phase"] == "ROLLED_BACK":
                         result["detail"] = str(e)
                     return result
-                append_record("STEP", name=step.name, state="done",
-                              data={} if kind == ENVIRONMENT_KIND else ctx.data)
+                if kind != FILE_EXCHANGE_KIND:
+                    append_record("STEP", name=step.name, state="done",
+                                  data={} if kind == ENVIRONMENT_KIND else ctx.data)
                 steps_state[step.name] = "done"
 
             if crash_after == step.name:
                 raise SimulatedCrash(f"Crash after {step.name}")
 
-        append_record("PHASE", name="COMMITTED")
+        if kind == FILE_EXCHANGE_KIND:
+            offset = jpath.stat().st_size
+            try:
+                append_record("PHASE", name="COMMITTED")
+            except OSError as exc:
+                # Withdraw a commit whose write/flush failed before touching the before-image.
+                # If that also fails, leave both images for the journal's recovery decision.
+                try:
+                    with jpath.open("r+b") as journal:
+                        journal.truncate(offset)
+                        journal.flush()
+                        os.fsync(journal.fileno())
+                except OSError as blocked:
+                    raise JournalError(f"Cannot resolve commit at {jpath}: {blocked}. "
+                                       "Run engram repair --rollback.") from blocked
+                result = _do_rollback(ctx, started_a, append_record, steps_state)
+                if result["phase"] == "ROLLED_BACK":
+                    result["detail"] = str(exc)
+                return result
+        else:
+            append_record("PHASE", name="COMMITTED")
 
         post_failed = []
         for step in group_b:
@@ -479,6 +502,8 @@ def resume(
 
         op_id = active["op_id"]
         kind = active["kind"]
+        if kind == FILE_EXCHANGE_KIND:
+            raise JournalError("Run engram repair --rollback for an interrupted file exchange.")
         phase = active["phase"]
         paths_dict = active["paths"]
 

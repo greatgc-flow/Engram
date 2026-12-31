@@ -61,6 +61,12 @@ PortaKit catalog.json supplies 20 tools and two individually selectable Notepad+
 | ContentFlow contentflow/tools_cli.py | Preserve tools list/check/path/install/update/remove, group filters, receipts and path plus SHA output. In managed mode delegate writes through the new owner after cutover. Read existing slot tools and explicit tools-dir without seizing them. Standalone remains separate. |
 | PortaKit portakit.py, tool_executables.py, scripts/plugin_offline.py | Carry forward archive constraints, exact extractor checks, config and missing-file rules, plugin staging and relative executable discovery. Retain provenance and exclude arbitrary scripts. |
 
+### Shared file exchange
+
+The package adapter supplies approved file paths, before and after digests, prepared bytes and a revision record. The shared exchange takes the environment writer lock, rechecks approval, retains the before-image and journals the operation before changing live files. On Windows it holds rename handles for all changed files through the last rename. Verification reads the final paths after those handles close. Publication and commit follow verification. Readers check the journal before using a revision record because individual file renames can be visible during the exchange. [File exchange implementation](../../../_sys/core/file_exchange.py)
+
+An interrupted exchange restores the exact before-image through `engram repair --rollback` on the base Python. Recovery accepts the temporary absence between replacement renames, skips restored files, preserves unexpected bytes and removes only empty directories created by the exchange. A package adapter can undo a committed revision by preparing a new exchange from retained inputs.
+
 ### Minimal new interfaces
 
 - apps_catalog.load(defaults, overrides, overlay) → immutable Catalog or diagnostics. Existing deployed pins win over newer defaults until an explicit change. Project existing sources into one view, never persist a second editable copy of existing pins. After cutover new-only rows live once under defaults/apps with references to existing IDs. Generate any standalone catalog from the same records at build time.

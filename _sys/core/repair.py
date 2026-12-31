@@ -745,9 +745,26 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     only_set = set(args.only.split(",")) if args.only else None
     seams = ctx.get("seams", {})
     input_fn = seams.get("input_fn", input)
+
+    pending = env_ops.journal_blocks(sys_dir)
+    if pending and pending["kind"] == env_ops.FILE_EXCHANGE_KIND:
+        if not args.rollback:
+            detail = (f"File exchange {pending['op_id']} needs recovery. "
+                      "Run engram repair --rollback.")
+            return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 14}
+        from core import file_exchange
+
+        try:
+            result = file_exchange.recover(sys_dir, pending)
+        except (OSError, ValueError, env_ops.JournalError) as exc:
+            return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
+        if result is None:
+            return {"status": "success", "operation": "repair", "detail": "No file exchange remains pending.",
+                    "exit_code": 0}
+        return _cli_result(result, mode="rollback")
     
     if only_set == {"python-envs"}:
-        detection = {"journal": env_ops.journal_blocks(sys_dir)}
+        detection = {"journal": pending}
     else:
         detection = detect(sys_dir, base_dir, now=seams.get("now"))
     
