@@ -217,7 +217,7 @@ def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
         print(f"  {line}")
         if label is None:
             return [line], None, (f"pack recovery failed: {outcome.get('detail')}. "
-                                  "Run engram repair --rollback after fixing the cause.")
+                                  f"Run {env_ops.install_command(sys_dir, 'repair --rollback')} after fixing the cause.")
         lines, unresolved, fresh = _managed_pack_report(sys_dir, allow_download=allow_download)
         for item in lines:
             print(f"  {item}")
@@ -240,7 +240,7 @@ def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
         if phase != "COMMITTED" and failure is None:
             failure = f"{finding.package}/{finding.profile} pack change did not complete"
             if phase not in (None, "ROLLED_BACK", "NOT_ATTEMPTED"):
-                failure += "; run engram update or engram repair --rollback to recover"
+                failure += f". Run {env_ops.install_command(sys_dir, 'repair --rollback')} to recover"
     unresolved = None
     if not failure:
         _, unresolved, fresh = _managed_pack_report(sys_dir, allow_download=allow_download)
@@ -829,7 +829,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             if python_exit == 14:
                 return {"status": "failed", "exit_code": 14, **extra_receipt,
                         "detail": f"{python_failed} Finish the current Engram lifecycle operation or run "
-                                  "engram repair --resume or engram repair --rollback if recovery is pending."}
+                                  f"{env_ops.install_command(sys_dir, 'repair --resume')} or "
+                                  f"{env_ops.install_command(sys_dir, 'repair --rollback')} if recovery is pending."}
             if python_failed or pack_failed:
                 return {"status": "failed", "detail": python_failed or pack_failed,
                         "exit_code": 1, **extra_receipt}
@@ -843,7 +844,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         if active is not None:
             raise env_ops.JournalError(
                 f"Environment operation {active['op_id']} requires recovery. "
-                "Run engram repair --resume or engram repair --rollback.")
+                f"Run {env_ops.install_command(sys_dir, 'repair --resume')} or "
+                f"{env_ops.install_command(sys_dir, 'repair --rollback')}.")
     except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
         return {"status": "failed", "detail": str(exc), "exit_code": 14, **extra_receipt}
 

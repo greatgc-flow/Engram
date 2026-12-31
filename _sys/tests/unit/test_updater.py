@@ -278,7 +278,7 @@ def test_bare_update_preserves_a_pending_runtime_journal(bare_update, monkeypatc
     assert env_lock.inspect(bare_update)["state"] == "free"
     result = updater.run({"args": ["--yes"]})
     assert result["exit_code"] == 14
-    assert "engram repair --resume" in result["detail"]
+    assert 'dispatch.bat" repair --resume' in result["detail"]
     assert journal.read_bytes() == before
     assert env_lock.inspect(bare_update)["state"] == "free"
 

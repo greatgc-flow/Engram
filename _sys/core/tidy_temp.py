@@ -536,9 +536,11 @@ def plan_purge_legacy() -> dict:
 
 def _purge_refusal(paths: list[Path]) -> tuple[int, str] | None:
     """Why --purge-legacy --apply must not run right now (exit code, reason), or None. Fails closed."""
-    if _active_journal() is not None:
-        return 14, ("an unfinished environment operation journal exists (recovery backups must be kept). "
-                    "Run 'engram repair --resume' or 'engram repair --rollback' first.")
+    try:
+        if active := env_ops.active_journal(_SYS_DIR):
+            return 14, f"An unfinished environment operation journal exists. Run {env_ops.recovery_command(active, _SYS_DIR)}."
+    except (OSError, env_ops.JournalUnreadable) as exc:
+        return 14, str(exc)
     if env_lock.inspect(_SYS_DIR).get("state") == "held":
         return 11, "an environment operation holds the environment lock; retry when it has finished."
     try:

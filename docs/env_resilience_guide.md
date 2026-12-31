@@ -30,6 +30,8 @@ Design record: [`design/engram-env-resilience-design-2026-10-02.md`](design/engr
 | venv packages only | `engram update --only packages [--all-packages]` |
 | Interrupted operation (journal not terminal) | `engram repair --resume` (roll forward) or `engram repair --rollback` (undo); both hand off to the runner automatically when Python is involved |
 | Unsure | `engram doctor` reports drift, journal state, stale registry entries |
+| Committed journal with unfinished post steps | `engram repair --resume` finishes the post steps |
+| Journal has no readable phase | Follow the [damaged journal procedure](#damaged-environment-journal) |
 
 
 For Python swaps, a PATCH keeps `env/venv` and its packages and refreshes
@@ -49,6 +51,25 @@ Useful flags: `--apply`, `--dry-run` (no-op alias of the default for new plans; 
 
 Exit codes are listed per command in [`cli_reference.md`](cli_reference.md#exit-codes) (`engram <command> --help`).
 `75` is a hand-off to the runner interpreter, handled by `dispatch.bat`, not an error.
+
+## Damaged environment journal
+
+Run `engram repair --archive-journal` to see the journal timestamp, last readable records,
+and the results of the Python, venv, and manifest checks. The preview also lists
+pending backups, exchange work, staged paths, and remaining operation work.
+Run the printed recovery steps in PowerShell in the order shown. Each move
+requires a vacant destination. For exchange work without a destination map,
+inspection records a permanent archive block. Restore the installation from a
+full copy or set it up in a new folder.
+
+Once all unfinished work is clear, run the printed command with `--yes` in Command Prompt.
+Repair moves the journal unchanged to a dated `_sys/data/state/journal-recovery-*`
+folder. Run the printed doctor command and keep the recovery folder.
+
+If a program holds the journal open, close it and retry. If no local Python can start,
+unpack the same release in a new folder, bootstrap Python there if needed, and run the
+printed `repair --inspect-journal` command from that folder. The command uses the new
+Python on the original installation and prints the applicable next step.
 
 ## Backups and `engram snapshots`
 

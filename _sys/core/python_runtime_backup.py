@@ -75,8 +75,8 @@ def _read(path, limit=python_registry._MAX_BYTES):
 def _journal_clear(root):
     for name in (env_lock.LOCK_FILENAME, env_ops.JOURNAL_FILENAME):
         python_registry._state_file(root, name)
-    if env_ops.active_journal(root) is not None:
-        raise env_ops.JournalError("Run engram repair --resume or --rollback before using Python runtime backups.")
+    if active := env_ops.active_journal(root):
+        raise env_ops.JournalError(f"Run {env_ops.recovery_command(active, root)} before using Python runtime backups.")
 
 
 def _publish_new(source, target):
@@ -222,7 +222,7 @@ def recovery_steps(root, active, mode):
         if not data and not active["steps"] and active["phase"] == "PLANNED":
             if mode == "rollback":
                 return []
-            raise ValueError("Publication intent was interrupted. Run engram repair --rollback.")
+            raise ValueError(f"Publication intent was interrupted. Run {env_ops.install_command(root, 'repair --rollback')}.")
         if (active["kind"] != KIND or not isinstance(data.get("after"), str)
                 or "before" not in data or data["before"] not in (None, data["after"])
                 or not isinstance(data.get("locks"), dict)

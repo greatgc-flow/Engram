@@ -149,7 +149,7 @@ def test_purge_refuses_while_journal_is_active(env, tmp_path, monkeypatch, capsy
     _write_active_journal(sys_dir)
     rc, out = _run(monkeypatch, capsys, "--only", "backups", "--purge-legacy", "--apply", "--yes")
     assert rc == 14
-    assert "journal" in out.lower() and "engram repair" in out
+    assert "journal" in out.lower() and f'"{sys_dir / "core/dispatch.bat"}" repair --rollback' in out
     assert reg.path.exists()
 
 

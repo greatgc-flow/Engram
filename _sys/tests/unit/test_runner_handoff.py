@@ -350,12 +350,14 @@ def test_dispatch_bat_handoff_errors_leave_stdout_empty(bat_root, handoff_text, 
 
 
 def test_dispatch_missing_recovery_interpreter_leaves_stdout_empty(bat_root):
+    shutil.copy2(DISPATCH.parent / "journal_runtime.bat", bat_root / "_sys" / "core")
     (bat_root / "_sys" / "env" / "python" / "python.exe").unlink()
     (bat_root / "_sys" / "data" / "state" / "env-op.journal.jsonl").touch()
     proc = _run_bat(bat_root / "_sys" / "core" / "dispatch.bat", ["repair", "--resume"], bat_root)
-    assert proc.returncode == 1
+    assert proc.returncode == 14
     assert proc.stdout == ""
     assert "No usable Python interpreter" in proc.stderr
+    assert "repair --inspect-journal" in proc.stderr
 
 
 def test_dispatch_bat_never_loops_when_already_in_the_runner(bat_root):

@@ -627,8 +627,8 @@ def _previous(root, record, current, identity, declarations):
 
 
 def _check_pending(root):
-    if env_ops.active_journal(root):
-        raise ValueError("An environment operation is unfinished. Run engram repair --rollback.")
+    if active := env_ops.active_journal(root):
+        raise ValueError(f"An environment operation is unfinished. Run {env_ops.recovery_command(active, root)}.")
 
 
 def _check_drift(actual, expected, before, *, adopted):

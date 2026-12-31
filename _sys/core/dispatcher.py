@@ -9,6 +9,12 @@ import datetime
 import importlib
 from pathlib import Path
 
+_launch_receipt = os.environ.pop("ENGRAM_LAUNCH_RECEIPT", "")
+if __name__ == "__main__" and _launch_receipt:
+    receipt = Path(_launch_receipt)
+    if receipt.parent == Path(os.environ.get("TEMP", "")) and receipt.match("engram-start-*.tmp") and receipt.is_dir():
+        receipt.rmdir()
+
 sys_dir = Path(__file__).parent.parent.resolve()
 base_dir = sys_dir.parent
 
@@ -225,6 +231,12 @@ def run_pipeline(cmd: str, extra_args: list) -> None:
         cli_help.print_verb_help(help_verb)
         return
 
+    if cmd == "start" and _launch_receipt:
+        try:
+            env_ops.require_launch_ready(sys_dir)
+        except env_ops.JournalError as exc:
+            raise PipelineFailure(str(exc), 14) from exc
+
     cfg        = _load_json(dispatch_path)
     pipelines  = cfg.get("pipelines", {})
     operations = cfg.get("operations", {})
@@ -290,4 +302,9 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["repair"] and {"--resume", "--rollback"}.intersection(sys.argv[2:]):
+        executable_dir = Path(sys.executable).resolve().parent
+        if executable_dir not in ((sys_dir / "env" / name).resolve() for name in ("python", "python.new")):
+            # The separately installed interpreter is already outside the two swap trees.
+            os.environ["ENGRAM_IN_RUNNER"] = "1"
     sys.exit(main(sys.argv))

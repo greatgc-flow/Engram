@@ -103,10 +103,21 @@ exit /b 0
 :: A non-terminal env-op journal means a Python/venv swap or relocation was interrupted. Only recovery,
 :: read-only and help verbs may run; everything else (including the first-run bootstrap path, i.e. plain
 :: `engram`) is refused.
-call :journal_active
-if "%_JOURNAL_ACTIVE%"=="2" if /i "%SUBCMD%"=="repair" goto :forward_command
-if "%_JOURNAL_ACTIVE%"=="2" if /i not "%SUBCMD%/%~2/%~3"=="apps/environment/list" goto :journal_unreadable
-if not "%_JOURNAL_ACTIVE%"=="1" goto :journal_gate_pass
+set "_JOURNAL_STATUS=0"
+set "_JOURNAL_PY="
+set "_JOURNAL_ACTIVE=0"
+if not exist "%SYS_PATH%\data\state\env-op.journal.jsonl" goto :journal_gate_pass
+:: Launch can check the journal in the Python process it already needs.
+if exist "%SYS_PATH%\env\python\python.exe" if not exist "%SYS_PATH%\env\python\.packs-only" (
+    if "%SUBCMD%"=="" goto :cmd_open
+    if /i "%SUBCMD%"=="open" goto :cmd_open
+)
+call "%%SYS_PATH%%\core\journal_runtime.bat" select
+if /i "%SUBCMD%"=="repair" if defined _JOURNAL_PY goto :forward_command
+if "%_JOURNAL_STATUS%"=="80" goto :journal_gate_pass
+if "%_JOURNAL_STATUS%"=="83" if /i "%SUBCMD%/%~2/%~3"=="apps/environment/list" goto :journal_gate_pass
+for %%S in (0 82 83 84) do if "%_JOURNAL_STATUS%"=="%%S" goto :journal_blocked
+set "_JOURNAL_ACTIVE=1"
 for %%V in (help --help -h /? version --version -v python doctor isolation repair relocate snapshots) do if /i "%SUBCMD%"=="%%V" goto :journal_gate_pass
 if /i "%SUBCMD%"=="apps" if /i "%~2"=="recover" goto :journal_gate_pass
 if /i "%SUBCMD%"=="update" (
@@ -288,6 +299,7 @@ exit /b 0
 :cmd_pack
 :cmd_isolation
 :cmd_doctor
+if defined _JOURNAL_PY goto :forward_command
 call :check_setup
 if errorlevel 1 exit /b 1
 goto :forward_command
@@ -357,34 +369,9 @@ goto :forward_command
 :: ----------------------------------------------------------------------------
 :: Interrupted-operation journal helpers (design section 9)
 :: ----------------------------------------------------------------------------
-:journal_active
-set "_JOURNAL_ACTIVE=0"
-if not exist "%SYS_PATH%\data\state\env-op.journal.jsonl" exit /b 0
-set "_JOURNAL_ACTIVE=2"
-set "_JOURNAL_PY=%SYS_PATH%\env\python\python.exe"
-if not exist "%_JOURNAL_PY%" set "_JOURNAL_PY=%SYS_PATH%\env\apps-python\python.exe"
-if not exist "%_JOURNAL_PY%" exit /b 0
-"%_JOURNAL_PY%" -I -S -B "%SYS_PATH%\core\env_ops.py" "%SYS_PATH%\." >nul 2>&1 && set "_JOURNAL_ACTIVE=0"
-if errorlevel 14 if not errorlevel 15 set "_JOURNAL_ACTIVE=1"
-exit /b 0
-
-:journal_unreadable
-echo [Error] Cannot verify "%SYS_PATH%\data\state\env-op.journal.jsonl". The environment state is unknown.
-echo         An interrupted operation may require recovery. If another program holds the file, try again after it releases it.
-if exist "%SYS_PATH%\env\python\python.exe" "%SYS_PATH%\env\python\python.exe" -I -S -B -c "import subprocess,sys; print(subprocess.list2cmdline(['engram', *sys.argv[1:]]))" %*
-exit /b 14
-
 :journal_blocked
-echo [Error] An environment operation was interrupted; its journal is still open.
-findstr /l /c:"\"kind\":\"file-exchange\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
-if not errorlevel 1 (
-    echo         Run engram repair --rollback.
-    exit /b 14
-)
-echo         For app files use engram apps recover resume or engram apps recover rollback.
-echo         For other operations use:
-echo           engram repair --resume      continue where it stopped
-echo           engram repair --rollback    undo it
+"%SYS_PATH%\core\journal_runtime.bat" report
+echo Use the same Engram release in a new folder and keep this installation for recovery.
 exit /b 14
 
 :: ----------------------------------------------------------------------------

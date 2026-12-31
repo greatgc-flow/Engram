@@ -392,6 +392,8 @@ def create_file(
         "size_bytes": source.stat().st_size, "ttl_days": ttl_days, "min_keep": min_keep,
         "pinned": False, "restore_hint": None,
     }
+    if not copy:
+        meta["source_file"] = str(source.absolute())
     _write_meta(dest, meta)
     target = dest / PAYLOAD / source.name
     if copy:
@@ -810,7 +812,8 @@ def snapshots_main(ctx: dict) -> dict:
             return _ok()
         from core import env_ops  # local import, like env_lock above
         journal_msg = ("An environment operation was interrupted; its journal is still open. "
-                       "Finish or undo it before restoring: engram repair --resume | engram repair --rollback")
+                       f"Finish or undo it before restoring: {env_ops.install_command(sys_dir, 'repair --resume')} | "
+                       f"{env_ops.install_command(sys_dir, 'repair --rollback')}")
         try:
             if env_ops.active_journal(sys_dir):
                 return _fail(journal_msg, 14)

@@ -100,7 +100,7 @@ def test_unreadable_pending_exchange_rejects_repair(exchange, mode):
         assert result["exit_code"] != 0
         assert str(path) in result["detail"]
         assert "another program" in result["detail"].lower()
-        assert f"engram repair {mode} --json" in result["detail"].splitlines()
+        assert env_ops.install_command(root, f"repair {mode} --json") in result["detail"].splitlines()
         assert (tree / "a").read_bytes() == b"A"
     assert file_exchange.recover(root)["phase"] == "ROLLED_BACK"
     assert_original(exchange)
@@ -159,7 +159,7 @@ def test_locked_journal_after_terminal_phase_is_warning(exchange, phase, monkeyp
                   repair.repair_main({"sys_dir": root, "base_dir": root.parent,
                                       "args": ["--rollback", "--json"]}))
         assert result["exit_code"] == 0, result
-        assert "engram repair --rollback" in capsys.readouterr().err.splitlines()
+        assert env_ops.install_command(root, "repair --rollback") in capsys.readouterr().err.splitlines()
     finally:
         if locked is not None:
             locked.close()

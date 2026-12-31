@@ -58,6 +58,7 @@ explicit `engram open PATH`; relative paths use the caller directory.
 | Fix a broken Python/venv, launchers or manifest | `engram repair`, then `engram repair --apply` |
 | Fix things after moving or renaming the folder | `engram relocate`, then `engram relocate --apply` |
 | Finish or undo an interrupted operation | `engram repair --resume` or `engram repair --rollback` |
+| Inspect a journal with no readable phase | `engram repair --archive-journal`. [Damaged journal procedure](env_resilience_guide.md#damaged-environment-journal) |
 | Check whether Windows Sandbox / WSL2 isolation is available | `engram isolation check` |
 | Reclaim disk space | `engram tidy`, then `engram tidy --apply` |
 | Get rid of leftover `_sys\env\<name>_old` folders | `engram tidy --adopt-legacy --apply` (kept 14 days) or `engram tidy --purge-legacy --apply` (now) |
@@ -148,12 +149,12 @@ Usage: engram open [PATH] [ARGS...]
 
 Description:
   Opens PATH as a workspace: a folder starts VS Code there; a file is run
-  (.py with the managed Python, .bat/.cmd directly, anything else with its
+  (.py with the managed Python, .bat/.cmd/.exe directly, anything else with its
   default app). Without PATH the default workspace is opened.
   Set ENGRAM_STARTUP to cmd for a shell only or to an absolute .exe path
   for a single application. Clear it to restore the VS Code default.
   Explicit paths take precedence over ENGRAM_STARTUP.
-  Relative PATH uses the caller directory. ARGS are passed to script files.
+  Relative PATH uses the caller directory. Scripts and executables take ARGS.
   Use explicit open PATH; bare paths are not commands.
   Double-clicking Engram.exe opens VS Code without a persistent console.
   The first run keeps the console for setup.
@@ -179,7 +180,7 @@ Examples:
   engram open tools\build.cmd
 
 Exit codes:
-  0   opened (or help shown); scripts return their child exit code
+  0   opened or help shown. Scripts and executables return their exit code.
   1   setup declined/failed, or the requested editor could not launch
   2   path not found or unknown option
   14  an interrupted environment operation blocks Engram (run: engram repair)
@@ -890,6 +891,8 @@ engram repair - detect and fix environment drift
 Usage: engram repair [--apply] [--dry-run] [--yes] [--only LIST] [--offline]
                      [--remap-ai-state] [--json]
        engram repair --resume | --rollback
+       engram repair --inspect-journal
+       engram repair --archive-journal [--yes]
 
 Description:
   Finds a broken venv, stale launchers, a missing Python, a missing manifest
@@ -904,6 +907,12 @@ Description:
   Failed writes after commit exit 1 and keep the updated environment.
   Fix write access or available disk space, then run engram repair --resume.
   Pending writes block new operations; committed swaps cannot be rolled back.
+  If the journal has no readable phase, --archive-journal shows its last
+  readable records, consistency findings, and any unfinished recovery work.
+  Follow the printed recovery steps before adding --yes. The original journal
+  moves unchanged to a dated folder under _sys/data/state once recovery work
+  is clear. Run the doctor command printed after the move.
+  For a locked journal, close the program holding it and retry.
   --only venv also previews ~* pip leftovers in managed Lib/site-packages.
   --apply quarantines recognized pip duplicates only when sibling RECORD files
   verify a healthy install. Shared namespace directories alone are not proof.
@@ -937,6 +946,10 @@ Options:
                    (default: off;
                    mutually exclusive with --rollback)
   --rollback       Undo an interrupted operation (default: off)
+  --inspect-journal  Show what the journal permits and print the next command
+                     (default: off)
+  --archive-journal  Preview moving a journal that has no readable phase
+                     (default: off)
   --json           One final JSON plan/result in every mode (default: off)
   -h, --help, /?   Show this help (default: off)
 
@@ -957,7 +970,7 @@ Exit codes:
   11  precondition failed, or no terminal and no --yes (nothing was changed)
   12  verification failed and the change was rolled back
   13  rollback failed (run: engram repair --rollback)
-  14  an unfinished operation blocks the request (use --resume/--rollback)
+  14  the journal blocks the request (follow the recovery step shown)
 
 See also:
   engram relocate    the same engine, for a moved or renamed folder

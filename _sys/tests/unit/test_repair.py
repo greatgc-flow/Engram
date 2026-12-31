@@ -479,7 +479,7 @@ def test_cli_resume_reports_committed_write_failure_then_recovers(tmp_path, monk
         assert reported["recovery"] == result["recovery"]
     else:
         assert text.count("[Warning] Python update committed, but state writes failed:") == 1
-        assert "engram repair --resume (operation cli-post-fault)" in text
+        assert 'dispatch.bat" repair --resume (operation cli-post-fault)' in text
         assert "[OK]" not in text
     broken[0] = False
     assert repair.repair_main(ctx)["exit_code"] == 0

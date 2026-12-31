@@ -65,7 +65,7 @@ def test_snapshots_restore_apply_is_refused_with_14_while_a_journal_is_open(sys_
     result = backups.snapshots_main({"sys_dir": sys_dir, "args": ["restore", ref.path.name, "--apply"]})
     assert result["exit_code"] == 14
     out = capsys.readouterr().out
-    assert "engram repair --resume" in out and "engram repair --rollback" in out
+    assert 'dispatch.bat" repair --resume' in out and 'dispatch.bat" repair --rollback' in out
     assert not target.exists() and (ref.path / backups.PAYLOAD / "a.txt").exists()
 
 

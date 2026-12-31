@@ -50,6 +50,18 @@ def test_check_python_missing_is_error(tmp_path, monkeypatch):
     assert r["ok"] is False and r["level"] == "error"
 
 
+def test_check_python_refuses_a_failed_version_probe(tmp_path, monkeypatch):
+    sys_dir = tmp_path / "_sys"
+    _write_runtimes(sys_dir)
+    python = sys_dir / "env/python/python.exe"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    subprocess = doctor.subprocess
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs:
+                        subprocess.CompletedProcess(command, 1, "", "Python 3.14.5"))
+    assert doctor.check_python(sys_dir)["ok"] is False
+
+
 def test_check_components_npm_tool_present_via_npm_global(tmp_path):
     sys_dir = tmp_path / "_sys"
     _write_runtimes(sys_dir)

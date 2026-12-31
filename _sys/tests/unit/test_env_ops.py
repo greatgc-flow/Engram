@@ -4,6 +4,7 @@ import hashlib
 import concurrent.futures
 import time
 import builtins
+from core import env_ops
 from core.env_ops import (
     execute, resume, rollback, active_journal, journal_blocks, current_phase, read_journal,
     journal_path, Step, OpContext, SimulatedCrash, JournalError, new_op_id, JOURNAL_FILENAME
@@ -395,7 +396,7 @@ def test_state_write_faults_execute_resume_and_recovery(tmp_path, capsys, failed
             "[Warning] Python update committed, but state writes failed: "
             + ", ".join(failed) + ". Exit 1; pin/manifest may be stale.\n"
             + "Recovery: fix write access or available disk space, then run "
-            + f"engram repair --resume (operation {op_id}).\n")
+            + f"{env_ops.install_command(sys_dir, 'repair --resume')} (operation {op_id}).\n")
         assert result["recovery"] in text and result["quiet"] is True
         with pytest.raises(JournalError, match="active journal"):
             execute(sys_dir, "other", [])

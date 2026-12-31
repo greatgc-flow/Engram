@@ -12,6 +12,8 @@ from typing import Callable, Optional
 JOURNAL_FILENAME = "env-op.journal.jsonl"
 ENVIRONMENT_KIND = "apps-environment"
 FILE_EXCHANGE_KIND = "file-exchange"
+PHASES = ("PLANNED", "STEPS_RUNNING", "ROLLING_BACK", "ROLLBACK_FAILED", "COMMITTED", "ROLLED_BACK")
+INVALID_RECORDS_STEP = "Restore the verified journal for this operation from backup, then retry."
 # A step with one of these records was part of the journaled plan: resume/rollback must find it again.
 _RECORDED_STATES = ("started", "done", "failed")
 
@@ -40,6 +42,12 @@ class JournalError(RuntimeError):
     pass
 
 class JournalUnreadable(JournalError):
+    pass
+
+class JournalDamaged(JournalUnreadable):
+    pass
+
+class JournalInvalidRecords(JournalUnreadable):
     pass
 
 def utc_now() -> str:
@@ -96,7 +104,7 @@ def _read_journal_bytes(path: Path) -> Optional[bytes]:
         return None
     except OSError as e:
         raise JournalUnreadable(f"Failed to read journal {path}: {e}. The environment state is unknown. "
-                                "Another program holds the file. Try again after it releases the file.") from e
+                                "If another program holds the journal, close it and try again.") from e
 
 def read_journal(sys_dir: Path | str) -> list[dict]:
     data = _read_journal_bytes(journal_path(sys_dir))
@@ -146,7 +154,7 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
         if isinstance(r.get("data"), dict):
             data.update(r["data"])
         evt = r.get("event")
-        if evt == "PHASE":
+        if evt == "PHASE" and r.get("name") in PHASES:
             phase = r.get("name")
             if "op_id" in r:
                 op_id = r["op_id"]
@@ -165,7 +173,7 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
         elif evt in ("STEP", "POST"):
             steps[r["name"]] = r["state"]
 
-    if phase not in ("PLANNED", "STEPS_RUNNING", "ROLLING_BACK", "ROLLBACK_FAILED", "COMMITTED", "ROLLED_BACK"):
+    if phase is None:
         return None
 
     pending_post = [p for p in planned_posts if steps.get(p) != "done"]
@@ -181,10 +189,30 @@ def _read_operation(sys_dir: Path | str) -> tuple[list[dict], Optional[dict]]:
     try:
         journal = _parse_journal(records)
     except (KeyError, TypeError) as exc:
-        raise JournalUnreadable(f"Journal {path} has invalid records. The environment state is unknown.") from exc
+        require_valid_phase(path, records)
+        raise JournalInvalidRecords(f"Journal {path} has invalid records. {INVALID_RECORDS_STEP}") from exc
     if journal is None:
-        raise JournalUnreadable(f"Journal {path} has no valid phase. The environment state is unknown.")
+        require_valid_phase(path, records)
     return records, journal
+
+
+def require_valid_phase(path: Path, records: list[dict]) -> None:
+    if not any(r.get("event") == "PHASE" and r.get("name") in PHASES for r in records):
+        raise JournalDamaged(f"Journal {path} has no valid phase. The environment state is unknown.\n"
+                             f"Run {install_command(path.parents[2], 'repair --archive-journal')} "
+                             "to inspect recovery options.")
+
+
+def install_command(sys_dir: Path | str, verb: str) -> str:
+    return f'"{Path(sys_dir).absolute() / "core" / "dispatch.bat"}" {verb}'
+
+
+def recovery_verb(journal: dict) -> str:
+    return "repair --resume" if journal.get("phase") == "COMMITTED" else "repair --rollback"
+
+
+def recovery_command(journal: dict, sys_dir: Path | str) -> str:
+    return install_command(sys_dir, recovery_verb(journal))
 
 
 def latest_journal(sys_dir: Path | str) -> Optional[dict]:
@@ -212,6 +240,13 @@ def active_journal(sys_dir: Path | str) -> Optional[dict]:
 
 def journal_blocks(sys_dir: Path | str) -> Optional[dict]:
     return active_journal(sys_dir)
+
+
+def require_launch_ready(sys_dir: Path | str) -> None:
+    journal = active_journal(sys_dir)
+    if journal is not None:
+        raise JournalError(f"An environment operation requires recovery before launch. Run {recovery_command(journal, sys_dir)}.")
+
 
 def _safe_name(op_id) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", str(op_id)) or "unknown"
@@ -352,7 +387,7 @@ def _post_failure(ctx: OpContext, post_failed: list[str], posts: list[Step]) -> 
     warning = (f"[Warning] {subject} committed, but state writes failed: "
                f"{', '.join(post_failed)}. Exit 1; pin/manifest may be stale.")
     recovery = ("Recovery: fix write access or available disk space, then run "
-                f"engram repair --resume (operation {ctx.op_id}).")
+                f"{install_command(ctx.sys_dir, 'repair --resume')} (operation {ctx.op_id}).")
     print(warning)
     print(recovery)
     return {"status": "failed", "operation": ctx.kind, "op_id": ctx.op_id,
@@ -386,7 +421,7 @@ def execute(
     try:
         active = active_journal(sys_dir)
         if active is not None:
-            raise JournalError(f"active journal exists for {active['op_id']}")
+            raise JournalError(f"active journal exists for {active['op_id']}. Run {recovery_command(active, sys_dir)}.")
 
         # A CAS operation must compare state while holding the lifecycle lock.
         # Journal its recovery images before the first effect.
@@ -474,7 +509,7 @@ def execute(
                         os.fsync(journal.fileno())
                 except OSError as blocked:
                     raise JournalError(f"Cannot resolve commit at {jpath}: {blocked}. "
-                                       "Run engram repair --rollback.") from blocked
+                                       f"Run {install_command(sys_dir, 'repair --rollback')}.") from blocked
                 result = _do_rollback(ctx, started_a, append_record, steps_state)
                 if result["phase"] == "ROLLED_BACK":
                     result["detail"] = str(exc)
@@ -536,7 +571,7 @@ def resume(
         op_id = active["op_id"]
         kind = active["kind"]
         if kind == FILE_EXCHANGE_KIND:
-            raise JournalError("Run engram repair --rollback for an interrupted file exchange.")
+            raise JournalError(f"Run {install_command(sys_dir, 'repair --rollback')} for an interrupted file exchange.")
         phase = active["phase"]
         paths_dict = active["paths"]
 
@@ -651,7 +686,8 @@ def rollback(
         if not active or active["phase"] == "ROLLED_BACK":
             raise JournalError("No active journal to rollback")
         if active["phase"] == "COMMITTED":
-            raise JournalError("Cannot rollback a COMMITTED operation")
+            command = recovery_command(active, sys_dir) if active["pending_post"] else install_command(sys_dir, "doctor")
+            raise JournalError(f"Cannot rollback a COMMITTED operation. Run {command}.")
 
         op_id = active["op_id"]
         kind = active["kind"]
@@ -692,8 +728,16 @@ def rollback(
 
 
 if __name__ == "__main__":
-    # Windows launchers use the same CRC and pending-post checks as the writer lock.
+    # Reserved exit codes also prove that the interpreter started and read this script.
     state, journal = journal_state(sys.argv[1])
+    if isinstance(journal, JournalDamaged):
+        sys.exit(83)
+    if isinstance(journal, JournalInvalidRecords):
+        sys.exit(84)
     if isinstance(journal, JournalUnreadable):
-        sys.exit(2)
-    sys.exit(14 if state == "pending" else 0)
+        sys.exit(82)
+    if state != "pending" or not isinstance(journal, dict):
+        sys.exit(80)
+    if journal["phase"] == "COMMITTED":
+        sys.exit(85)
+    sys.exit(86 if journal["kind"] == FILE_EXCHANGE_KIND else 81)

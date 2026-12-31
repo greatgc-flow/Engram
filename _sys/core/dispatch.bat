@@ -5,11 +5,31 @@ setlocal DisableDelayedExpansion
 set "SYS_DIR=%~dp0.."
 set "PY=%SYS_DIR%\env\python\python.exe"
 
-if /i "%~1"=="apps" if not exist "%PY%" if exist "%SYS_DIR%\env\apps-python\python.exe" goto :apps_only
+if not exist "%SYS_DIR%\data\state\env-op.journal.jsonl" goto :check_python
+if /i "%~1"=="repair" goto :journal_python
+if /i "%~1"=="doctor" goto :journal_python
+if /i "%~1"=="start" goto :launch_with_journal
+if /i "%~1"=="open" goto :launch_with_journal
+if not exist "%PY%" goto :journal_python
+goto :check_python
 
-if not exist "%PY%" if exist "%SYS_DIR%\data\state\env-op.journal.jsonl" goto :journal_unverified
+:journal_python
+if /i not "%_JOURNAL_SYS%"=="%SYS_DIR%" set "_JOURNAL_PY="
+if not defined _JOURNAL_PY call "%%SYS_DIR%%\core\journal_runtime.bat" select
+if not defined _JOURNAL_PY goto :journal_refused
+if /i "%~1"=="apps" if "%_JOURNAL_KIND%"=="apps-python" goto :apps_only
+if /i "%~1"=="doctor" set "PY=%_JOURNAL_PY%"
+if /i "%~1"=="doctor" goto :check_python
+if /i not "%~1"=="repair" if not "%_JOURNAL_STATUS%"=="80" goto :journal_refused
+if /i not "%~1"=="repair" goto :check_python
+set "PY=%_JOURNAL_PY%"
+if "%_JOURNAL_KIND%"=="primary" goto :check_python
+echo [i] Recovering an interrupted environment operation with an alternate interpreter: %_JOURNAL_KIND% 1>&2
+if not "%_JOURNAL_KIND%"=="python.new" set "ENGRAM_IN_RUNNER=1"
 
 :: If Python is missing, only allow 'install'
+:check_python
+if /i "%~1"=="apps" if not exist "%PY%" if exist "%SYS_DIR%\env\apps-python\python.exe" goto :apps_only
 if not exist "%PY%" (
     if /i "%~1"=="install" (
         echo [i] Bootstrapping environment...
@@ -27,6 +47,8 @@ if not exist "%PY%" (
 set "PYTHONUTF8=1"
 if /i "%~1"=="apps" set "PYTHONDONTWRITEBYTECODE=1"
 if /i "%~1"=="pack" set "PYTHONDONTWRITEBYTECODE=1"
+if /i "%~1"=="start" goto :launch
+if /i "%~1"=="open" goto :launch
 "%PY%" "%SYS_DIR%\core\dispatcher.py" %*
 set "_RC=%errorlevel%"
 if /i "%~1"=="python" exit /b %_RC%
@@ -65,61 +87,38 @@ echo [i] Continuing on the runner interpreter so the Python tree can be replaced
 "%_RUNNER%" "%SYS_DIR%\core\dispatcher.py" %*
 exit /b %errorlevel%
 
-:journal_unverified
-if /i "%~1"=="repair" goto :alt_python
-echo [Error] Engram is not set up. Cannot verify "%SYS_DIR%\data\state\env-op.journal.jsonl". Run engram repair. 1>&2
-exit /b 1
-
-:alt_python
-set "PYTHONUTF8=1"
-set "PY="
-set "_KIND="
-
-:: 1) newest runner copy
-if exist "%SYS_DIR%\data\temp\env-op\" (
-    for /f "usebackq delims=" %%D in (`dir /b /ad /o-d "%SYS_DIR%\data\temp\env-op" 2^>nul`) do call :check_runner "%%D"
-)
-if defined PY goto :alt_found
-
-:: 2) backup payload
-if exist "%SYS_DIR%\data\backups\env\python\" (
-    for /f "usebackq delims=" %%D in (`dir /b /ad /o-d "%SYS_DIR%\data\backups\env\python" 2^>nul`) do call :check_backup "%%D"
-)
-if defined PY goto :alt_found
-
-:: 3) python.new
-if exist "%SYS_DIR%\env\python.new\python.exe" (
-    set "PY=%SYS_DIR%\env\python.new\python.exe"
-    set "_KIND=python.new"
-    goto :alt_found
-)
-
-:alt_found
-if not defined PY (
-    echo [Error] No usable Python interpreter was found to recover the interrupted operation. 1>&2
-    exit /b 1
-)
-echo [i] Recovering an interrupted environment operation with an alternate interpreter: %_KIND% 1>&2
-:: an alternate interpreter is already outside the swap targets: never hand off again
-set "ENGRAM_IN_RUNNER=1"
+:launch
 "%PY%" "%SYS_DIR%\core\dispatcher.py" %*
 exit /b %errorlevel%
 
-:check_runner
-if defined PY exit /b 0
-if exist "%SYS_DIR%\data\temp\env-op\%~1\runner\python.exe" (
-    set "PY=%SYS_DIR%\data\temp\env-op\%~1\runner\python.exe"
-    set "_KIND=runner"
-)
-exit /b 0
+:launch_with_journal
+if not exist "%PY%" goto :probe_failed_launch
+set "PYTHONUTF8=1"
+:: The dispatcher removes this receipt as soon as Python starts. Child exit codes are opaque.
+if not defined TEMP goto :verify_before_launch
+if not exist "%TEMP%\" goto :verify_before_launch
+set "ENGRAM_LAUNCH_RECEIPT=%TEMP%\engram-start-%RANDOM%-%RANDOM%-%RANDOM%.tmp"
+md "%ENGRAM_LAUNCH_RECEIPT%" 2>nul || goto :verify_before_launch
+"%PY%" "%SYS_DIR%\core\dispatcher.py" %*
+set "_RC=%errorlevel%"
+if not exist "%ENGRAM_LAUNCH_RECEIPT%" exit /b %_RC%
+rd "%ENGRAM_LAUNCH_RECEIPT%"
+:probe_failed_launch
+call "%%SYS_DIR%%\core\journal_runtime.bat" select
+goto :journal_refused
 
-:check_backup
-if defined PY exit /b 0
-if exist "%SYS_DIR%\data\backups\env\python\%~1\payload\python.exe" (
-    set "PY=%SYS_DIR%\data\backups\env\python\%~1\payload\python.exe"
-    set "_KIND=backup"
+:verify_before_launch
+set "ENGRAM_LAUNCH_RECEIPT="
+call "%%SYS_DIR%%\core\journal_runtime.bat" select
+if "%_JOURNAL_KIND%/%_JOURNAL_STATUS%"=="primary/80" goto :launch
+
+:journal_refused
+if exist "%SYS_DIR%\core\journal_runtime.bat" (
+    call "%%SYS_DIR%%\core\journal_runtime.bat" report 1>&2
+) else (
+    echo Use the same Engram release in a new folder and keep this installation for recovery. 1>&2
 )
-exit /b 0
+exit /b 14
 
 :apps_only
 "%SYS_DIR%\env\apps-python\python.exe" -I -S -B -X utf8 "%SYS_DIR%\core\dispatcher.py" %*

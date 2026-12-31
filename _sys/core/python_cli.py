@@ -79,8 +79,8 @@ def _run_child(root, argv, parser):
 
 def _launch_child(root, series, payload=None):
     try:
-        if env_ops.active_journal(root) is not None:
-            print("An environment operation needs recovery. Run engram repair --resume or --rollback.",
+        if active := env_ops.active_journal(root):
+            print(f"An environment operation needs recovery. Run {env_ops.recovery_command(active, root)}.",
                   file=sys.stderr)
             return 14
         if env_lock.inspect(root)["state"] == "held":

@@ -1011,11 +1011,12 @@ def prepare_runner(
     op_id: str,
     *,
     confirmed: bool,
+    source: Path | None = None,
     copytree=shutil.copytree,
 ) -> Path:
     """Copy the current interpreter outside both swap targets."""
     sys_dir = Path(sys_dir)
-    source = sys_dir / "env" / "python"
+    source = source if source is not None else sys_dir / "env" / "python"
     if not (source / "python.exe").is_file():
         raise FileNotFoundError(f"no interpreter to copy for the runner: {source}")
 

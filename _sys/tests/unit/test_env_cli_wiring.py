@@ -114,7 +114,7 @@ def test_doctor_journal_check_flags_an_active_journal_with_the_recovery_commands
         env_ops.execute(sys_dir, "repair", [Step("s", boom)], op_id="op-crashed")
     r = doctor.check_env_journal(sys_dir)
     assert r["ok"] is False and r["level"] == "error"
-    assert "op-crashed" in r["detail"] and "engram repair --resume" in r["detail"] and "engram repair --rollback" in r["detail"]
+    assert "op-crashed" in r["detail"] and 'dispatch.bat" repair --resume' in r["detail"] and 'dispatch.bat" repair --rollback' in r["detail"]
 
 
 def test_doctor_run_includes_the_journal_check(layout, monkeypatch):

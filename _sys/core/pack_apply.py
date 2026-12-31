@@ -87,7 +87,7 @@ def _reconcile(root, before, after, *, undo=False):
     if current == target:
         return
     _require(current in (old, new), "package registry diverged from the journal; compare "
-             "data/state/package-registry.json with the journal images, then run engram repair --rollback")
+             f"data/state/package-registry.json with the journal images, then run {env_ops.install_command(root, 'repair --rollback')}")
     if target is None:
         path.unlink()
     else:

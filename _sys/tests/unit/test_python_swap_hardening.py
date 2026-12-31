@@ -664,7 +664,7 @@ def test_swap_post_write_failure_stays_committed_and_retries_only_pending(patch_
     result = repair._cli_result(run(w, steps), mode="apply", sys_dir=w.sys)
     assert result["status"] == "failed" and result["exit_code"] == 1
     assert result["phase"] == "COMMITTED" and result["post_failed"] == list(failed)
-    assert "engram repair --resume (operation op-1)" in result["recovery"]
+    assert 'dispatch.bat" repair --resume (operation op-1)' in result["recovery"]
     assert "[Warning] Python update committed, but state writes failed:" in capsys.readouterr().out
     assert (w.sys / "env" / "python" / "python.exe").read_text() == TARGET_PATCH
     assert (w.venv / "Scripts" / "python.exe").read_text() == TARGET_PATCH

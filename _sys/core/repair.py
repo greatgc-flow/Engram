@@ -655,7 +655,9 @@ def _in_runner() -> bool:
 
 
 def _handoff_result(sys_dir: Path, op_label: str) -> dict:
-    exe = python_manager.prepare_runner(sys_dir, env_ops.new_op_id(op_label), confirmed=True)
+    staged = sys_dir / "env" / "python.new"
+    source = staged if Path(sys.executable).resolve().parent == staged.resolve() else None
+    exe = python_manager.prepare_runner(sys_dir, env_ops.new_op_id(op_label), confirmed=True, source=source)
     print(f"[i] Handing off to a runner interpreter so the Python tree can be replaced: {exe}")
     return {"status": "success", "operation": "repair", "detail": "handoff to runner", "handoff": True,
             "exit_code": 75}
@@ -716,6 +718,10 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     recovery = p.add_mutually_exclusive_group()
     recovery.add_argument("--resume", action="store_true")
     recovery.add_argument("--rollback", action="store_true")
+    archive_mode = help_verb == "repair"
+    if archive_mode:
+        recovery.add_argument("--inspect-journal", action="store_true")
+        recovery.add_argument("--archive-journal", action="store_true")
     p.add_argument("--json", action="store_true")
     p.add_argument("--only")
     
@@ -724,6 +730,11 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     
     try:
         args = p.parse_args(args_list)
+        inspect = archive_mode and args.inspect_journal
+        archive = archive_mode and args.archive_journal
+        if (inspect or archive) and (args.apply or args.dry_run or args.only or args.remap_ai_state
+                                     or args.offline or (inspect and args.yes)):
+            p.error("Journal inspection and archiving are separate from environment repair plans")
         if args.dry_run and (args.resume or args.rollback):
             recovery_flag = "--resume" if args.resume else "--rollback"
             p.error(f"--dry-run cannot be combined with {recovery_flag}")
@@ -745,6 +756,10 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     if not layout_migration.supported_layout(base_dir, sys_dir, warning_stream=sys.stderr if args.json else None):
         return {"status": "failed", "operation": "repair", "detail": layout_migration.UNSUPPORTED_LAYOUT_WARNING, "exit_code": 11}
 
+    if inspect or archive:
+        from core import journal_recovery
+        return journal_recovery.archive_journal(sys_dir, confirmed=archive and args.yes)
+
     only_set = set(args.only.split(",")) if args.only else None
     seams = ctx.get("seams", {})
     input_fn = seams.get("input_fn", input)
@@ -757,15 +772,15 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         pending = env_ops.journal_blocks(sys_dir) if result is None else None
     except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
         detail = str(exc)
-        if isinstance(exc, env_ops.JournalUnreadable):
-            detail += "\n" + subprocess.list2cmdline(["engram", help_verb, *args_list])
+        if type(exc) is env_ops.JournalUnreadable:
+            detail += "\n" + env_ops.install_command(sys_dir, subprocess.list2cmdline([help_verb, *args_list]))
         return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 11}
     if result is not None:
         if result["phase"] == "COMMITTED" and not args.json:
             print(result["detail"])
         return _cli_result(result, mode="rollback")
     if pending is not None and pending["kind"] == env_ops.FILE_EXCHANGE_KIND:
-        detail = f"File exchange {pending['op_id']} needs recovery. Run engram repair --rollback."
+        detail = f"File exchange {pending['op_id']} needs recovery. Run {env_ops.recovery_command(pending, sys_dir)}."
         return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 14}
     
     if only_set == {"python-envs"}:
@@ -779,7 +794,8 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     
     if detection["journal"] is not None:
         if not args.resume and not args.rollback:
-            msg = f"Non-terminal journal blocks the request. Run --resume or --rollback for {detection['journal']['op_id']}."
+            journal = detection["journal"]
+            msg = f"Non-terminal journal for {journal.get('op_id')!r} blocks the request. Run {env_ops.recovery_command(journal, sys_dir)}."
             if not args.json:
                 print(msg)
             return {"status": "failed", "operation": "repair", "detail": msg, "exit_code": 14}
@@ -792,7 +808,8 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         legacy_apps = active_kind == "apps-files" and "binding" not in active.get("intent", {})
         mode = "resume" if args.resume and active_kind != pack_apply.INSTALL_KIND and not legacy_apps else "rollback"
         if not active:
-            return {"status": "failed", "operation": "repair", "detail": f"No journal to {mode}", "exit_code": 11}
+            return {"status": "failed", "operation": "repair",
+                    "detail": f"No journal to {mode}. Run {env_ops.install_command(sys_dir, 'doctor')}.", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
         if _spec_needs_runner(spec) and not _in_runner():
             return _handoff_result(sys_dir, mode)

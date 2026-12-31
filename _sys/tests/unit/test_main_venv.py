@@ -181,7 +181,7 @@ def test_main_reports_cleanup_failure_after_commit(installation, tmp_path, monke
     message = output.out + output.err
     assert "Warning: Exchange cleanup" in message
     assert str(work.parent) in message
-    assert "engram repair --rollback" in message.splitlines()
+    assert env_ops.install_command(root, "repair --rollback") in message.splitlines()
     assert repair.repair_main({"sys_dir": root, "base_dir": tmp_path, "args": ["--rollback"]})["exit_code"] == 0
     assert not work.exists()
     assert not (live / "Lib/site-packages/known.py").exists()
@@ -418,7 +418,7 @@ def test_main_launcher_rehearsal(installation, tmp_path):
     timed("interruption", lambda: approved(line, expect=91, extra_env={"ENGRAM_REHEARSAL_INTERRUPT": "1"}))
     assert env_ops.active_journal(root)["kind"] == env_ops.FILE_EXCHANGE_KIND
     assert not native_live.exists()
-    assert "engram repair --rollback" in command("update", "--only", "python", expect=14)
+    assert 'dispatch.bat" repair --rollback' in command("update", "--only", "python", expect=14)
     exe = provisioner.venv_python_exe(root)
     temporarily_missing = exe.with_suffix(".saved")
     exe.rename(temporarily_missing)

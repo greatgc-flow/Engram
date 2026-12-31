@@ -1,4 +1,5 @@
 @echo off
+setlocal DisableDelayedExpansion
 :: cd to this script's own location FIRST, then use paths relative to it
 :: everywhere below (never %~dp0-prefixed). This runs before Python/SUBST
 :: exist, so it's the only portability net available yet -- and %~dp0 is an
@@ -20,7 +21,6 @@ if not defined ENGRAM_SYS_DIR (
 )
 cd /d "%~dp0..\.."
 set "SYS_DIR=%ENGRAM_SYS_DIR%"
-setlocal enabledelayedexpansion
 :: ================================================================
 :: %SYS_DIR%/core/bootstrap.bat  -  Portable Dev Environment Bootstrapper
 ::
@@ -31,18 +31,15 @@ setlocal enabledelayedexpansion
 :: -- Interrupted environment operation gate (design section 9) --
 :: A non-terminal env-op journal means a Python swap was interrupted. Extracting a fresh Python now would
 :: collide with the half-swapped tree, so refuse before anything is downloaded or created.
-set "_JF=!SYS_DIR!\data\state\env-op.journal.jsonl"
-if exist "!_JF!" (
-    set "_JOURNAL_PY=!SYS_DIR!\env\python\python.exe"
-    if not exist "!_JOURNAL_PY!" set "_JOURNAL_PY=!SYS_DIR!\env\apps-python\python.exe"
-    if exist "!_JOURNAL_PY!" (
-        "!_JOURNAL_PY!" -I -S -B "!SYS_DIR!\core\env_ops.py" "!SYS_DIR!\." >nul 2>&1 && goto :journal_clear
-    )
-    echo [Error] An interrupted environment operation may require recovery. Check "!_JF!".
-    echo         Run: engram repair --resume   or   engram repair --rollback
-    exit /b 14
-)
+if not exist "%SYS_DIR%\data\state\env-op.journal.jsonl" goto :journal_clear
+set "_JOURNAL_STATUS=0"
+call "%%SYS_DIR%%\core\journal_runtime.bat" select
+if "%_JOURNAL_STATUS%"=="80" goto :journal_clear
+"%SYS_DIR%\core\journal_runtime.bat" report
+echo Use the same Engram release in a new folder and keep this installation for recovery.
+exit /b 14
 :journal_clear
+setlocal enabledelayedexpansion
 
 if /i "%~1"=="--apps-only" goto :apps_only
 

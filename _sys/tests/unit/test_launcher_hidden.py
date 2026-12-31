@@ -265,3 +265,22 @@ def test_default_startup_override(launch_setup, monkeypatch, choice):
     ctx["args"] = [str(ctx["base_dir"])]
     launcher.main(ctx)
     assert launches[-1][0] == [str(vscode), "."]
+
+
+def test_explicit_executable_returns_child_status_with_inherited_streams(launch_setup, monkeypatch):
+    ctx, vscode, _, _ = launch_setup
+    ctx["args"] = [str(vscode), "--example"]
+
+    def run(argv, **kwargs):
+        assert argv == [str(vscode), "--example"]
+        assert kwargs.keys() == {"env"}
+        return subprocess.CompletedProcess(argv, 75)
+
+    def startfile(*args):
+        pytest.fail("file association does not return the executable's status")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(os, "startfile", startfile, raising=False)
+    with pytest.raises(SystemExit) as result:
+        launcher.main(ctx)
+    assert result.value.code == 75

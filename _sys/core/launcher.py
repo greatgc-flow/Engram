@@ -190,8 +190,7 @@ def _note_root_drift(base_dir: Path, sys_dir: Path, print_fn=print) -> str:
 def main(ctx: dict) -> None:
     """Launch the sandbox: build env, open VS Code."""
     sys_dir = ctx["sys_dir"]
-    if env_ops.active_journal(sys_dir) is not None:
-        raise env_ops.JournalError("An environment operation requires recovery before launch.")
+    env_ops.require_launch_ready(sys_dir)
     env_cfg = _load_launch_settings(ctx["base_dir"], sys_dir)
     hidden_default = None
     if isinstance(env_cfg, env_overrides.EffectiveEnv):
@@ -331,12 +330,14 @@ def _launch(
         target_file = Path(raw_target)
         log(f"[OK] Running: {target_file}")
         ext = target_file.suffix.lower()
-        if ext == ".py":
-            python_exe = provisioner.venv_python_exe(sys_dir)
-            if not python_exe.exists():
-                python_exe = provisioner.portable_python_exe(sys_dir)
-            sys.exit(subprocess.run([str(python_exe), str(target_file), *args[1:]],
-                                    env=env).returncode)
+        if ext in (".py", ".exe"):
+            argv = [str(target_file), *args[1:]]
+            if ext == ".py":
+                python_exe = provisioner.venv_python_exe(sys_dir)
+                if not python_exe.exists():
+                    python_exe = provisioner.portable_python_exe(sys_dir)
+                argv.insert(0, str(python_exe))
+            sys.exit(subprocess.run(argv, env=env).returncode)
         elif ext in (".bat", ".cmd"):
             # Use .\name with cwd= to avoid cmd.exe interpreting "&" in
             # absolute paths as a statement separator (D11 ampersand fix).

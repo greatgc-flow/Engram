@@ -25,6 +25,11 @@ BOOTSTRAP = REPO_ROOT / "_sys" / "core" / "bootstrap.bat"
 DISPATCH = REPO_ROOT / "_sys" / "core" / "dispatch.bat"
 
 
+def copy_journal_gate(core):
+    for name in ("env_ops.py", "journal_runtime.bat"):
+        shutil.copy2(DISPATCH.parent / name, core)
+
+
 def write_journal(root: Path, phases):
     state = root / "_sys" / "data" / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -40,7 +45,7 @@ def root(tmp_path: Path):
     (r / "engram.cmd").write_text(ENGRAM_CMD.read_text(encoding="utf-8"), encoding="utf-8")
     core = r / "_sys" / "core"
     core.mkdir(parents=True)
-    shutil.copy2(ENGRAM_CMD.parent / "_sys" / "core" / "env_ops.py", core)
+    copy_journal_gate(core)
     (core / "version.json").write_text('{"version": "3.5.0"}', encoding="utf-8")
     shutil.copytree(ENGRAM_CMD.parent / "_sys" / "core" / "help", core / "help")
     (core / "dispatch.bat").write_text(
@@ -78,7 +83,7 @@ def test_non_terminal_journal_blocks_mutating_verbs(root, phase):
         proc = run_engram(root, verb)
         assert proc.returncode == 14, (verb, proc.stdout, proc.stderr)
         assert "interrupted" in proc.stdout.lower()
-        assert "engram repair --resume" in proc.stdout and "engram repair --rollback" in proc.stdout
+        assert 'dispatch.bat" repair --resume' in proc.stdout and 'dispatch.bat" repair --rollback' in proc.stdout
         assert "DISPATCH_PIPELINE" not in proc.stdout
 
 
@@ -102,9 +107,12 @@ def test_unreadable_journal_blocks_launcher_writers(root):
             message = proc.stdout + proc.stderr
             assert proc.returncode == 14, message
             assert str(path) in message
-            assert "another program" in message.lower()
-            assert f"engram {verb}" in message.splitlines()
+            assert "close the other program" in message.lower()
+            assert "retry the command you just ran" in message
+            assert "--archive-journal" not in message
             assert "DISPATCH_PIPELINE" not in message
+    refusal = run_engram(root, "tidy")
+    assert 'dispatch.bat" repair --rollback' in refusal.stdout
 
 
 @pytest.mark.parametrize("phases", [["PLANNED", "STEPS_RUNNING", "COMMITTED"], ["PLANNED", "STEPS_RUNNING", "ROLLING_BACK", "ROLLED_BACK"]])
@@ -203,6 +211,7 @@ def dispatch_root(tmp_path: Path):
     core = r / "_sys" / "core"
     core.mkdir(parents=True)
     shutil.copy(DISPATCH, core / "dispatch.bat")
+    copy_journal_gate(core)
     (core / "dispatcher.py").write_text(
         "import sys\nprint('RAN_WITH=' + sys.executable)\nprint('ARGS=' + ' '.join(sys.argv[1:]))\n", encoding="utf-8")
     (r / "_sys" / "data" / "state").mkdir(parents=True)
@@ -288,7 +297,7 @@ def test_dispatch_does_not_use_an_alternate_interpreter_for_other_commands(dispa
     alt.mkdir(parents=True)
     copy_python(alt / "python.exe")
     proc = run_dispatch(r, "tidy")
-    assert proc.returncode == 1 and "Engram is not set up" in proc.stderr
+    assert proc.returncode == 14 and 'dispatch.bat" repair --rollback' in proc.stderr
 
 
 def test_dispatch_without_a_journal_never_uses_python_new(dispatch_root):
@@ -394,13 +403,15 @@ def test_bootstrap_refuses_to_extract_python_while_a_journal_is_active(tmp_path)
     core = r / "_sys" / "core"
     core.mkdir(parents=True)
     shutil.copy(BOOTSTRAP, core / "bootstrap.bat")
+    copy_journal_gate(core)
+    copy_python(r / "_sys/env/python.new/python.exe")
     (r / "_sys" / "runtimes.json").write_text(json.dumps({"runtimes": {"python": {
         "version": "3.14.8", "url": "https://invalid.example/python.zip", "get_pip_url": "https://invalid.example/get-pip.py"}}}),
         encoding="utf-8")
     write_journal(r, ["PLANNED", "STEPS_RUNNING"])
     proc = _run(core / "bootstrap.bat", ["--skip-update"], r, {"CI": "1"})
     assert proc.returncode == 14, proc.stdout + proc.stderr
-    assert "interrupted" in proc.stdout.lower() and "engram repair --resume" in proc.stdout
+    assert "interrupted" in proc.stdout.lower() and 'dispatch.bat" repair --resume' in proc.stdout
     assert not (r / "_sys" / "env" / "python").exists()
     assert not (r / "_sys" / "data" / "setup-files").exists()      # nothing downloaded or created
 

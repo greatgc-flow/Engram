@@ -42,6 +42,8 @@ def _installed_python_version(sys_dir: Path) -> str | None:
         return None
     try:
         out = subprocess.run([str(py), "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+        if out.returncode != 0:
+            return None
         text = (out.stdout or out.stderr or "").strip()
         # "Python X.Y.Z"
         parts = text.split()
@@ -56,7 +58,7 @@ def check_python(sys_dir: Path) -> dict:
     installed = _installed_python_version(sys_dir)
     if installed is None:
         return {"name": "python", "ok": False, "level": "error",
-                "detail": f"portable python.exe missing (declared {declared})"}
+                "detail": f"portable Python could not start (declared {declared})"}
     if declared and installed != declared:
         return {"name": "python", "ok": False, "level": "error",
                 "detail": f"declared {declared} != installed {installed} (run 'engram' or 'engram update')"}
@@ -497,12 +499,15 @@ def check_env_journal(sys_dir: Path) -> dict:
         active = env_ops.journal_blocks(sys_dir)
     except Exception as exc:  # an unreadable journal is itself a finding, never a crash
         return {"name": "env_journal", "ok": False, "level": "error",
-                "detail": f"environment journal is unreadable ({exc}); do not delete it, run 'engram repair --rollback'"}
+                "detail": f"environment journal is unreadable: {exc}"}
     if not active:
         return {"name": "env_journal", "ok": True, "level": "ok", "detail": "no interrupted environment operation"}
+    guidance = f"Run {env_ops.recovery_command(active, sys_dir)}."
+    if active.get("phase") in ("PLANNED", "STEPS_RUNNING") and active.get("kind") != env_ops.FILE_EXCHANGE_KIND:
+        guidance += f" To continue it, run {env_ops.install_command(sys_dir, 'repair --resume')}."
     return {"name": "env_journal", "ok": False, "level": "error",
             "detail": (f"environment operation {active.get('op_id')!r} was interrupted in phase {active.get('phase')}. "
-                       f"Run 'engram repair --resume' to continue it or 'engram repair --rollback' to undo it.")}
+                       f"{guidance}")}
 
 
 def check_env_lock(sys_dir: Path) -> dict:

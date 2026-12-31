@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import hashlib
+import json
 import ntpath
 import os
 import shutil
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from core import env_lock, env_ops
 from core.apps_inventory_scan import linked, native, plain_absolute
+
+RECOVERY_INTENT = "intent.json"
 
 
 @dataclass(frozen=True)
@@ -340,7 +343,7 @@ def _restore(ctx):
         if problems:
             raise ValueError("Unexpected bytes preserved at " + ", ".join(problems))
     except (OSError, ValueError) as exc:
-        raise ValueError(f"{exc}. Run engram repair --rollback after clearing the obstruction.") from exc
+        raise ValueError(f"{exc}. Run {env_ops.install_command(root, 'repair --rollback')} after clearing the obstruction.") from exc
 
 
 def recovery_steps(active):
@@ -372,7 +375,7 @@ def settle(root, *, terminal=None):
                 raise
             journal = terminal
         print(f"Warning: Exchange cleanup could not finish for {home}: {exc}\n"
-              "After clearing the obstruction, run:\nengram repair --rollback", file=sys.stderr)
+              f"After clearing the obstruction, run:\n{env_ops.install_command(root, 'repair --rollback')}", file=sys.stderr)
         detail = "Exchange cleanup is pending."
     else:
         detail = "Removed private file exchange work."
@@ -437,12 +440,16 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda work
                 path = work / name
                 path.write_bytes(data)
                 _sync_file(path)
-        _sync_dir(work)
-        _sync_dir(work.parent)
-        return {"files": files, "parents": [path.relative_to(root).as_posix() for path in parents],
+        intent = {"files": files, "parents": [path.relative_to(root).as_posix() for path in parents],
                 "removed_parents": [path.relative_to(root).as_posix()
                                     for path in _emptied_parents(root, changes, record)],
                 "record": {"path": record.relative_to(root).as_posix(), "before": _hash(before), "after": _hash(after)}}
+        recovery = work / RECOVERY_INTENT
+        recovery.write_text(json.dumps(intent), encoding="utf-8")
+        _sync_file(recovery)
+        _sync_dir(work)
+        _sync_dir(work.parent)
+        return intent
 
     def apply(ctx):
         rows = [(item.path, item.before, work / f"in-{index}", item.after)
