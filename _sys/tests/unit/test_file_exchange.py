@@ -106,11 +106,38 @@ def test_unreadable_pending_exchange_rejects_repair(exchange, mode):
     assert_original(exchange)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
-def test_locked_journal_after_commit_is_warning(exchange, monkeypatch, capsys):
-    import msvcrt
+@pytest.mark.parametrize("contents", [b"", b"torn opening record\n"])
+def test_invalid_pending_exchange_rejects_rollback(exchange, contents):
+    from core import repair
 
-    root, _, record, _ = exchange
+    root, tree, record, changes = exchange
+    with pytest.raises(env_ops.SimulatedCrash):
+        file_exchange.execute(root, changes, record, b"old revision", b"new revision",
+                              verify=lambda: None, crash_after="exchange")
+    path = env_ops.journal_path(root)
+    path.write_bytes(contents)
+    home = file_exchange._work_home(root)
+    private = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    assert private
+    result = repair.repair_main({"sys_dir": root, "base_dir": root.parent,
+                                 "args": ["--rollback", "--json"]})
+    assert result["exit_code"] != 0
+    assert str(path) in result["detail"]
+    assert {p: p.read_bytes() for p in home.rglob("*") if p.is_file()} == private
+    assert (tree / "a").read_bytes() == b"A"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
+@pytest.mark.parametrize("phase", ["COMMITTED", "ROLLED_BACK"])
+def test_locked_journal_after_terminal_phase_is_warning(exchange, phase, monkeypatch, capsys):
+    import msvcrt
+    from core import repair
+
+    root, _, record, changes = exchange
+    if phase == "ROLLED_BACK":
+        with pytest.raises(env_ops.SimulatedCrash):
+            file_exchange.execute(root, changes, record, b"old revision", b"new revision",
+                                  verify=lambda: None, crash_after="exchange")
     append_fn = env_ops._append_record_fn
     locked = None
 
@@ -120,7 +147,7 @@ def test_locked_journal_after_commit_is_warning(exchange, monkeypatch, capsys):
         def append_and_lock(event, **fields):
             nonlocal locked
             append(event, **fields)
-            if event == "PHASE" and fields["name"] == "COMMITTED":
+            if event == "PHASE" and fields["name"] == phase:
                 locked = env_ops.journal_path(root).open("r+b")
                 msvcrt.locking(locked.fileno(), msvcrt.LK_NBLCK, 1)
 
@@ -128,12 +155,18 @@ def test_locked_journal_after_commit_is_warning(exchange, monkeypatch, capsys):
 
     monkeypatch.setattr(env_ops, "_append_record_fn", wrap)
     try:
-        assert apply(exchange)["exit_code"] == 0
+        result = (apply(exchange) if phase == "COMMITTED" else
+                  repair.repair_main({"sys_dir": root, "base_dir": root.parent,
+                                      "args": ["--rollback", "--json"]}))
+        assert result["exit_code"] == 0, result
         assert "engram repair --rollback" in capsys.readouterr().err.splitlines()
     finally:
         if locked is not None:
             locked.close()
-    assert record.read_bytes() == b"new revision"
+    if phase == "ROLLED_BACK":
+        assert_original(exchange)
+    else:
+        assert record.read_bytes() == b"new revision"
 
 
 @pytest.mark.parametrize("boundary", ["before-journal", "after-rollback", "after-commit"])

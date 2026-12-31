@@ -145,49 +145,45 @@ def _inventory(stage, target, version, *, base=None, damaged=None):
                 if path.is_relative_to(site) and path.suffix != ".pyc":
                     first = path.relative_to(site).parts[0]
                     metadata_members[site / first].add(relative)
+    scripts = pip_runtime._env_python(stage).parent.relative_to(stage)
+    reserved = {"pyvenv.cfg", (scripts / executable.name).as_posix().casefold(),
+                (scripts / "pythonw.exe").as_posix().casefold()}
+
+    def ownership(entry, name):
+        record = entry / "RECORD"
+        record_relative = record.relative_to(stage).as_posix()
+        owned = {}
+        for row in _record_rows(record, name):
+            if len(row) != 3:
+                raise ValueError(f"{name} has an unenumerable RECORD.")
+            relative = _relative_record_path(stage, site, row[0])
+            cache_path = Path(relative)
+            if cache_path.suffix == ".pyc" or cache_path.name == "__pycache__" and not any(row[1:]):
+                continue
+            key = relative.casefold()
+            if key in reserved or relative in owned or relative not in files:
+                raise ValueError(f"{name} has a missing, unsafe or multiply owned RECORD path: {relative}")
+            owned[relative] = files[relative]
+        if record_relative not in owned or metadata_members[entry] - owned.keys():
+            raise ValueError(f"{name} cannot account for its distribution metadata in RECORD.")
+        return owned
+
     packages, bindings, _, origins = apps_pip._installed(stage, version, verify_launchers=False,
-                                                        locations=entries, damaged=damaged)
+                                                        locations=entries, damaged=damaged, ownership=ownership)
     editable = sorted(name for name, origin in origins.items() if origin.get("dir_info", {}).get("editable"))
     if editable:
         raise ValueError("Editable installs have files outside the environment: " + ", ".join(editable))
     named_launchers = {binding["name"] + (".exe" if os.name == "nt" else ""): binding
                        for binding in bindings.values()}
-    scripts = pip_runtime._env_python(stage).parent.relative_to(stage)
-    reserved = {"pyvenv.cfg", (scripts / executable.name).as_posix().casefold(),
-                (scripts / "pythonw.exe").as_posix().casefold()}
     owner = {}
-    for name, package in list(packages.items()):
-        entry = entries[name]
-        record = entry / "RECORD"
-        record_relative = record.relative_to(stage).as_posix()
-        owned = {}
-        try:
-            for row in _record_rows(record, name):
-                if len(row) != 3:
-                    raise ValueError(f"{name} has an unenumerable RECORD.")
-                relative = _relative_record_path(stage, site, row[0])
-                cache_path = Path(relative)
-                if cache_path.suffix == ".pyc" or cache_path.name == "__pycache__" and not any(row[1:]):
-                    continue
-                key = relative.casefold()
-                if key in reserved or relative in owned or relative not in files:
-                    raise ValueError(f"{name} has a missing, unsafe or multiply owned RECORD path: {relative}")
-                owned[relative] = files[relative]
-            if record_relative not in owned or metadata_members[entry] - owned.keys():
-                raise ValueError(f"{name} cannot account for its distribution metadata in RECORD.")
-        except ValueError:
-            if damaged is None:
-                raise
-            damaged.add(entry.name)
-            del packages[name]
-            continue
+    for name, package in packages.items():
+        owned = package["files"]
         for relative in owned:
             key = relative.casefold()
             if key in owner:
                 raise ValueError(f"{name} has a missing, unsafe or multiply owned RECORD path: {relative}")
             owner[key] = name
-        package["files"] = owned
-        package["metadata"] = entry.relative_to(stage).as_posix()
+        package["metadata"] = entries[name].relative_to(stage).as_posix()
         package["compiled"] = any(Path(path).suffix.lower() in {".pyd", ".dll", ".so", ".dylib"}
                                   for path in owned)
         package["launchers"] = {}
@@ -204,9 +200,6 @@ def _inventory(stage, target, version, *, base=None, damaged=None):
                 if interpreter:
                     package["launchers"][relative] = interpreter
     for filename, binding in named_launchers.items():
-        if binding["package"] not in packages:
-            del bindings[binding["name"].casefold()]
-            continue
         path = (scripts / filename).as_posix()
         if path not in packages[binding["package"]]["launchers"]:
             raise ValueError(f"{binding['package']} has no owned launcher for {binding['name']}.")

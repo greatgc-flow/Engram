@@ -114,7 +114,7 @@ def _bindings(raw, package):
     return result
 
 
-def _installed(folder, version, *, verify_launchers=True, locations=None, damaged=None):
+def _installed(folder, version, *, verify_launchers=True, locations=None, damaged=None, ownership=None):
     site = _site(folder, version)
     environments.absolute_plain(site)
     if not verify_launchers and not site.exists():
@@ -125,17 +125,20 @@ def _installed(folder, version, *, verify_launchers=True, locations=None, damage
     discovered = {dist._path for dist in metadata.distributions(path=[site])
                   if isinstance(dist, metadata.PathDistribution)} if locations is not None else None
     for info in sorted(set(site.iterdir()) | (discovered or set())):
-        if info.suffix.lower() in (".egg-info", ".egg-link", ".egg"):
+        suffix_source = info.name if locations is None else info.suffix.lower()
+        if suffix_source.endswith((".egg-info", ".egg-link", ".egg")):
             if damaged is not None:
                 damaged.add(info.name)
                 continue
             raise ValueError(f"{info.name} uses legacy package metadata. Supply a reviewed wheel before takeover.")
-        if info.suffix.lower() != ".dist-info":
+        if not suffix_source.endswith(".dist-info"):
             continue
         try:
             if discovered is not None and info not in discovered:
                 raise ValueError(f"Package discovery missed {info.name}.")
             name, row = _metadata(python_registry._plain(info, "METADATA").read_bytes())
+            if ownership is not None:
+                row["files"] = ownership(info, name)
         except (OSError, ValueError):
             if damaged is None:
                 raise
