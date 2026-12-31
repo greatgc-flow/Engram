@@ -68,6 +68,20 @@ def test_failed_incoming_rename_restores_before_image(exchange, name, monkeypatc
     assert_original(exchange)
 
 
+def test_failed_verification_restores_before_image(exchange):
+    _, tree, record, _ = exchange
+
+    def reject_new_files():
+        assert [path.read_bytes() for path in sorted(tree.iterdir())] == [b"A", b"B", b"C"]
+        assert record.read_bytes() == b"old revision"
+        raise ValueError("simulated inventory verification failure")
+
+    result = apply(exchange, verify=reject_new_files)
+    assert result["phase"] == "ROLLED_BACK"
+    assert "inventory verification failure" in result["detail"]
+    assert_original(exchange)
+
+
 @pytest.mark.parametrize("boundary", ["rename", "publication", "commit"])
 def test_process_exit_and_idempotent_recovery(exchange, boundary):
     root, tree, _, _ = exchange

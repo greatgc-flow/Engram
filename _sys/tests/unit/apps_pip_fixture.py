@@ -29,7 +29,7 @@ def receipt(root):
     }
 
 
-def wheel(index, name, version, dependencies=(), *, entry=False, startup=False, extras=()):
+def wheel(index, name, version, dependencies=(), *, entry=False, startup=False, extras=(), payload=None):
     directory = name.replace("-", "_")
     dist = f"{directory}-{version}.dist-info"
     files = {
@@ -48,12 +48,13 @@ def wheel(index, name, version, dependencies=(), *, entry=False, startup=False, 
         files["startup.pth"] = (
             "import os; p = os.environ.get('TEST_PACKAGE_STARTUP'); p and open(p, 'w').close()\n"
         )
+    files.update(payload or {})
     record = io.StringIO()
     writer = csv.writer(record, lineterminator="\n")
     archive = index / f"{directory}-{version}-py3-none-any.whl"
     with zipfile.ZipFile(archive, "w") as output:
         for path, value in files.items():
-            data = value.encode()
+            data = value.encode() if isinstance(value, str) else value
             checksum = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
             writer.writerow([path, f"sha256={checksum}", len(data)])
             output.writestr(path, data)

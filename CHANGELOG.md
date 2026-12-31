@@ -11,6 +11,7 @@ Historical entries are reconstructed from git commits and merged PR titles.
 - `engram apps inventory` reports installed components, environment package counts, ownership evidence and coverage limits in text or JSON. It can scan multiple installations and save an explicitly requested local report.
 - `engram apps environment` previews wheel-only pip takeover and package changes, including manual installs and upgrades, from the default HTTPS index or reviewed local wheels. It shows the package changes and apply command, keeps approval evidence beside the plan, and resolves paths from the caller's folder. Base caches and user data stay outside runtime seals. Doctor gives one rebuild preview command per affected embedded environment.
 - Added a shared file exchange for package adapters. It stages and journals changes, verifies the exchanged files before revision publication, and routes interrupted exchanges to `engram repair --rollback` before virtual environment checks.
+- Reserved `engram apps environment preview main` for the installation's virtualenv. Takeover records matching wheels or exact installed bytes. Approved plans add, update, remove and undo packages at the existing venv path.
 
 ### Changed
 

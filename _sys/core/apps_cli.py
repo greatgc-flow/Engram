@@ -723,7 +723,7 @@ def _main(root, args):
         plan_path = _path(a.plan)
         report = apps_store.apply(root, apps_catalog.read(plan_path), a.approve, plan_path=plan_path)
         print(json.dumps(report))
-        return 0
+        return report.get("exit_code", 0)
     if a.plan or a.approve:
         parser.error("Approval is only valid with apply")
     c = apps_catalog.load(root, _path(a.overlay) if a.overlay else None)

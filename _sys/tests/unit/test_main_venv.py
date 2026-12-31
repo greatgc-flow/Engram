@@ -1,0 +1,333 @@
+"""Public plans and exact file changes in the provisioner's virtualenv."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from time import monotonic, perf_counter, sleep
+
+import pytest
+
+from apps_pip_fixture import wheel
+from core import apps_cli, env_ops, file_exchange, provisioner
+from core.baseline_packages import BASELINE_PACKAGES, runtime_pins
+
+
+def preview(root, output, *args, scope="main"):
+    return apps_cli.run({"sys_dir": root, "args": [
+        "environment", "preview", scope, *map(str, args), "--write-plan", str(output),
+    ]})["exit_code"]
+
+
+def apply(root, plan):
+    approval = json.loads(plan.read_text("utf-8"))["digest"]
+    return apps_cli.run({"sys_dir": root, "args": [
+        "apply", "--plan", str(plan), "--approve", approval,
+    ]})["exit_code"]
+
+
+def snapshot(folder):
+    return {path.relative_to(folder).as_posix(): (
+                os.readlink(path) if path.is_symlink() else file_exchange.digest(path), path.lstat().st_mtime_ns)
+            for path in folder.rglob("*") if path.is_file()}
+
+
+def test_main_reserved_for_provisioner(tmp_path, capsys):
+    independent = tmp_path / "independent"
+    independent.mkdir()
+    assert preview(tmp_path, tmp_path / "wrong.json", "--takeover", independent) in (3, 4)
+    captured = capsys.readouterr()
+    assert "main belongs to this installation's own environment" in captured.out + captured.err
+
+
+@pytest.fixture
+def installation(tmp_path):
+    source = os.environ.get("ENGRAM_TEST_EMBEDDED")
+    if not source or os.name != "nt":
+        pytest.skip("Supply a copy of the Windows embedded runtime with pip and virtualenv.")
+    root = tmp_path / "_sys"
+    exe = provisioner.portable_python_exe(root)
+    shutil.copytree(source, exe.parent, ignore=shutil.ignore_patterns("__pycache__"))
+    defaults = root / "defaults"
+    defaults.mkdir()
+    shutil.copyfile(Path(provisioner.__file__).resolve().parents[1] / "defaults/requirements-runtime.txt",
+                    defaults / "requirements-runtime.txt")
+    live = provisioner.venv_python_exe(root).parents[1]
+    subprocess.run([str(exe), "-I", "-B", "-m", "virtualenv", "--no-download",
+                    "--app-data", str(tmp_path / "app-data"), str(live)], check=True, capture_output=True)
+    index = tmp_path / "wheels"
+    index.mkdir()
+    pins = runtime_pins()
+    for name, _ in BASELINE_PACKAGES:
+        wheel(index, name, pins[name].split("==")[1])
+    wheel(index, "known", "1.0", entry=True)
+    wheel(index, "missing", "1.0")
+    wheel(index, "different", "1.0")
+    install(live, index, *[pins[name] for name, _ in BASELINE_PACKAGES], "known", "missing", "different")
+    (index / "missing-1.0-py3-none-any.whl").unlink()
+    (live / "Lib/site-packages/different.py").write_text("value = 42\n", encoding="utf-8")
+    return root, live, index
+
+
+def install(live, index, *specs):
+    subprocess.run([str(live / "Scripts/python.exe"), "-I", "-m", "pip", "--isolated",
+                    "--disable-pip-version-check", "install", "--no-index", "--find-links",
+                    str(index), *specs], check=True, capture_output=True)
+
+
+@pytest.mark.timeout(150)
+def test_main_takeover_change_and_undo(installation, tmp_path, capsys):
+    root, live, index = installation
+    before = snapshot(live)
+    plan = tmp_path / "takeover.json"
+    assert preview(root, plan, "--takeover", "--direct", "filelock", "--index", index) == 0
+    assert apply(root, plan) == 0
+    assert snapshot(live) == before
+    record = root / "data/state/main-venv.json"
+    current = json.loads(record.read_bytes())["current"]
+    assert current["direct"]["filelock"] == runtime_pins()["filelock"]
+    assert current["packages"]["known"]["artifact"]["file"] == "known-1.0-py3-none-any.whl"
+    for name in ("missing", "different"):
+        assert current["packages"][name]["artifact"]["unknown"] is True
+    site = live / "Lib/site-packages"
+    spare_cache = site / "unowned.pyc"
+    spare_cache.write_bytes(b"unowned bytecode")
+    owned_cache = list((site / "__pycache__").glob("missing.*.pyc"))
+    assert owned_cache
+    remove = tmp_path / "remove.json"
+    assert preview(root, remove, "--remove", "missing", "--index", index) == 0
+    assert apply(root, remove) == 0
+    assert not (site / "missing.py").exists()
+    assert all(not path.exists() for path in owned_cache)
+    assert spare_cache.read_bytes() == b"unowned bytecode"
+    undo = tmp_path / "undo.json"
+    assert preview(root, undo, "--undo") == 0
+    assert "Added: missing 1.0" in capsys.readouterr().out
+    assert apply(root, undo) == 0
+    after = snapshot(live)
+    assert all(after[path][0] == checksum for path, (checksum, _) in before.items() if not path.endswith(".pyc"))
+    assert spare_cache.read_bytes() == b"unowned bytecode"
+
+
+@pytest.mark.timeout(150)
+def test_main_refuses_unenumerable_ownership_and_stale_approval(installation, tmp_path, capsys):
+    root, live, index = installation
+    record = live / "Lib/site-packages/missing-1.0.dist-info/RECORD"
+    original = record.read_bytes()
+    record.write_bytes(original + b"../../../outside.txt,,\n")
+    before = snapshot(live)
+    assert preview(root, tmp_path / "unsafe.json", "--takeover", "--index", index) == 3
+    assert "RECORD path leaves the environment" in capsys.readouterr().out
+    assert snapshot(live) == before
+
+    record.write_bytes(original)
+    plan = tmp_path / "stale.json"
+    assert preview(root, plan, "--takeover", "--index", index) == 0
+    (live / "Lib/site-packages/known.py").write_text("value = 42\n", encoding="utf-8")
+    before = snapshot(live)
+    assert apply(root, plan) == 5
+    error = capsys.readouterr().err
+    assert "Main files changed since preview: known" in error
+    assert "preview main --takeover" in error
+    assert snapshot(live) == before
+    assert not (root / "data/state/main-venv.json").exists()
+
+
+@pytest.mark.parametrize("directory_first", [False, True])
+@pytest.mark.timeout(150)
+def test_main_preview_refuses_file_directory_conflict(installation, tmp_path, capsys, directory_first):
+    root, live, index = installation
+    first, second = "demo_resource", "demo_resource/child.txt"
+    if directory_first:
+        first, second = second, first
+    wheel(index, "shape", "1.0", payload={first: "before"})
+    install(live, index, "shape==1.0")
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    wheel(index, "shape", "2.0", payload={second: "after"})
+    before = snapshot(live)
+    assert preview(root, tmp_path / "update.json", "--update", "shape", "--index", index) == 3
+    output = capsys.readouterr().out.replace("\\", "/")
+    assert "File and directory conflict" in output
+    assert first in output and second in output
+    assert snapshot(live) == before
+
+
+@pytest.mark.timeout(420)
+def test_main_launcher_rehearsal(installation, tmp_path):
+    root, live, index = installation
+    source = Path(provisioner.__file__).resolve().parents[1]
+    shutil.copytree(source / "core", root / "core", ignore=shutil.ignore_patterns("__pycache__", "pack-verifier"))
+    shutil.copytree(source / "checks", root / "checks", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(source / "defaults", root / "defaults", dirs_exist_ok=True)
+    shutil.copyfile(source / "dispatch.json", root / "dispatch.json")
+    shutil.copyfile(source / "env.json", root / "env.json")
+    (root / "config").mkdir()
+    shutil.copyfile(source / "config/environment.json", root / "config/environment.json")
+    launcher = tmp_path / "engram.cmd"
+    shutil.copyfile(source.parent / "engram.cmd", launcher)
+    caller = tmp_path / "caller with spaces"
+    caller.mkdir()
+    environ = dict(os.environ)
+    environ["ENGRAM_SYS_DIR"] = "_sys"
+    environ["PATH"] = str(tmp_path) + os.pathsep + environ["PATH"]
+    def timed(label, run):
+        start = perf_counter()
+        try:
+            return run()
+        finally:
+            print("MAIN REHEARSAL", label, round(perf_counter() - start, 2), flush=True)
+
+    def command(*args, expect=0, extra_env=None):
+        result = subprocess.run(["cmd.exe", "/d", "/c", "engram.cmd", *map(str, args)],
+                                cwd=caller, env=environ | (extra_env or {}), text=True,
+                                encoding="utf-8", errors="replace", capture_output=True, timeout=65)
+        assert result.returncode == expect, (result.returncode, result.stdout[-2000:], result.stderr[-1500:])
+        return result.stdout + result.stderr
+
+    def review(label, *args, offline=True):
+        plan = caller / f"{label} plan.json"
+        output = timed(label + " preview", lambda: command(
+            "apps", "environment", "preview", "main", *args,
+            *(["--index", index] if offline else []), "--write-plan", plan.name,
+        ))
+        return next(line for line in output.splitlines() if line.startswith("engram apps apply ")), output
+
+    def approved(line, *, shell="cmd.exe", expect=0, extra_env=None):
+        if shell == "cmd.exe":
+            invocation = f'cmd.exe /d /s /c "{line}"'
+        else:
+            script = caller / "apply.ps1"
+            script.write_text(line + "\n", encoding="utf-8")
+            invocation = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        result = subprocess.run(invocation, cwd=caller, env=environ | (extra_env or {}),
+                                text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=65)
+        assert result.returncode == expect, (result.returncode, result.stdout[-2000:], result.stderr[-1500:])
+        return result.stdout + result.stderr
+
+    def payload_is(version):
+        output = subprocess.check_output([str(live / "Scripts/python.exe"), "-I", "-B", "-c",
+                                          "import demo_native, demo_native._bz2; demo_native.main()"],
+                                         text=True)
+        assert output.strip() == f"hello {version}"
+
+    names = [f"demo-package-{number:02d}" for number in range(42)]
+    for name in names:
+        wheel(index, name, "1.0")
+    binary = (provisioner.portable_python_exe(root).parent / "_bz2.pyd").read_bytes()
+    native_path = "demo_native/_bz2.pyd"
+    for version, data in (("1.0", binary), ("2.0", binary + b"test version 2")):
+        wheel(index, "demo-native", version, payload={
+            native_path: data,
+            "demo_native/__init__.py": f'def main():\n    print("hello {version}")\n',
+        })
+    timed("seed 51 distributions", lambda: install(live, index, *names, "demo-native==1.0"))
+    before = snapshot(live)
+    line, _ = review("takeover", "--takeover")
+    timed("takeover apply", lambda: approved(line, shell="powershell.exe"))
+    assert snapshot(live) == before
+    payload_is("1.0")
+
+    wheel(index, "demo-extra", "1.0", payload={
+        "demo_extra-1.0.dist-info/entry_points.txt":
+            "[console_scripts]\ndemo-hello = demo_extra:main\n[gui_scripts]\ndemo-window = demo_extra:window\n",
+        "demo_extra-1.0.data/scripts/demo-script.py": "#!python\nprint('raw script')\n",
+        "demo_extra.py": "def main():\n    print('console script')\n"
+                         "def window():\n    from pathlib import Path\n    import sys\n"
+                         "    Path(sys.argv[1]).write_text('GUI script', encoding='utf-8')\n",
+    })
+    line, output = review("add", "--add", "demo-extra")
+    assert "Added: demo-extra 1.0" in output
+    timed("add apply", lambda: approved(line))
+    scripts = live / "Scripts"
+    assert subprocess.check_output([str(scripts / "demo-hello.exe")], text=True).strip() == "console script"
+    raw = scripts / "demo-script.py"
+    assert str(scripts / "python.exe") in raw.read_text("utf-8").splitlines()[0]
+    assert subprocess.check_output([str(scripts / "python.exe"), "-B", str(raw)], text=True).strip() == "raw script"
+    gui_result = caller / "gui-result.txt"
+    subprocess.run([str(scripts / "demo-window.exe"), str(gui_result)], check=True, timeout=10)
+    assert gui_result.read_text("utf-8") == "GUI script"
+    line, output = review("update", "--update", "demo-native")
+    assert "demo-native 1.0 -> 2.0" in output
+    native_live = live / "Lib/site-packages" / native_path
+    before = snapshot(live)
+    with native_live.open("rb"):
+        output = timed("locked update refusal", lambda: approved(line, expect=12))
+        assert "_bz2.pyd" in output and "Close programs" in output
+        assert snapshot(live) == before
+        payload_is("1.0")
+    timed("update apply", lambda: approved(line))
+    payload_is("2.0")
+
+    line, output = review("remove", "--remove", "demo-extra")
+    assert "demo-extra (requested removal)" in output
+    timed("remove apply", lambda: approved(line))
+    assert not (live / "Lib/site-packages/demo_extra.py").exists()
+    line, output = review("undo", "--undo", offline=False)
+    assert "demo-extra" in output
+    timed("undo apply", lambda: approved(line))
+    assert (live / "Lib/site-packages/demo_extra.py").is_file()
+
+    line, _ = review("interrupt", "--update", "demo-native==1.0")
+    exchange = root / "core/file_exchange.py"
+    code = exchange.read_text("utf-8")
+    rename_end = "                raise OSError(f\"Cannot rename {self.path} to {destination}: {exc}\") from exc\n"
+    assert code.count(rename_end) == 1
+    exchange.write_text(code.replace(rename_end, rename_end +
+        "            if os.environ.get('ENGRAM_REHEARSAL_INTERRUPT') and self.path.name == '_bz2.pyd':\n"
+        "                os._exit(91)\n"), encoding="utf-8")
+    before = snapshot(live)
+    record = root / "data/state/main-venv.json"
+    approved_record = record.read_bytes()
+    timed("interruption", lambda: approved(line, expect=91, extra_env={"ENGRAM_REHEARSAL_INTERRUPT": "1"}))
+    assert env_ops.active_journal(root)["kind"] == env_ops.FILE_EXCHANGE_KIND
+    assert not native_live.exists()
+    assert "engram repair --rollback" in command("update", "--only", "python", expect=14)
+    exe = provisioner.venv_python_exe(root)
+    temporarily_missing = exe.with_suffix(".saved")
+    exe.rename(temporarily_missing)
+    try:
+        timed("repair rollback", lambda: command("repair", "--rollback"))
+    finally:
+        temporarily_missing.rename(exe)
+    assert env_ops.active_journal(root) is None
+    assert record.read_bytes() == approved_record
+    assert {path: value[0] for path, value in snapshot(live).items()} == {
+        path: value[0] for path, value in before.items()
+    }
+    payload_is("2.0")
+
+    runtime = root / "core/apps_pip_runtime.py"
+    code = runtime.read_text("utf-8")
+    before_run = "    try:\n        result = subprocess.run(\n"
+    assert code.count(before_run) == 1
+    runtime.write_text(code.replace(before_run,
+        "    receipt = os.environ.get('ENGRAM_REHEARSAL_STAGE')\n"
+        "    if receipt and '--prefix' in arguments and Path(arguments[arguments.index('--prefix') + 1]).name == 'staged':\n"
+        "        arguments = list(map(str, arguments))\n"
+        "        arguments[1] = f'import atexit; from pathlib import Path; atexit.register(Path({receipt!r}).touch)\\n' + arguments[1]\n"
+        "        subprocess.Popen([str(exe), '-I', '-B', *arguments], cwd=exe.parent, env=environ,\n"
+        "                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "        os._exit(92)\n" + before_run), encoding="utf-8")
+    receipt = caller / "stage-child-done"
+    before = snapshot(live)
+    wheel(index, "demo-stage", "1.0")
+    started = perf_counter()
+    command("apps", "environment", "preview", "main", "--add", "demo-stage", "--index", index,
+            "--write-plan", "stage-interrupted.json", expect=92,
+            extra_env={"ENGRAM_REHEARSAL_STAGE": str(receipt)})
+    deadline = monotonic() + 20
+    while not receipt.exists() and monotonic() < deadline:
+        sleep(0.05)
+    assert receipt.is_file()
+    staged = root / "data/temp/apps-resolver"
+    assert any(staged.glob("preview-*/staged/Lib/site-packages/demo_stage.py"))
+    assert snapshot(live) == before and record.read_bytes() == approved_record
+    print("MAIN REHEARSAL staging interruption and child completion", round(perf_counter() - started, 2), flush=True)
+
+    wheel(index, "demo-hand", "1.0")
+    timed("pip by hand", lambda: install(live, index, "demo-hand"))
+    _, output = review("hand", "--adopt")
+    assert "demo-hand 1.0 (added by hand)" in output

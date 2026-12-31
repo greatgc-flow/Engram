@@ -313,6 +313,27 @@ def test_update_env_main_packages(tmp_path, monkeypatch):
     res = repair.update_env_main(ctx, {"packages"})
     assert res["exit_code"] == 0
 
+
+def test_update_packages_refuses_adopted_main_before_legacy_writes(tmp_path, monkeypatch):
+    root = tmp_path / "_sys"
+    record = root / "data/state/main-venv.json"
+    record.parent.mkdir(parents=True)
+    record.write_text('{"schema":1,"current":{}}', encoding="utf-8")
+    monkeypatch.setattr(repair, "detect", lambda *args, **kwargs: {
+        "manifest": "ok", "drift": {"status": "consistent"}, "findings": [], "journal": None,
+    })
+
+    def would_write(*args, **kwargs):
+        pytest.fail("The legacy package snapshot or pip runner was reached.")
+
+    monkeypatch.setattr(venv_manager, "build_snapshot", would_write)
+    ctx = {"sys_dir": root, "base_dir": tmp_path, "args": ["--apply", "--yes"], "seams": {"runner": would_write}}
+    result = repair.update_env_main(ctx, {"packages"})
+    assert result["exit_code"] == 11
+    assert "apps environment preview main" in result["detail"]
+    assert env_ops.active_journal(root) is None
+
+
 def test_repair_json_output(tmp_path, monkeypatch, capsys):
     det = {"manifest": "ok", "drift": {"status": "consistent"}, "findings": [], "journal": None}
     monkeypatch.setattr(repair, "detect", lambda *a, **kw: det)

@@ -368,6 +368,11 @@ exit /b 0
 
 :journal_blocked
 echo [Error] An environment operation was interrupted; its journal is still open.
+findstr /l /c:"\"kind\":\"file-exchange\"" "%SYS_PATH%\data\state\env-op.journal.jsonl" >nul
+if not errorlevel 1 (
+    echo         Run engram repair --rollback.
+    exit /b 14
+)
 echo         For app files use engram apps recover resume or engram apps recover rollback.
 echo         For other operations use:
 echo           engram repair --resume      continue where it stopped

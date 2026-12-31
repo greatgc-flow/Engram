@@ -1592,24 +1592,52 @@ def deploy(ctx: dict) -> dict:
     manifest-tracked and update-aware (D11), not just install-if-missing."""
     args       = ctx["args"]
     force      = "--force" in args
-    skip_vsc   = "--skip-vscode" in args
-    skip_ai    = "--skip-ai" in args or "--skip-claude" in args
     sys_dir    = ctx["sys_dir"]
-    base_dir   = ctx["base_dir"]
-    env_dir    = sys_dir / "env"
 
     print(f"\n>>> Starting Provisioner (force={force})")
     V, URLS, TOOLS = _load_runtimes(sys_dir)
     catalog = _load_tool_catalog(sys_dir)
     _check_python_version(V)
 
-    global _ACTIVE_ONLY_FILTER
     only_filter = ctx.get("only")
     if only_filter is not None:
         only_filter = {str(x).lower() for x in only_filter}
     if only_filter is None and ctx.get("exclude"):
         only_filter = ({key.lower() for key in V} | set(TOOLS) | {"python", "venv"} |
                        {item["tool_id"] for item in catalog.get("tools", [])}) - set(ctx["exclude"])
+
+    want_venv = only_filter is None or bool(only_filter & {"python", "venv"})
+    if not want_venv:
+        return _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv)
+
+    from contextlib import ExitStack
+    from core import env_lock, env_ops, main_venv
+
+    # The updater already owns the lifecycle lock while it reconciles declarations.
+    held = ctx.get("environment_lock")
+    with ExitStack() as lifecycle:
+        try:
+            if not held or held.path != env_lock.lock_path(sys_dir):
+                lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("deploy")))
+            main_venv.require_legacy(sys_dir)
+            if env_ops.active_journal(sys_dir):
+                raise ValueError("An environment operation is unfinished. Run engram repair --rollback.")
+        except (ValueError, env_lock.EnvLockBusy) as exc:
+            failed = [{"component": "venv", "status": "error", "detail": str(exc)}]
+            ctx["state"].update(installed=[], deferred=[], failed=failed)
+            return {"status": "failed", "installed": [], "deferred": [], "failed": failed, "detail": str(exc)}
+        return _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv)
+
+
+def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
+    global _ACTIVE_ONLY_FILTER
+    args = ctx["args"]
+    force = "--force" in args
+    skip_vsc = "--skip-vscode" in args
+    skip_ai = "--skip-ai" in args or "--skip-claude" in args
+    sys_dir = ctx["sys_dir"]
+    base_dir = ctx["base_dir"]
+    env_dir = sys_dir / "env"
 
     # Full setup prepares the portable layout. Scoped installers create their own paths.
     if only_filter is None:
@@ -1658,7 +1686,6 @@ def deploy(ctx: dict) -> dict:
         )
 
     # ── Python venv (not an immutable vendor binary - stays procedural) ──
-    want_venv = only_filter is None or bool(only_filter & {"python", "venv"})
     if want_venv:
         print("\n>>> Python venv")
         fresh_venv = not (env_dir / "venv").exists()

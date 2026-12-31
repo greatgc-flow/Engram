@@ -827,7 +827,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             return {"status": "success", **extra_receipt}
 
     try:
-        lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
+        environment_lock = lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
         active = env_ops.active_journal(sys_dir)
         if active is not None:
             raise env_ops.JournalError(
@@ -857,6 +857,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     print("\nReconciling via provisioner (in-process)...")
     try:
         deploy_ctx = dict(ctx)
+        deploy_ctx["environment_lock"] = environment_lock
         if only_set is not None:
             deploy_ctx["only"] = only_set
         else:

@@ -67,6 +67,14 @@ The package adapter supplies approved file paths, before and after digests, prep
 
 An interrupted exchange restores the exact before-image through `engram repair --rollback` on the base Python. Recovery accepts the temporary absence between replacement renames, skips restored files, preserves unexpected bytes and removes only empty directories created by the exchange. A package adapter can undo a committed revision by preparing a new exchange from retained inputs.
 
+### Main virtualenv
+
+The reserved `main` scope owns only the installation's fixed `_sys/env/venv` path. Its schema-versioned record in `_sys/data/state/main-venv.json` contains the current and previous revisions, effective requirements, user pins, Python identity and tags, owned file hashes, launcher bindings, and the wheel or kept-copy reference for each distribution. Its verified input store is outside the venv and generation cleanup.
+
+Inventory reads installed metadata and RECORD without launching the venv. The base interpreter resolves wheels and prepares a private prefix with final interpreter paths. Wheel comparison allows generated metadata and ZIP timestamps on generated launchers while checking installed ownership, payload and bindings. Unknown artifacts use their installed bytes. Unowned files and unaccounted bytecode are preserved, and an exchange removes the caches of changed sources. Takeover publishes the record without writing live venv files.
+
+Package changes use the shared preview and apply commands. Approval binds the inventory, requirements, interpreter and prepared inputs. Undo exchanges the current and previous revisions and checks their Python and declaration compatibility. Provisioner and repair writes into the adopted venv remain gated by the writer lock until maintenance routes through the adapter. [Main adapter](../../../_sys/core/main_venv.py)
+
 ### Minimal new interfaces
 
 - apps_catalog.load(defaults, overrides, overlay) → immutable Catalog or diagnostics. Existing deployed pins win over newer defaults until an explicit change. Project existing sources into one view, never persist a second editable copy of existing pins. After cutover new-only rows live once under defaults/apps with references to existing IDs. Generate any standalone catalog from the same records at build time.

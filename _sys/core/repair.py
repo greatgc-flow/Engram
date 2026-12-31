@@ -878,6 +878,11 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     copy_install_id = plan.get("pack_copy_install_id")
 
     def prepare():
+        from core import main_venv
+        if any(item["kind"] in {"python", "venv", "packages"} for item in plan["spec"]):
+            main_venv.require_legacy(sys_dir)
+        if "pack_relocation" not in plan:
+            return {}
         from core import pack_apply
         if pack_apply.relocation_plan(sys_dir, op_id=op_id) != plan["pack_relocation"]:
             raise ValueError("Pack state changed; review a fresh relocation plan.")
@@ -894,7 +899,7 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         # room for step data added later and for records appended on resume.
         res =env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
                               initial_data={"spec": plan["spec"]},
-                              prepare_once=prepare if "pack_relocation" in plan else None,
+                              prepare_once=prepare,
                               journal_limit=_MAX_METADATA // 2 if copy_install_id is not None else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}

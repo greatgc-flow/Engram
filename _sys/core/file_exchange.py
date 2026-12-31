@@ -211,6 +211,15 @@ def _layout(root, paths, work):
     return _parents(root, paths, work.stat().st_dev)
 
 
+def validate_paths(root, paths):
+    """Check a proposed file layout against the existing live tree."""
+    _layout(root, paths, root)
+    for path in paths:
+        info = _info(path)
+        if info is not None and not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"Expected a file path, found a different entry at {path}")
+
+
 def _swap(root, work, rows, parents):
     with ExitStack() as handles:
         opened = []
