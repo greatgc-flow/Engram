@@ -12,7 +12,86 @@ ENVIRONMENT_STATE = "data/state/apps/environments.json"
 ENVIRONMENT_HOME = "data/apps/environments"
 PREVIEW_HOME = "data/temp/apps-resolver"
 _OBJECT_HOME = "data/state/apps/environment-records"
-_RUNTIME_LOCAL = {"lib/site-packages", "scripts", "pip-cache"}
+
+
+def _evidence_fields(value, transfer):
+    if isinstance(value, dict):
+        return {key: transfer(item) if key in {"seal", "sha256", "manager_sha256"}
+                else _evidence_fields(item, transfer) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_evidence_fields(item, transfer) for item in value]
+    return value
+
+
+def _write_json(path, value, *, indent=None):
+    import json
+
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, indent=indent, ensure_ascii=True)
+        stream.write("\n")
+
+
+def write_plan(path, body):
+    from core.apps_plan import digest
+
+    evidence = {}
+
+    def store(item):
+        key = digest(item)
+        evidence[key] = item
+        return {"ref": key}
+
+    compact = _evidence_fields(body, store) if body["status"] == "READY" else {
+        key: item for key, item in body.items() if key not in {"target", "rebuild_runtime"}
+    }
+    sidecar = path.with_name(path.name + ".evidence.json")
+    if path.exists():
+        raise FileExistsError(f"Choose a new plan file. {path.name} already exists.")
+    if evidence:
+        compact["evidence"] = {"file": sidecar.name, "digest": digest(evidence)}
+        _write_json(sidecar, evidence)
+    approval = digest(compact)
+    try:
+        _write_json(path, {"body": compact, "digest": approval}, indent=2)
+    except OSError:
+        if evidence:
+            sidecar.unlink()
+        raise
+    return approval
+
+
+def read_plan_evidence(path, body):
+    from core.apps_plan import digest
+
+    ref = body.get("evidence")
+    if ref is None:
+        return body
+    if path is None:
+        raise ValueError("Apply the plan from its file with engram apps apply --plan and --approve.")
+    try:
+        sidecar = absolute_plain(path).with_name(Path(path).name + ".evidence.json")
+        if ref["file"] != sidecar.name:
+            raise ValueError
+        evidence = apps_catalog.read(absolute_plain(sidecar))
+        if digest(evidence) != ref["digest"]:
+            raise ValueError
+        return _evidence_fields({key: item for key, item in body.items() if key != "evidence"},
+                                lambda item: evidence[item["ref"]])
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("Plan evidence is missing or changed. Restore it beside the plan or create a fresh preview.") from error
+
+
+def preview_advice(operation):
+    if operation == "rollback":
+        return "Restore the named inputs or choose an available generation, then create a fresh rollback preview."
+    return "Resolve the reason above and repeat preview with a new --write-plan file."
+
+
+def preview_command(scope, *options):
+    from uuid import uuid4
+
+    plan = f"{scope}-{uuid4().hex[:8]}.json"
+    return " ".join(("engram", "apps", "environment", "preview", scope, *options, "--write-plan", plan))
 
 
 def _index(root):
@@ -68,7 +147,19 @@ def absolute_plain(path):
     return path
 
 
-def _tree_members(folder, *, skip_runtime_local=False, runtime_links=None):
+def _excluded(relative, exclusions):
+    return relative.rsplit("/", 1)[-1] == "__pycache__" or (
+        (relative.casefold() if os.name == "nt" else relative) in exclusions
+    )
+
+
+def _under_exclusion(relative, exclusions):
+    if os.name == "nt":
+        relative = relative.casefold()
+    return any(relative == prefix or relative.startswith(prefix + "/") for prefix in exclusions)
+
+
+def _tree_members(folder, *, exclusions=(), runtime_links=None):
     import stat
     from core.apps_inventory_scan import linked
 
@@ -80,13 +171,11 @@ def _tree_members(folder, *, skip_runtime_local=False, runtime_links=None):
         with os.scandir(current) as scan:
             entries = sorted(scan, key=lambda entry: entry.name)
         for entry in entries:
-            if entry.name == "__pycache__":
-                continue
             child = Path(entry.path)
-            info = entry.stat(follow_symlinks=False)
             relative = child.relative_to(folder).as_posix()
-            if skip_runtime_local and relative.casefold() in _RUNTIME_LOCAL:
+            if _excluded(relative, exclusions):
                 continue
+            info = entry.stat(follow_symlinks=False)
             if linked(info):
                 if (runtime_links is not None and stat.S_ISLNK(info.st_mode)
                         and child.parent == folder / "Scripts"):
@@ -110,13 +199,13 @@ def _tree_members(folder, *, skip_runtime_local=False, runtime_links=None):
                 raise ValueError("An unsupported file was found: " + relative)
 
 
-def generation_digests(folder, *, runtime=False, runtime_links=None):
+def generation_digests(folder, *, exclusions=(), runtime_links=None):
     from core.apps_artifact import hashed
     from core.apps_plan import digest
 
     files = {}
     for relative, path, length in _tree_members(
-        absolute_plain(folder), skip_runtime_local=runtime, runtime_links=runtime_links,
+        absolute_plain(folder), exclusions=exclusions, runtime_links=runtime_links,
     ):
         if length is not None:
             info = path.lstat()
@@ -125,13 +214,22 @@ def generation_digests(folder, *, runtime=False, runtime_links=None):
     return {"digest": digest({name: [row[2], row[3]] for name, row in files.items()}), "files": files}
 
 
-def verify_seal(folder, seal, *, fast=False, added=None, runtime=False):
+class SealError(ValueError):
+    def __init__(self, message, path):
+        super().__init__(f"{message}: {path}")
+        self.path = path
+
+
+def verify_seal(folder, seal, *, fast=False, added=None, exclusions=()):
     import stat
     from core.apps_artifact import hashed
     from core.apps_inventory_scan import linked
 
     expected = {}
+    newly_excluded = set(exclusions).difference(seal.get("excluded", ()))
     for name, row in seal["files"].items():
+        if newly_excluded and _under_exclusion(name, newly_excluded):
+            continue
         parent, _, leaf = name.rpartition("/")
         expected.setdefault(parent, {})[leaf] = row
         while parent:
@@ -164,10 +262,8 @@ def verify_seal(folder, seal, *, fast=False, added=None, runtime=False):
                             or hashed(Path(entry.path)) == checksum
                         )):
                             continue
-                    raise ValueError(f"Approved file or directory changed: {name}")
-                if added is None or entry.name == "__pycache__" or (
-                    runtime and name.casefold() in _RUNTIME_LOCAL
-                ):
+                    raise SealError("Approved file or directory changed", name)
+                if added is None or _excluded(name, exclusions):
                     continue
                 info = entry.stat(follow_symlinks=False)
                 if not linked(info) and stat.S_ISDIR(info.st_mode):
@@ -179,7 +275,7 @@ def verify_seal(folder, seal, *, fast=False, added=None, runtime=False):
             name = f"{relative}/{leaf}" if relative else leaf
             while name in expected:
                 name += "/" + min(expected[name])
-            raise ValueError(f"Approved file missing: {name}")
+            raise SealError("Approved file missing", name)
 
     folder = absolute_plain(folder)
     if not folder.is_dir():
@@ -215,6 +311,9 @@ def _adapter(name):
         retain_inputs=apps_pip.retain_inputs,
         build_generation=apps_pip.build_generation,
         resolve_entry_point=apps_pip.resolve_entry_point,
+        observe_generation=apps_pip.observe_generation,
+        installed_packages=apps_pip.installed_packages,
+        package_for_file=apps_pip.package_for_file,
     )
 
 
@@ -256,6 +355,26 @@ def _verify_target(root, scope, state, generation, *, item=None, fast=False, add
     verify_seal(folder, item["seal"], fast=fast, added=added)
     adapter.verify_build_runtime(root, item, folder, fast=fast, added=added)
     return folder
+
+
+def _observe_active(root, scope, state, adapter):
+    record = state[scope]
+    active = record["active"]
+    if active == "original":
+        _verify_target(root, scope, state, active)
+        return None
+    previous = _selected(root, record, active)
+    folder = generation_path(root, scope, previous)
+    if _retired(folder.parent, previous):
+        raise ValueError("That generation was retired. Choose a different generation.")
+    return adapter.observe_generation(root, previous, folder)
+
+
+def package_changes(before, after):
+    old = {name: row["version"] for name, row in before.items()}
+    new = {name: row["version"] for name, row in after.items()}
+    return {name: [old.get(name), new.get(name)] for name in sorted(old.keys() | new.keys())
+            if old.get(name) != new.get(name)}
 
 
 def preview_environment(root, request):
@@ -307,14 +426,36 @@ def preview_environment(root, request):
                                          f"{refreshed['identity']['version']}. Retained wheels passed resolution.")
                     notes.append("The selected generation will be rebuilt from its retained inputs.")
                 body["target"] = target
+            active = existing["active"]
+            old = _selected(root, existing, "1" if active == "original" else active)
+            current = old["packages"]
+            if active != "original":
+                try:
+                    current = _adapter(old["adapter"]).installed_packages(generation_path(root, scope, old), old)
+                except (OSError, ValueError):
+                    notes.append("The active package files could not be read. The summary uses their approved versions.")
+            new = _selected(root, existing, "1") if generation == "original" else body["target"]
+            body["changes"] = package_changes(current, new["packages"])
+            body["removed"] = {name: f"absent from rollback target {generation}"
+                               for name, (_, version) in body["changes"].items() if version is None}
+            body["direct"] = new["direct"]
+            notes.append(f"Select {generation} offline after verifying its approved inputs.")
         elif operation == "takeover" and existing is None:
             body["target"] = _adapter(request["adapter"]).preview(root, {**request, "scope": scope}, None, notes)
             _original(root, scope, before, body["target"]["original"])
-        elif operation in ("add", "update") and existing and existing["adapter"] == request["adapter"]:
+        elif operation in ("add", "update", "adopt") and existing and existing["adapter"] == request["adapter"]:
             active = existing["active"]
-            _verify_target(root, scope, before, active)
+            adapter = _adapter(request["adapter"])
+            observed = _observe_active(root, scope, before, adapter)
+            if operation == "adopt" and observed is None:
+                raise ValueError("Select a managed generation before taking in manual pip changes.")
             previous = _selected(root, existing, "1" if active == "original" else active)
-            body["target"] = _adapter(request["adapter"]).preview(root, {**request, "scope": scope}, previous, notes)
+            pip_site = (_selected(root, existing, "original")["path"] if active == "original"
+                        else generation_path(root, scope, previous))
+            body["target"] = adapter.preview(root, {**request, "scope": scope, "observed": observed,
+                                                   "pip_site": pip_site}, previous, notes)
+            if observed is not None:
+                body["observed"] = observed[0]
         else:
             raise ValueError("Select an unused scope for takeover or an existing scope for package changes.")
         body["status"] = "READY"
@@ -365,6 +506,13 @@ def _after_image(ctx, before):
     plan, root = ctx.intent["plan"], ctx.sys_dir
     scope, operation = plan["scope"], plan["operation"]
     existing = before.get(scope)
+    if operation == "rebuild":
+        runtime = _row(root, plan["rebuild_runtime"])
+        generations = dict(existing["generations"])
+        for number in plan["generations"]:
+            target = {**_row(root, generations[number]), "runtime": runtime}
+            generations[number] = _save_row(root, _attempt(ctx, target, number))
+        return {**before, scope: {**existing, "generations": generations}}
     if operation == "rollback":
         target = _selected(root, existing, plan["generation"])
     else:
@@ -406,25 +554,31 @@ def _steps_for_environment(root):
     from core import env_ops
     from core.apps_plan import digest
 
+    def verify(plan, state):
+        scope = plan["scope"]
+        for number in plan.get("generations", [state[scope]["active"]]):
+            _verify_target(root, scope, state, number)
+
     def switch(ctx):
-        scope = ctx.intent["plan"]["scope"]
+        plan = ctx.intent["plan"]
+        scope = plan["scope"]
         current = _index(root)
         current_digest = digest(current)
         if current_digest == ctx.data.get("after"):
-            _verify_target(root, scope, current, current[scope]["active"])
+            verify(plan, current)
             return
         if current_digest != ctx.intent["before"]:
             raise env_ops.JournalError("The environment receipt is unrelated to the pending operation. Keep it for repair.")
         after = _after_image(ctx, current)
         selected = after[scope]["active"]
-        if ctx.intent["plan"]["operation"] == "takeover":
+        if plan["operation"] == "takeover":
             _original(root, scope, current, _row(root, after[scope]["original"]))
-        _verify_target(root, scope, after, selected)
+        verify(plan, after)
         if ctx.checkpoint is None:
             raise ValueError("Environment writes require a durable journal.")
         ctx.checkpoint({"after": digest(after), "selected": selected})
         publish(root, current, after)
-        _verify_target(root, scope, after, selected)
+        verify(plan, after)
 
     def undo(ctx):
         current = _index(root)
@@ -438,6 +592,9 @@ def _steps_for_environment(root):
         previous = ctx.intent["previous"]
         if previous is None:
             del before[scope]
+        elif ctx.intent["plan"]["operation"] == "rebuild":
+            record = current[scope]
+            before[scope] = {**record, "generations": record["generations"] | _row(root, ctx.intent["replaced"])}
         else:
             selected = ctx.data["selected"]
             generations = dict(current[scope]["generations"])
@@ -469,6 +626,45 @@ def recovery_steps(root, active):
     return _steps_for_environment(root)
 
 
+def rebuild_environments(root, scope, *, crash_after=None):
+    """Replay all damaged embedded generations for one scope in a single switch."""
+    from core.apps_plan import digest
+
+    root = absolute_plain(root)
+    scope = apps_catalog.valid_id(scope)
+
+    def prepare():
+        before = _index(root)
+        record = before.get(scope)
+        if not record:
+            raise ValueError("Choose a managed environment scope.")
+        adapter = _adapter(record["adapter"])
+        replaced = {}
+        runtime = None
+        for number, reference in record["generations"].items():
+            target = _row(root, reference)
+            if not target["runtime"].get("embedded") or _retired(_scope_home(root, scope), target):
+                continue
+            try:
+                _verify_target(root, scope, before, number, item=target)
+            except (OSError, ValueError):
+                if runtime is None:
+                    runtime = adapter.refresh_runtime(root, target["runtime"])
+                adapter.verify_inputs(root, {**target, "runtime": runtime})
+                adapter.validate_rebuild(root, target, runtime)
+                replaced[number] = reference
+        if runtime is None:
+            raise ValueError("No managed embedded generation needs rebuilding. Run engram doctor for other findings.")
+        plan = {"scope": scope, "operation": "rebuild", "adapter": record["adapter"],
+                "generations": sorted(replaced, key=int),
+                "rebuild_runtime": _save(root, {**runtime, "seal": _save(root, runtime["seal"])})}
+        return {"version": 2, "root_id": apps_store._root_id(root), "before": digest(before), "plan": plan,
+                "previous": record["active"], "replaced": _save(root, replaced)}
+
+    return _execute_environment(root, scope, prepare, crash_after,
+                                "Resolve the reported issue and rerun the rebuild.")
+
+
 def apply_environment(root, body, *, crash_after=None):
     from core import env_ops
     from core.apps_plan import digest
@@ -476,7 +672,6 @@ def apply_environment(root, body, *, crash_after=None):
     root = absolute_plain(root)
     scope = apps_catalog.valid_id(body["scope"])
     _adapter(body["adapter"])
-    python_registry._plain(root, "data/state/env-op.journal.jsonl")
 
     def prepare():
         before = _index(root)
@@ -492,9 +687,15 @@ def apply_environment(root, body, *, crash_after=None):
         if operation == "takeover" and scope not in before:
             _original(root, scope, before, target["original"])
             _adapter(target["adapter"]).verify_staged(target, root)
-        elif operation in ("add", "update") and scope in before:
-            _verify_target(root, scope, before, before[scope]["active"])
-            _adapter(target["adapter"]).verify_staged(target, root)
+        elif operation in ("add", "update", "adopt") and scope in before:
+            adapter = _adapter(target["adapter"])
+            if "observed" in body:
+                observed = _observe_active(root, scope, before, adapter)
+                if observed is None or observed[0] != body["observed"]:
+                    raise apps_store.Stale("Installed Python packages changed. Create a fresh preview.")
+            else:
+                _verify_target(root, scope, before, before[scope]["active"])
+            adapter.verify_staged(target, root)
         elif operation == "rollback" and scope in before:
             generation = body["generation"]
             plan["generation"] = generation
@@ -529,13 +730,28 @@ def apply_environment(root, body, *, crash_after=None):
         return {"version": 2, "root_id": body["root_id"], "before": body["before"], "plan": plan,
                 "previous": record["active"] if record else None, "replaced": replaced}
 
-    result = env_ops.execute(
-        root, env_ops.ENVIRONMENT_KIND, _steps_for_environment(root),
-        paths={"scope": _scope_home(root, scope)}, prepare_once=prepare,
-        crash_after=crash_after,
-    )
+    return _execute_environment(root, scope, prepare, crash_after,
+                                "Resolve the reported issue and create a fresh preview.")
+
+
+def _execute_environment(root, scope, prepare, crash_after, advice):
+    python_registry._plain(root, "data/state/env-op.journal.jsonl")
+    try:
+        result = env_ops.execute(
+            root, env_ops.ENVIRONMENT_KIND, _steps_for_environment(root),
+            paths={"scope": _scope_home(root, scope)}, prepare_once=prepare,
+            crash_after=crash_after,
+        )
+    except env_ops.JournalError as error:
+        raise ValueError(f"{error}. Run engram apps recover resume or engram apps recover rollback.") from error
+    except apps_store.Stale:
+        raise
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{error} {advice}") from error
     if result["status"] != "success":
-        raise ValueError(result["detail"])
+        if env_ops.active_journal(root):
+            advice = "Run engram apps recover resume or engram apps recover rollback."
+        raise ValueError(f"{result['detail']}. {advice}")
     return result
 
 
@@ -550,15 +766,28 @@ def resolve_entry_point(root, scope, entry, *, launcher_only=False):
         plan = intent.get("plan") if isinstance(intent, dict) else None
         pending_scope = plan.get("scope") if isinstance(plan, dict) else None
         if active["kind"] != env_ops.ENVIRONMENT_KIND or pending_scope in (None, scope):
-            raise ValueError("An environment operation is unfinished. Run apps recover before launching.")
+            raise ValueError("An environment operation is unfinished. Run engram apps recover resume "
+                             "or engram apps recover rollback before launching.")
     state = _index(root)
     if scope not in state:
         raise ValueError("Choose a managed environment scope.")
     record = state[scope]
     generation = record["active"]
     row = _selected(root, record, generation)
-    folder = _verify_target(root, scope, state, generation, item=row, fast=True)
-    return _adapter(row["adapter"]).resolve_entry_point(folder, row, entry, launcher_only=launcher_only)
+    adapter = _adapter(row["adapter"])
+    try:
+        folder = _verify_target(root, scope, state, generation, item=row, fast=True)
+    except (OSError, ValueError) as error:
+        rollback = preview_command(scope, "--rollback", "1" if generation == "original" else generation)
+        if generation == "original":
+            raise ValueError(f"{error}\nReturn to a managed generation with:\n{rollback}") from error
+        package = adapter.package_for_file(root, row, error.path) if isinstance(error, SealError) else None
+        if package:
+            adopt = preview_command(scope, "--adopt")
+            raise ValueError(f"{error} (package {package})\nPreview to take in manual pip changes:\n{adopt}"
+                             f"\nOr preview rollback to undo them:\n{rollback}") from error
+        raise ValueError(f"{error}\nPreview rollback to restore the approved environment:\n{rollback}") from error
+    return adapter.resolve_entry_point(folder, row, entry, launcher_only=launcher_only)
 
 
 def retirement_target(root, scope, number):
@@ -594,6 +823,7 @@ def managed_findings(root):
     state = _index(root)
     findings = []
     for scope, record in state.items():
+        embedded_drift = []
         numbers = list(record["generations"])
         if record["active"] == "original":
             numbers.append("original")
@@ -606,12 +836,22 @@ def managed_findings(root):
                 _verify_target(root, scope, state, number, item=row, added=added)
             except (OSError, ValueError) as error:
                 rollback = "1" if number == "original" else number
+                detail = f"Run {preview_command(scope, '--rollback', rollback)}"
+                if number != "original" and row["runtime"].get("embedded"):
+                    try:
+                        _adapter(row["adapter"]).verify_build_runtime(root, row)
+                    except (OSError, ValueError):
+                        embedded_drift.append(f"generation {number}: {error}")
+                        continue
                 findings.append({"name": "managed_pip", "ok": False, "level": "warning",
-                    "detail": f"{scope} generation {number}: {error}. Run apps environment preview "
-                              f"{scope} --rollback {rollback} --write-plan rebuild-{scope}-{rollback}.json"})
+                    "detail": f"{scope} generation {number}: {error}. {detail}"})
             if added:
                 findings.append({"name": "managed_pip", "ok": True, "level": "info",
                     "detail": f"{scope} generation {number}, added: " + ", ".join(sorted(set(added)))})
+        if embedded_drift:
+            findings.append({"name": "managed_pip", "ok": False, "level": "warning",
+                "detail": f"{scope}: {'; '.join(embedded_drift)}. "
+                          f"Run engram apps environment rebuild {scope}"})
     return findings
 
 
@@ -655,26 +895,59 @@ def _folder_bytes(folder):
     return total
 
 
-def managed_inventory(root, scope):
+def _leftover(name):
+    return bool(re.fullmatch(r"(?:g[1-9][0-9]*|inputs)-[a-f0-9]{32}|v-[a-z0-9_]{8}", name))
+
+
+def _generation_folders(root, scope):
     from core.apps_inventory_scan import linked
 
-    root = absolute_plain(root)
     scope = apps_catalog.valid_id(scope)
     record = _index(root).get(scope, {})
     home = _scope_home(root, scope)
-    rows = []
-    generations = {_row(root, row)["path"]: number for number, row in record.get("generations", {}).items()}
+    kept = {number: _row(root, ref) for number, ref in record.get("generations", {}).items()}
+    generations = {row["path"]: number for number, row in kept.items()}
+    inputs = {Path(row["inputs"]).name for row in kept.values()}
     if home.is_dir():
         for folder in sorted(home.iterdir()):
-            if linked(folder.lstat()) or not folder.is_dir() or folder.name.startswith("inputs-"):
+            if linked(folder.lstat()) or not folder.is_dir() or folder.name in inputs:
                 continue
             name = folder.name
             retired = re.fullmatch(r"retired-(g[1-9][0-9]*-[a-f0-9]{32})-[a-f0-9]{32}", name)
             number = generations.get(retired[1] if retired else name)
             status = "retired" if retired else (
-                "active" if number and number == record.get("active") else "retained" if number else "unbound"
+                "active" if number and number == record.get("active") else "retained" if number else
+                "unbound" if _leftover(name) else "unrecognized"
             )
-            rows.append({"folder": folder.name, "generation": number, "status": status, "bytes": _folder_bytes(folder)})
+            yield folder, number, status
+
+
+def managed_inventory(root, scope):
+    root = absolute_plain(root)
+    rows = [{"folder": folder.name, "generation": number, "status": status, "bytes": _folder_bytes(folder)}
+            for folder, number, status in _generation_folders(root, scope)]
     for folder in _preview_folders(root, scope):
         rows.append({"folder": folder.name, "generation": None, "status": "preview", "bytes": _folder_bytes(folder)})
     return rows
+
+
+def clean_leftovers(root, scope):
+    import shutil
+    from core import env_lock
+
+    root = absolute_plain(root)
+    scope = apps_catalog.valid_id(scope)
+    with env_lock.guard(root, "apps-environment-clean"):
+        if env_ops.active_journal(root):
+            raise ValueError("Run engram apps recover resume or engram apps recover rollback before cleanup.")
+        home = _scope_home(root, scope)
+        removed = []
+        for folder, _, status in _generation_folders(root, scope):
+            if status == "unbound":
+                folder = python_registry._plain(home, folder.name)
+                try:
+                    shutil.rmtree(folder)
+                except OSError as error:
+                    raise ValueError(f"Could not remove {folder.name}. Close programs using it, then retry cleanup.") from error
+                removed.append(folder.name)
+        return removed

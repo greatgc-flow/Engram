@@ -31,16 +31,24 @@ def acquired_wheel(downloads, url):
 SCRIPT = """
 import configparser
 import hashlib
+import locale
+import os
 import re
 import shutil
 from urllib.parse import urlsplit
-from pip._internal.configuration import get_configuration_files
+from pip._internal.configuration import CONFIG_BASENAME, get_configuration_files
 from pip._internal.exceptions import InstallationError
 from pip._internal.network.session import PipSession
 from pip._internal.operations.prepare import RequirementPreparer
 from pip._vendor.requests.exceptions import ConnectionError
+from pip._vendor.requests.utils import get_environ_proxies
 
-index, downloads, config_file, *arguments = arguments
+index, downloads, config_file, pip_site, *arguments = arguments
+caller = Path(os.environ['ENGRAM_PIP_CWD'])
+if config_file and os.path.normcase(config_file) != os.path.normcase(os.devnull):
+    config_file = str(caller / config_file)
+elif config_file:
+    config_file = os.devnull
 wheelhouse = Path(arguments[arguments.index('--find-links') + 1])
 allowed = {(urlsplit(index).scheme, urlsplit(index).netloc)}
 if index == 'https://pypi.org/simple/':
@@ -50,12 +58,17 @@ def reject(message):
     print('ENGRAM_INDEX: ' + message)
     raise InstallationError(message)
 
-for path in [file for files in get_configuration_files().values() for file in files] + [config_file]:
+network = {'global': {}, 'install': {}}
+files = get_configuration_files()
+site_files = [str(Path(pip_site) / CONFIG_BASENAME)] if pip_site else files['site']
+paths = files['global'] + ([] if Path(config_file).is_file() else files['user']) + site_files
+for path in [*paths, config_file] if config_file != os.devnull else []:
     if not path:
         continue
     config = configparser.ConfigParser(interpolation=None)
+    config.optionxform = lambda name: name.lower().replace('_', '-')
     try:
-        config.read(path, encoding='utf-8')
+        config.read(path, encoding='utf-8' if sys.flags.utf8_mode else locale.getencoding())
     except (OSError, ValueError, configparser.Error):
         reject('Pip index configuration could not be reviewed. Use an explicit wheel directory.')
     for section in ('global', 'install', 'download'):
@@ -63,10 +76,35 @@ for path in [file for files in get_configuration_files().values() for file in fi
             settings = config[section]
             if settings.get('extra-index-url') or settings.get('index-url', index).rstrip('/') != index.rstrip('/'):
                 reject("Custom, credentialed and extra indexes are blocked. Use pip's default HTTPS index.")
+            if section in network:
+                network[section].update({option: settings[option] for option in ('proxy', 'cert', 'client-cert')
+                                         if option in settings})
+
+def check_proxy(url):
+    try:
+        parsed = urlsplit(url if '://' in url else '//' + url)
+    except ValueError:
+        reject('Use a valid proxy URL without credentials.')
+    if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+        reject('Proxy URLs with credentials, queries or fragments are blocked. Configure an approved proxy.')
+
+settings = network['global'] | network['install']
+for option in ('proxy', 'cert', 'client-cert'):
+    value = os.environ.get('ENGRAM_PIP_' + option.upper().replace('-', '_'), settings.get(option))
+    if value:
+        if option == 'proxy':
+            check_proxy(value)
+        else:
+            value = str(caller / value)
+        arguments[0:0] = ['--' + option, value]
+for key, value in get_environ_proxies(index).items():
+    if key != 'no':
+        check_proxy(value)
 
 def check_url(url):
     parsed = urlsplit(url)
-    if (parsed.scheme, parsed.netloc) not in allowed or parsed.query or parsed.username is not None:
+    if ((parsed.scheme, parsed.netloc) not in allowed or parsed.query or parsed.username is not None
+            or (parsed.fragment and not re.fullmatch(r'sha256=[a-f0-9]{64}', parsed.fragment))):
         reject('The package index attempted to use an unapproved or credentialed URL.')
 
 send = PipSession.send
@@ -74,6 +112,9 @@ def restricted_send(self, request, **kwargs):
     check_url(request.url)
     if 'Authorization' in request.headers or 'Proxy-Authorization' in request.headers:
         reject('Credentialed indexes are blocked.')
+    for key, proxy in (kwargs.get('proxies') or {}).items():
+        if key != 'no' and proxy:
+            check_proxy(proxy)
     try:
         return send(self, request, **kwargs)
     except ConnectionError:
@@ -86,9 +127,10 @@ class NoCredentials:
 
 def restricted_init(self, *args, **kwargs):
     init(self, *args, **kwargs)
-    self.trust_env = False
     self.auth = NoCredentials()
 PipSession.__init__ = restricted_init
+# requests uses netrc again when redirecting if trust_env is enabled.
+PipSession.rebuild_auth = lambda self, request, response: request.headers.pop('Authorization', None)
 
 prepare = RequirementPreparer.prepare_linked_requirement
 RequirementPreparer._fetch_metadata_only = lambda self, req: None

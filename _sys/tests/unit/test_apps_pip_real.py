@@ -2,6 +2,7 @@
 
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import socket
@@ -23,7 +24,7 @@ def embedded(tmp_path):
 
     root = tmp_path / "_sys"
     home = root / "env/python"
-    shutil.copytree(copied, home, ignore=shutil.ignore_patterns("pip-cache", "__pycache__"))
+    shutil.copytree(copied, home, ignore=shutil.ignore_patterns("__pycache__"))
     index = tmp_path / "index"
     index.mkdir()
     wheel(index, "greeting", "1.0", entry=True, startup=True)
@@ -36,6 +37,129 @@ def embedded(tmp_path):
                     "--no-compile", "--prefix", str(original), "--find-links", str(index), "greeting"],
                    check=True, capture_output=True)
     return root, original, index
+
+
+def _command_preview(project, plan, *action, scope="sample"):
+    root, _, _ = project
+    return apps_cli._main(root, ["environment", "preview", scope, *action, "--write-plan", str(plan)])
+
+
+def _command_apply(root, plan):
+    digest = json.loads(plan.read_text("utf-8"))["digest"]
+    return apps_cli.run({"sys_dir": root, "args": ["apply", "--plan", str(plan),
+                                                  "--approve", digest]})["exit_code"]
+
+
+def test_embedded_local_folders_survive_cleanup(embedded, tmp_path):
+    root, original, index = embedded
+    config = root / "env.json"
+    config.write_text(json.dumps({"tool_env_vars": {
+        "PIP_CACHE_DIR": {"base": "env", "sub": "python/downloads"},
+        "PYTHONUSERBASE": {"base": "env", "sub": "python/user-files"},
+    }}), encoding="utf-8")
+    local = [root / "env/python" / name for name in ("downloads", "user-files")]
+    for folder in local:
+        folder.mkdir()
+        (folder / "ordinary-use").touch()
+    plan = tmp_path / "takeover.json"
+    assert _command_preview(embedded, plan, "--takeover", str(original), "--index", str(index)) == 0
+    assert _command_apply(root, plan) == 0
+    for folder in local:
+        (folder / "ordinary-use").unlink()
+        (folder / "new-local-file").touch()
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert not any("new-local-file" in row["detail"] for row in doctor.check_managed_pip(root))
+    for target in ("original", "1"):
+        plan = tmp_path / f"rollback-{target}.json"
+        assert _command_preview(embedded, plan, "--rollback", target) == 0
+        assert _command_apply(root, plan) == 0
+
+
+@pytest.mark.timeout(180)
+def test_preview_paths_use_caller(offline_pip, tmp_path, monkeypatch):
+    root, original, index = offline_pip
+    caller = tmp_path / "caller with spaces"
+    caller.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("ENGRAM_CALLER_CWD", str(caller))
+    def relative(path):
+        return os.path.relpath(path, caller)
+
+    assert _command_preview(offline_pip, "takeover.json", "--takeover", relative(original),
+                            "--runtime", relative(runtime_home(original)), "--index", relative(index),
+                            "--wheel", relative(next(index.glob("helper-*.whl")))) == 0
+    plan = caller / "takeover.json"
+    assert plan.is_file()
+    assert _command_apply(root, plan) == 0
+
+
+@pytest.mark.timeout(180)
+def test_preview_retains_manual_pip_changes(offline_pip, tmp_path, capfd):
+    from core.apps_pip_runtime import _env_python
+
+    root, _, index = offline_pip
+    apply(offline_pip)
+    active = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    folder = apps_environment_ops.generation_path(root, "sample", active)
+    manual = wheel(index, "manual", "1.0")
+    wheel(index, "helper", "2.0")
+    wheel(index, "extra", "1.0")
+    exe = _env_python(folder)
+
+    def install(name):
+        subprocess.run([str(exe), "-I", "-m", "pip", "--isolated", "install", "--no-index",
+                        "--find-links", str(index), name], check=True, capture_output=True)
+
+    install("manual")
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert _command_preview(offline_pip, tmp_path / "found.json", "--add", "extra",
+                            "--index", str(index)) == 0
+    assert "manual" in capfd.readouterr().out
+    manual.unlink()
+    assert _command_preview(offline_pip, tmp_path / "missing.json", "--add", "extra",
+                            "--index", str(index)) == 3
+    assert "manual" in capfd.readouterr().out
+    assert apps_environment_ops.receipt(root)["sample"]["active"] == "1"
+    assert _command_apply(root, tmp_path / "missing.json") != 0
+    assert "repeat preview" in capfd.readouterr().err
+    wheel(index, "manual", "1.0")
+    install("helper==2.0")
+    assert apps_cli.run({"sys_dir": root, "args": ["run", "sample:hello"]})["exit_code"] != 0
+    failure = capfd.readouterr()
+    assert all(item in failure.out + failure.err for item in ("helper", "--adopt", "--rollback"))
+    assert "another installation" not in failure.err
+    assert _command_preview(offline_pip, tmp_path / "undo.json", "--rollback", "1") == 0
+    rollback = capfd.readouterr().out
+    assert "helper 2.0 -> 1.0" in rollback and "manual (absent from rollback target 1)" in rollback
+    plan = tmp_path / "adopt.json"
+    assert _command_preview(offline_pip, plan, "--add", "extra", "--index", str(index)) == 0
+    output = capfd.readouterr().out
+    assert all(item in output for item in ("manual", "helper", "1.0", "2.0"))
+    assert _command_apply(root, plan) == 0
+    assert apps_cli._main(root, ["run", "sample:python", "--", "-c", "import manual, helper"]) == 0
+    state = apps_environment_ops.receipt(root)["sample"]
+    assert state["generations"][state["active"]]["packages"]["helper"]["version"] == "2.0"
+
+
+def test_preview_approval_summary_and_sidecar(offline_pip, tmp_path, capfd):
+    root, original, index = offline_pip
+    plan = tmp_path / "take over.json"
+    assert _command_preview(offline_pip, plan, "--takeover", str(original), "--runtime",
+                            runtime_home(original), "--index", str(index)) == 0
+    output = capfd.readouterr().out
+    for label in ("Added", "Updated", "Removed", "Found by hand", "Requested", "Notes", "engram apps apply"):
+        assert label in output
+    envelope = json.loads(plan.read_text("utf-8"))
+    reference = envelope["body"]["evidence"]
+    assert len(reference["digest"]) == 64
+    evidence = plan.parent / reference["file"]
+    assert evidence.is_file()
+    assert "files" not in envelope["body"]["target"]["runtime"]["seal"]
+    data = evidence.read_text("utf-8")
+    evidence.write_text("{}", encoding="utf-8")
+    assert _command_apply(root, plan) != 0
+    evidence.write_text(data, encoding="utf-8")
+    assert _command_apply(root, plan) == 0
 
 
 @pytest.mark.timeout(180)
@@ -108,6 +232,26 @@ def test_previews_are_listed_and_discarded(offline_pip, tmp_path, capsys):
     assert apps_environment_ops.managed_inventory(root, 'sample') == []
 
 
+def test_cleanup_only_removes_unreferenced_managed_folders(offline_pip, capsys):
+    root, _, _ = offline_pip
+    apply(offline_pip)
+    first = apps_environment_ops.receipt(root)["sample"]["generations"]["1"]
+    folder = apps_environment_ops.generation_path(root, "sample", first)
+    leftovers = ["g2-" + "a" * 32, "inputs-" + "b" * 32, "v-abcdefgh"]
+    preserved = ["other", "retired-g2-" + "d" * 32 + "-" + "c" * 32]
+    for name in leftovers + preserved:
+        (folder.parent / name).mkdir()
+    capsys.readouterr()
+    assert apps_cli._main(root, ["environment", "list", "sample"]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert set(leftovers) <= {row["folder"] for row in listing if row["status"] == "unbound"}
+    assert all((folder.parent / name).exists() for name in leftovers)
+    assert apps_cli._main(root, ["environment", "clean-leftovers", "sample"]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == set(leftovers)
+    assert all((folder.parent / name).exists() for name in preserved)
+    assert folder.exists() and (root / first["inputs"]).exists()
+
+
 def test_fast_seal_hashes_only_files_with_changed_metadata(tmp_path, monkeypatch):
     from core import apps_artifact
 
@@ -174,14 +318,20 @@ def test_embedded_takeover_and_runtime_drift(embedded, monkeypatch, tmp_path, ca
     apply(embedded, operation="rollback", generation="1")
     assert apps_cli._main(root, ["run", "sample:hello"]) == 0
     assert "hello 1.0" in capfd.readouterr().out
+    apply(embedded, operation="rollback", generation="3")
     changed.write_text("replacement", encoding="utf-8")
     with pytest.raises(ValueError, match="changed.txt"):
         apps_environment_ops.resolve_entry_point(root, "sample", "hello")
     findings = doctor.check_managed_pip(root)
-    assert any("preview sample --rollback 1" in finding["detail"] for finding in findings)
-    rebuild = preview(embedded, operation="rollback", generation="1")
-    assert rebuild["body"]["status"] == "READY", rebuild["body"]["notes"]
-    apps_store.apply(root, rebuild, rebuild["digest"])
+    commands = [finding["detail"].split("Run ")[-1] for finding in findings if "Run " in finding["detail"]]
+    assert commands == ["engram apps environment rebuild sample"]
+    assert apps_cli._main(root, commands[0].split()[2:]) == 0
+    state = apps_environment_ops.receipt(root)["sample"]
+    assert state["active"] == "3"
+    assert len({row["runtime"]["seal"]["digest"] for row in state["generations"].values()}) == 1
+    assert apps_cli._main(root, ["run", "sample:hello"]) == 0
+    assert "hello 2.0" in capfd.readouterr().out
+    apply(embedded, operation="rollback", generation="1")
     exe, args = apps_environment_ops.resolve_entry_point(root, "sample", "hello")
     assert subprocess.run([str(exe), *args], check=True, capture_output=True, text=True).stdout.strip() == "hello 1.0"
 
@@ -216,6 +366,10 @@ from pip._vendor.requests import Response
 from pip._vendor.urllib3.response import HTTPResponse
 from urllib.parse import urlsplit
 def local_response(self, request, **kwargs):
+    expected_proxy = os.environ.get('TEST_PIP_PROXY')
+    if expected_proxy:
+        assert kwargs['proxies']['https'] == expected_proxy
+        assert kwargs['verify'] == os.environ['TEST_PIP_CA']
     path = urlsplit(request.url).path
     with Path({str(requests)!r}).open('a', encoding='utf-8') as stream:
         stream.write(path + '\\n')
@@ -263,16 +417,28 @@ PipSession.send = local_response
             thread.join()
 
 
-def test_default_index_pins_and_replays_offline(offline_pip, simple_index):
-    root, _, index = offline_pip
+def test_default_index_pins_and_replays_offline(mutable_original, simple_index, monkeypatch, request):
+    root, original, index = mutable_original
     site, requests = simple_index
+    if request.node.callspec.params["simple_index"] == "responses":
+        proxy = "http://proxy.invalid:8080"
+        certificate = str(site / "example-ca.pem")
+        monkeypatch.setenv("PIP_PROXY", proxy)
+        monkeypatch.delenv("PIP_CERT", raising=False)
+        monkeypatch.delenv("PIP_CONFIG_FILE", raising=False)
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+        monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
+        config = original / ("pip.ini" if os.name == "nt" else "pip.conf")
+        config.write_text(f"[install]\ncert={certificate}\n", encoding="utf-8")
+        monkeypatch.setenv("TEST_PIP_PROXY", proxy)
+        monkeypatch.setenv("TEST_PIP_CA", certificate)
     for name in ("greeting", "helper"):
         page = site / "simple" / name
         page.mkdir(parents=True)
         source = next(index.glob(f"{name}-*.whl"))
         (page / source.name).write_bytes(source.read_bytes())
         (page / "index.html").write_text(f'<a href="{source.name}">{source.name}</a>', encoding="utf-8")
-    plan = preview(offline_pip, index=None)
+    plan = preview(mutable_original, index=None)
     assert plan["body"]["status"] == "READY", plan["body"]["notes"]
     artifact = plan["body"]["target"]["artifacts"]["greeting"]
     assert artifact["origin"].startswith("http://127.0.0.1:")
@@ -298,7 +464,7 @@ def test_index_configuration_blocks_credentials_before_requests(offline_pip, mon
     from core import apps_pip_index
 
     config = tmp_path / "pip.ini"
-    config.write_text("[install]\nextra-index-url=https://demo:invented-secret@example.invalid/simple/\n",
+    config.write_text("[install]\nextra_index_url=https://demo:invented-secret@example.invalid/simple/\n",
                       encoding="utf-8")
     monkeypatch.setenv("PIP_CONFIG_FILE", str(config))
     monkeypatch.setattr(apps_pip_index, "DEFAULT_URL", "http://127.0.0.1:48025/simple/")
@@ -306,3 +472,14 @@ def test_index_configuration_blocks_credentials_before_requests(offline_pip, mon
     assert plan["body"]["status"] == "BLOCKED"
     assert "extra indexes are blocked" in str(plan)
     assert "invented-secret" not in str(plan)
+
+
+def test_proxy_credentials_blocked_before_requests(offline_pip, monkeypatch, tmp_path, capfd):
+    root, original, _ = offline_pip
+    monkeypatch.setenv("PIP_PROXY", "https://demo:invented-secret@proxy.invalid")
+    plan = tmp_path / "takeover.json"
+    assert _command_preview(offline_pip, plan, "--takeover", str(original), "--runtime",
+                            runtime_home(original)) == 3
+    output = capfd.readouterr().out
+    assert "Proxy URLs with credentials" in output
+    assert "invented-secret" not in output + plan.read_text("utf-8")

@@ -412,18 +412,24 @@ def recovery_steps(root, active):
     return _steps(root, "binding" in intent)
 
 
-def apply(root, envelope, approval, *, crash_after=None):
+def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
     if type(envelope) is not dict or set(envelope) != {"body", "digest"}:
         raise ValueError("Invalid plan envelope")
     body = envelope["body"]
     if digest(body) != approval or envelope["digest"] != approval:
+        if body.get("kind") == env_ops.ENVIRONMENT_KIND:
+            raise Stale("Invalid approval digest. Use the apply command printed by a fresh preview.")
         raise Stale("Invalid approval digest")
-    if body["status"] != "READY":
-        raise ValueError("Resolve pending actions first")
     if body.get("kind") == env_ops.ENVIRONMENT_KIND:
         from core import apps_environment_ops
 
-        return apps_environment_ops.apply_environment(root, body, crash_after=crash_after)
+        if body["status"] != "READY":
+            raise ValueError("Preview blocked. " + " ".join(body["notes"]) + " "
+                             + apps_environment_ops.preview_advice(body["operation"]))
+        expanded = apps_environment_ops.read_plan_evidence(plan_path, body)
+        return apps_environment_ops.apply_environment(root, expanded, crash_after=crash_after)
+    if body["status"] != "READY":
+        raise ValueError("Resolve pending actions first")
 
     request = body["intent"]
     if (

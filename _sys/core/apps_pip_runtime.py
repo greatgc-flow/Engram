@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from core import apps_artifact, apps_environment_ops as environments, provisioner, python_registry
+from core import apps_artifact, apps_environment_ops as environments, env_overrides, provisioner, python_registry
 
 _RETAINED_RUNTIME = re.compile(r"r-[a-f0-9]{16}-[a-f0-9]{16}")
 _RUNTIME_HOME = "data/apps/runtimes"
@@ -51,9 +51,15 @@ def _site(folder, version):
 def _run(exe, arguments, *, label, embedded=False, private_errors=False):
     environ = {
         key: value for key, value in os.environ.items()
-        if not key.upper().startswith(("PYTHON", "PIP_")) and key.upper() not in ("VIRTUAL_ENV", "__PYVENV_LAUNCHER__")
+        if not key.upper().startswith(("PYTHON", "PIP_", "ENGRAM_PIP_"))
+        and key.upper() not in ("VIRTUAL_ENV", "__PYVENV_LAUNCHER__")
     }
     environ["PIP_CONFIG_FILE"] = os.devnull
+    if private_errors:
+        environ["ENGRAM_PIP_CWD"] = os.environ.get("ENGRAM_CALLER_CWD") or os.getcwd()
+        for name in ("PIP_PROXY", "PIP_CERT", "PIP_CLIENT_CERT"):
+            if name in os.environ:
+                environ["ENGRAM_" + name] = os.environ[name]
     system = environ.get("SYSTEMROOT") or environ.get("SystemRoot")
     environ["PATH"] = os.pathsep.join(
         [str(exe.parent), str(Path(system) / "System32") if os.name == "nt" and system else os.defpath]
@@ -70,6 +76,11 @@ def _run(exe, arguments, *, label, embedded=False, private_errors=False):
         if private_errors:
             detail = next((line.removeprefix("ENGRAM_INDEX: ") for line in result.stdout.splitlines()
                            if line.startswith("ENGRAM_INDEX: ")), "")
+            if not detail:
+                missing = re.search(r"(?m)^ERROR: No matching distribution found for ([A-Za-z0-9][A-Za-z0-9._-]*)",
+                                    result.stderr)
+                if missing:
+                    detail = f"No compatible wheel found for {missing[1]}."
         else:
             detail = (result.stderr or result.stdout).strip()[-1800:]
         raise ValueError(f"{label} failed. {detail}")
@@ -102,9 +113,50 @@ def _unsafe_pth(folder):
     return any(folder.glob("*._pth")) or any((folder / "bin").glob("*._pth"))
 
 
-def _copy_runtime(source, destination):
+def _runtime_exclusions(root, home, *, embedded):
+    # Full distributions may carry their own installs. Embedded pip and virtualenv
+    # are provisioned in site-packages and are part of that runtime.
+    excluded = set() if embedded else {"lib/site-packages", "scripts"} if os.name == "nt" else set()
+    parent = root.parent
+    override = env_overrides.load_override(parent, root)
+    defaults = env_overrides.read_legacy_defaults(root) if override is None else {}
+    tools = override.tool_env_vars if override is not None else defaults.get("tool_env_vars", {})
+    scalars = override.env_vars if override is not None else defaults.get("env_vars", {})
+    config = root / "config/environment.json"
+    dispatcher = {}
+    if config.is_file():
+        from core.env_loader import EnvironmentLoader
+
+        dispatcher = EnvironmentLoader(str(config), str(parent), {"sys": str(root)}).get_env_vars()
+    for key in ("PIP_CACHE_DIR", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX"):
+        targets = []
+        if key in tools:
+            spec = tools[key] if override is not None else env_overrides.parse_path(tools[key])
+            targets.append(env_overrides.path_target(spec, parent, root))
+        if key in scalars:
+            targets.append(Path(scalars[key]))
+        if key in dispatcher:
+            targets.append(Path(dispatcher[key]))
+        for target in targets:
+            if target != home and target.is_relative_to(home):
+                relative = target.relative_to(home).as_posix()
+                runtime_path = relative.casefold()
+                if (runtime_path in {"lib", "scripts", "dlls", "bin", "lib/site-packages"}
+                        or runtime_path.startswith(("lib/site-packages/pip/", "lib/site-packages/virtualenv/"))
+                        or runtime_path in {"lib/site-packages/pip", "lib/site-packages/virtualenv"}):
+                    raise ValueError(f"Configure {key} in a separate data folder outside the runtime files.")
+                excluded.add(relative.casefold() if os.name == "nt" else relative)
+    return excluded
+
+
+def _base_seal(root, home, *, embedded):
+    excluded = _runtime_exclusions(root, home, embedded=embedded)
+    return environments.generation_digests(home, exclusions=excluded) | {"excluded": sorted(excluded)}
+
+
+def _copy_runtime(source, destination, exclusions):
     destination.mkdir()
-    for relative, path, length in environments._tree_members(source, skip_runtime_local=True):
+    for relative, path, length in environments._tree_members(source, exclusions=exclusions):
         output = destination / relative
         if length is None:
             output.mkdir(exist_ok=True)
@@ -142,13 +194,13 @@ def select_retained_runtime(root, original, choice, stage):
             raise ValueError("The reviewed runtime does not match the original Python home.")
     elif build_id is None:
         raise ValueError(f"Review the exact Python {version} home and supply it with --runtime.")
-    seal = environments.generation_digests(home, runtime=True)
+    seal = _base_seal(root, home, embedded=False)
     runtime = {"seal": seal, "base": str(home)}
     retained = retained_runtime(root, runtime)
     staged = retained or stage / "runtime"
     if retained is None:
-        _copy_runtime(home, staged)
-        environments.verify_seal(staged, seal, runtime=True)
+        _copy_runtime(home, staged, set(seal["excluded"]))
+        verify_runtime_seal(root, runtime, folder=staged)
     if _unsafe_pth(staged):
         raise ValueError("The reviewed runtime gained a ._pth startup override. Create a fresh preview.")
     exe = _runtime_exe(staged)
@@ -171,7 +223,7 @@ def select_retained_runtime(root, original, choice, stage):
 def _embedded_runtime(root):
     exe = provisioner.portable_python_exe(root)
     home = exe.parent
-    seal = environments.generation_digests(home)
+    seal = _base_seal(root, home, embedded=True)
     observed = json.loads(_run(exe, ["-c", _PYTHON_PROBE, "embedded"],
                                label="Provisioned Python verification", embedded=True))
     observed.pop("site_off")
@@ -195,7 +247,7 @@ def refresh_embedded_runtime(root, runtime):
     if retained:
         return {**runtime, "retained": retained.name}
     base = Path(runtime["base"])
-    environments.verify_seal(base, runtime["seal"], runtime=True)
+    verify_runtime_seal(root, runtime, folder=base)
     return {key: value for key, value in runtime.items() if key != "retained"} | {"source": str(base)}
 
 
@@ -211,7 +263,7 @@ def retained_runtime(root, runtime):
         if not _RETAINED_RUNTIME.fullmatch(folder.name):
             continue
         try:
-            environments.verify_seal(folder, runtime["seal"], runtime=True)
+            verify_runtime_seal(root, runtime, folder=folder)
         except (OSError, ValueError):
             continue
         return folder
@@ -232,11 +284,14 @@ def retain_runtime(root, runtime):
         folder = home / name
         if source == Path(runtime["base"]):
             # Copy only the approved files. Local additions to the base are not replay inputs.
+            excluded = _sealed_exclusions(root, runtime)
             for name in runtime["seal"]["files"]:
+                if environments._under_exclusion(name, excluded):
+                    continue
                 target = folder / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source / name, target)
-            environments.verify_seal(folder, runtime["seal"], runtime=True)
+            verify_runtime_seal(root, runtime, folder=folder)
         else:
             stage = python_registry._plain(root, "data/temp/apps-resolver")
             if source.parent.parent != stage or not source.parent.name.startswith("preview-") or source.name != "runtime":
@@ -285,8 +340,16 @@ def verify_original_runtime(root, original, *, fast=False, added=None):
 
 def verify_runtime_seal(root, runtime, *, folder=None, fast=False, added=None):
     folder = _runtime_folder(root, runtime) if folder is None else folder
-    environments.verify_seal(folder, runtime["seal"], runtime=not runtime.get("embedded"), fast=fast, added=added)
+    environments.verify_seal(folder, runtime["seal"], exclusions=_sealed_exclusions(root, runtime),
+                             fast=fast, added=added)
     return folder
+
+
+def _sealed_exclusions(root, runtime):
+    embedded = bool(runtime.get("embedded"))
+    home = (provisioner.portable_python_exe(root).parent if embedded
+            else Path(runtime.get("base", runtime.get("path", root))))
+    return set(runtime["seal"].get("excluded", ())) | _runtime_exclusions(root, home, embedded=embedded)
 
 
 def verify_build_runtime(root, target, generation=None, *, fast=False, added=None):
