@@ -38,9 +38,10 @@ class EnvLockBusy(RuntimeError):
 
     def __init__(self, owner: dict):
         self.owner = owner
-        super().__init__(
-            f"environment lock is held by op {owner.get('op_id')!r} (pid {owner.get('pid')})"
-        )
+        detail = "Another Engram command is open and may be waiting for an answer. Finish or close it first."
+        if owner:
+            detail += f"\nThe environment lock is held by operation {owner.get('op_id')!r} (PID {owner.get('pid')})."
+        super().__init__(detail)
 
 
 def lock_path(sys_dir: Path) -> Path:
@@ -139,6 +140,12 @@ class LockHandle:
         self.op_id = op_id
         self.pid = pid
         self._released = False
+
+    def owns(self, sys_dir: Path) -> bool:
+        if self._released or self.path.absolute() != lock_path(sys_dir).absolute() or self.pid != os.getpid():
+            return False
+        owner = _read_owner(self.path) or {}
+        return owner.get("op_id") == self.op_id and owner.get("pid") == self.pid
 
     def release(self) -> None:
         """Remove the lock only if it is still ours (idempotent)."""
@@ -252,12 +259,8 @@ def acquire(
         if _create_exclusive(path, record):
             handle = LockHandle(path, op_id, pid)
             if writer:
-                from core import file_exchange
-
                 try:
-                    journal, detail = file_exchange.settle(sys_dir)
-                    if detail and journal and journal["phase"] == "COMMITTED":
-                        print(detail, file=sys.stderr)
+                    settle_writer(sys_dir)
                 except BaseException:
                     handle.release()
                     raise
@@ -273,6 +276,15 @@ def acquire(
             continue
         raise EnvLockBusy(owner or {})
     raise EnvLockBusy(_read_owner(path) or {})
+
+
+def settle_writer(sys_dir: Path) -> None:
+    """Settle exchange work after the caller has admitted a writer under the lock."""
+    from core import file_exchange
+
+    journal, detail = file_exchange.settle(sys_dir)
+    if detail and journal and journal["phase"] == "COMMITTED":
+        print(detail, file=sys.stderr)
 
 
 @contextlib.contextmanager

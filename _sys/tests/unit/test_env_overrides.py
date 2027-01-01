@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import shutil
-from contextlib import nullcontext
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -396,7 +395,6 @@ def _stage_core_update(monkeypatch, staged_dir, physical_sys, artifacts, handoff
         patch.setattr(layout, "INSTALL_ROOT_ENTRIES", set(layout.INSTALL_ROOT_ENTRIES) | {"_sys", physical_sys.name})
         patch.setattr(layout_migration, "supported_layout", lambda *_: True)
         patch.setattr(layout_migration, "update_layout", lambda *_: {"status": "success"})
-        patch.setattr(updater.env_lock, "guard", lambda *_: nullcontext())
         patch.setattr(updater.env_ops, "active_journal", lambda *_: None)
         patch.setattr(updater.check_tool_updates, "run", lambda **_: {"artifact_dir": str(artifacts)})
         patch.setattr(updater.check_tool_updates, "apply_proposal", lambda *_, **__: (0, {}))

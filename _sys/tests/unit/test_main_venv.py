@@ -10,7 +10,7 @@ from time import monotonic, perf_counter, sleep
 import pytest
 
 from apps_pip_fixture import wheel
-from core import apps_cli, env_ops, file_exchange, provisioner, repair
+from core import apps_cli, env_lock, env_ops, file_exchange, provisioner, repair, updater
 from core.baseline_packages import BASELINE_PACKAGES, runtime_pins
 
 
@@ -48,7 +48,7 @@ def installation(tmp_path):
         pytest.skip("Supply a copy of the Windows embedded runtime with pip and virtualenv.")
     root = tmp_path / "_sys"
     exe = provisioner.portable_python_exe(root)
-    shutil.copytree(source, exe.parent, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(source, exe.parent, ignore=shutil.ignore_patterns("__pycache__", "pip-cache"))
     defaults = root / "defaults"
     defaults.mkdir()
     shutil.copyfile(Path(provisioner.__file__).resolve().parents[1] / "defaults/requirements-runtime.txt",
@@ -74,6 +74,191 @@ def install(live, index, *specs):
     subprocess.run([str(live / "Scripts/python.exe"), "-I", "-m", "pip", "--isolated",
                     "--disable-pip-version-check", "install", "--no-index", "--find-links",
                     str(index), *specs], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("flags", [[], ["--yes", "--force"]])
+def test_adopted_updater_refuses_before_discovery(tmp_path, monkeypatch, flags):
+    root = tmp_path / "_sys"
+    record = root / "data/state/main-venv.json"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(b'{"schema":1,"current":{}}')
+    before = snapshot(root)
+    monkeypatch.setattr(updater, "_SYS_DIR", root)
+    monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
+    monkeypatch.setattr(updater.provisioner, "load_json_with_fallback",
+                        lambda *args: pytest.fail("Updater entered legacy discovery"))
+    result = updater.run({"args": flags})
+    assert result["status"] == "failed"
+    assert "apps environment preview main" in result["detail"]
+    assert snapshot(root) == before
+
+
+def test_full_updater_excludes_takeover_during_discovery(tmp_path, monkeypatch):
+    from checks import check_tool_updates
+
+    root = tmp_path / "_sys"
+    monkeypatch.setattr(updater, "_SYS_DIR", root)
+    monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
+    monkeypatch.setattr(provisioner, "load_json_with_fallback", lambda *_: {})
+    record = root / "data/state/main-venv.json"
+    proposal = root / "proposal.json"
+
+    def discover(**kwargs):
+        try:
+            with env_lock.guard(root, "concurrent-takeover", settle_exchange=False):
+                record.parent.mkdir(parents=True, exist_ok=True)
+                record.write_bytes(b'{"schema":1,"current":{}}')
+        except env_lock.EnvLockBusy:
+            pass
+        proposal.write_text("{}", encoding="utf-8")
+        return {"errors": ["stop after discovery"]}
+
+    monkeypatch.setattr(check_tool_updates, "run", discover)
+    updater.run({"args": ["--yes", "--force", "--offline"]})
+    assert proposal.is_file()
+    assert not record.exists()
+
+
+def test_full_updater_stops_when_takeover_holds_lock(tmp_path, monkeypatch):
+    root = tmp_path / "_sys"
+    monkeypatch.setattr(updater, "_SYS_DIR", root)
+    monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
+    monkeypatch.setattr(provisioner, "load_json_with_fallback",
+                        lambda *_: pytest.fail("Updater entered discovery while takeover held the lock"))
+    with env_lock.guard(root, "concurrent-takeover", settle_exchange=False):
+        before = snapshot(root)
+        result = updater.run({"args": ["--yes", "--force", "--offline"]})
+        assert result["exit_code"] == 11
+        assert snapshot(root) == before
+
+
+@pytest.mark.parametrize("flags", [[], ["--force"]])
+def test_adopted_deploy_refuses_before_writes(tmp_path, monkeypatch, flags):
+    root = tmp_path / "_sys"
+    record = root / "data/state/main-venv.json"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(b'{"schema":1,"current":{}}')
+    before = snapshot(tmp_path)
+    monkeypatch.setattr(provisioner, "_load_runtimes", lambda *_: ({}, {}, {}))
+    monkeypatch.setattr(provisioner, "_load_tool_catalog", lambda *_: {})
+    monkeypatch.setattr(provisioner, "_deploy", lambda *_: pytest.fail("Legacy deploy ran"))
+    result = provisioner.deploy({"sys_dir": root, "base_dir": tmp_path, "args": flags, "state": {}})
+    assert result["status"] == "failed"
+    assert "apps environment preview main" in result["detail"]
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize("scope", ["packages", "venv", "python"])
+def test_adopted_maintenance_refuses_before_diagnostics(tmp_path, monkeypatch, scope):
+    root = tmp_path / "_sys"
+    record = root / "data/state/main-venv.json"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(b'{"schema":1,"current":{}}')
+    before = snapshot(root)
+    monkeypatch.setattr(repair, "detect", lambda *args, **kwargs: pytest.fail("Legacy diagnostics ran"))
+    result = repair.update_env_main(
+        {"sys_dir": root, "base_dir": tmp_path, "args": ["--apply", "--yes", "--force"]}, {scope},
+    )
+    assert result["exit_code"] == 11
+    assert "apps environment preview main" in result["detail"]
+    assert snapshot(root) == before
+
+
+@pytest.mark.timeout(150)
+def test_main_reconciles_changed_declarations_and_undoes(installation, tmp_path, monkeypatch):
+    root, live, index = installation
+    subprocess.run([str(provisioner.venv_python_exe(root)), "-I", "-B", "-m", "pip", "uninstall", "--yes", "pywinpty"],
+                   check=True, capture_output=True)
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--direct", "filelock", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    pins = runtime_pins()
+    requirements = root / "defaults/requirements-runtime.txt"
+    text = requirements.read_text("utf-8")
+    updated = text.replace(pins["filelock"], "filelock==88.0").replace(pins["psutil"], "psutil==88.0")
+    updated = updated.replace(pins["pywinpty"], "pywinpty==88.0")
+    requirements.write_text(updated, encoding="utf-8")
+    wheel(index, "filelock", "88.0")
+    wheel(index, "psutil", "88.0")
+    wheel(index, "pywinpty", "88.0")
+    plan = tmp_path / "reconcile.json"
+    before = snapshot(live)
+    assert preview(root, plan, "--index", index) == 0
+    body = json.loads(plan.read_bytes())["body"]
+    assert body["target"]["packages"]["psutil"]["version"] == "88.0"
+    assert body["target"]["packages"]["pywinpty"]["version"] == "88.0"
+    assert body["target"]["packages"]["filelock"]["version"] == pins["filelock"].split("==")[1]
+    assert snapshot(live) == before
+    record = root / "data/state/main-venv.json"
+    approved_before = record.read_bytes()
+    all_before = snapshot(root)
+    with pytest.raises(SystemExit) as denied:
+        apps_cli.run({"sys_dir": root, "args": ["apply", "--plan", str(plan)]})
+    assert denied.value.code == 2
+    assert snapshot(root) == all_before
+
+    requirements.write_text(updated.replace("psutil==88.0", "psutil==87.0"), encoding="utf-8")
+    stale_before = snapshot(root)
+    assert apply(root, plan) != 0
+    assert snapshot(root) == stale_before
+    requirements.write_text(updated, encoding="utf-8")
+
+    publish = file_exchange._publication
+    with monkeypatch.context() as patch:
+        def fail_publish(path, prepared, expected):
+            if path == record and prepared and prepared.name == "record-publish":
+                raise PermissionError("test publication refusal")
+            return publish(path, prepared, expected)
+
+        patch.setattr(file_exchange, "_publication", fail_publish)
+        assert apply(root, plan) != 0
+    assert {key: row[0] for key, row in snapshot(live).items()} == {
+        key: row[0] for key, row in before.items()
+    }
+    assert record.read_bytes() == approved_before
+    acquire = env_lock.acquire
+    locks = []
+    with monkeypatch.context() as patch:
+        def record_lock(*args, **kwargs):
+            lock = acquire(*args, **kwargs)
+            locks.append(lock)
+            return lock
+
+        patch.setattr(env_lock, "acquire", record_lock)
+        assert apply(root, plan) == 0
+    assert len(locks) == 1
+    packages = json.loads(record.read_bytes())["current"]["packages"]
+    assert packages["psutil"]["version"] == packages["pywinpty"]["version"] == "88.0"
+    undo = tmp_path / "undo.json"
+    assert preview(root, undo, "--undo") == 0
+    assert apply(root, undo) == 0
+    # Undo restores package payloads. The changed source's generated cache stays invalidated.
+    cache = set((live / "Lib/site-packages/__pycache__").glob("psutil.*.pyc"))
+    assert not cache
+    assert {key: row[0] for key, row in snapshot(live).items()} == {
+        key: row[0] for key, row in before.items() if not key.startswith("Lib/site-packages/__pycache__/psutil.")
+    }
+    redo = tmp_path / "redo.json"
+    assert preview(root, redo, "--undo") == 0
+    assert apply(root, redo) == 0
+    for operation, version, requirement in (
+        ("--add", "1.0", "unrelated>=1.0"),
+        ("--update", "2.0", "unrelated==2.0"),
+    ):
+        wheel(index, "unrelated", version)
+        edit = tmp_path / f"edit-{version}.json"
+        assert preview(root, edit, operation, requirement, "--index", index) == 0
+        assert apply(root, edit) == 0
+        current = json.loads(record.read_bytes())["current"]
+        assert current["direct"]["filelock"] == pins["filelock"]
+        assert current["packages"]["filelock"]["version"] == pins["filelock"].split("==")[1]
+        assert current["packages"]["unrelated"]["version"] == version
+    restore = tmp_path / "restore.json"
+    assert preview(root, restore, "--restore-previous", "--index", index) == 0
+    assert apply(root, restore) == 0
+    current = json.loads(record.read_bytes())["current"]
+    assert current["direct"]["unrelated"] == "unrelated>=1.0"
+    assert current["packages"]["unrelated"]["version"] == "1.0"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows journal byte locking")
@@ -182,9 +367,53 @@ def test_main_reports_cleanup_failure_after_commit(installation, tmp_path, monke
     assert "Warning: Exchange cleanup" in message
     assert str(work.parent) in message
     assert env_ops.install_command(root, "repair --rollback") in message.splitlines()
+    before = snapshot(root)
+    assert apply(root, plan) == 5
+    assert snapshot(root) == before
     assert repair.repair_main({"sys_dir": root, "base_dir": tmp_path, "args": ["--rollback"]})["exit_code"] == 0
     assert not work.exists()
     assert not (live / "Lib/site-packages/known.py").exists()
+
+
+@pytest.mark.timeout(150)
+@pytest.mark.parametrize("changed", ["declarations", "runtime", "inventory"])
+def test_main_checks_approval_before_and_after_settling(installation, tmp_path, monkeypatch, changed):
+    root, live, index = installation
+    plan = tmp_path / "takeover.json"
+    assert preview(root, plan, "--takeover", "--index", index) == 0
+    home = file_exchange._work_home(root)
+    residue = home / "earlier-work" / "private"
+    residue.parent.mkdir(parents=True)
+    residue.write_bytes(b"leftover from an earlier exchange")
+    declarations = root / "defaults/requirements-runtime.txt"
+    runtime = provisioner.portable_python_exe(root).parent
+    after_settlement = None
+    settle_writer = env_lock.settle_writer
+
+    def settle_and_change(path):
+        nonlocal after_settlement
+        settle_writer(path)
+        assert not home.exists()
+        if changed == "declarations":
+            declarations.write_bytes(declarations.read_bytes() + b"\n# changed during settlement\n")
+        elif changed == "runtime":
+            (runtime / "runtime-note.txt").write_bytes(b"added during settlement\n")
+        else:
+            (live / "Lib/site-packages/local_only.py").write_bytes(b"value = 42\n")
+        after_settlement = snapshot(root)
+        after_settlement.pop(env_lock.lock_path(root).relative_to(root).as_posix())
+
+    monkeypatch.setattr(env_lock, "settle_writer", settle_and_change)
+    assert apply(root, plan) == 5
+    assert after_settlement is not None
+    assert snapshot(root) == after_settlement
+    assert not home.exists()
+
+    residue.parent.mkdir(parents=True)
+    residue.write_bytes(b"leftover from an earlier exchange")
+    before = snapshot(root)
+    assert apply(root, plan) == 5
+    assert snapshot(root) == before
 
 
 @pytest.mark.timeout(150)
@@ -258,6 +487,10 @@ def test_main_refuses_unenumerable_ownership_and_stale_approval(installation, tm
     record.write_bytes(original)
     plan = tmp_path / "stale.json"
     assert preview(root, plan, "--takeover", "--index", index) == 0
+    with env_lock.guard(root, "another-operation", settle_exchange=False):
+        busy_before = snapshot(root)
+        assert apply(root, plan) == 11
+        assert snapshot(root) == busy_before
     (live / "Lib/site-packages/known.py").write_text("value = 42\n", encoding="utf-8")
     before = snapshot(live)
     assert apply(root, plan) == 5

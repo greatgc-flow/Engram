@@ -467,14 +467,15 @@ def _recovered(journal, detail):
     return {"status": "success", "op_id": journal["op_id"], "phase": journal["phase"], "detail": detail}
 
 
-def execute(root, changes, record, before, after, *, verify, recheck=lambda work: None, crash_after=None):
+def execute(root, changes, record, before, after, *, verify, recheck=lambda work: None, crash_after=None,
+            environment_lock=None):
     """The caller supplies approved before/after images and verifies package-specific invariants.
 
     Undo is another approved exchange, with the retained revision's bytes as prepared inputs.
     """
     root = Path(os.path.abspath(root))
     changes = list(changes)
-    op_id = env_ops.new_op_id(env_ops.FILE_EXCHANGE_KIND)
+    op_id = environment_lock.op_id if environment_lock is not None else env_ops.new_op_id(env_ops.FILE_EXCHANGE_KIND)
     work = _work_home(root) / op_id
 
     def prepare():
@@ -532,4 +533,4 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda work
 
     return env_ops.execute(root, env_ops.FILE_EXCHANGE_KIND, [env_ops.Step("exchange", apply, _restore)],
                            paths={"work": work}, op_id=op_id, prepare_once=prepare,
-                           crash_after=crash_after)
+                           crash_after=crash_after, environment_lock=environment_lock)

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,7 @@ from _sys.core.root import find_root
 SYS_SRC = find_root(__file__)
 sys.path.insert(0, str(SYS_SRC))
 
-from core import dispatcher, env_ops, python_manager, repair  # noqa: E402
+from core import dispatcher, env_lock, env_ops, python_manager, repair  # noqa: E402
 
 DISPATCH = SYS_SRC / "core" / "dispatch.bat"
 
@@ -165,6 +166,40 @@ def test_assume_yes_from_the_environment_skips_the_prompt(sys_dir, monkeypatch):
     assert res["exit_code"] == 0                                    # no prompt, no "non-interactive without --yes"
 
 
+@pytest.mark.parametrize("interrupt", [False, True])
+@pytest.mark.parametrize("scope", [[], ["--only", "manifest"]])
+def test_repair_prompt_blocks_second_command_and_releases_lock(sys_dir, monkeypatch, interrupt, scope):
+    def detect(*args, **kwargs):
+        assert env_lock.inspect(sys_dir)["state"] == "held"
+        return _det() | {"manifest": "absent"}
+
+    monkeypatch.setattr(repair, "detect", detect)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.delenv("ENGRAM_ASSUME_YES", raising=False)
+    ctx = {"sys_dir": sys_dir, "base_dir": sys_dir.parent, "args": ["--apply", "--offline", *scope]}
+
+    def answer(prompt):
+        assert prompt == "Proceed? [y/N] "
+        before = tree_hash(sys_dir)
+        monkeypatch.setattr(repair, "detect", lambda *a, **k: pytest.fail("A refused repair ran diagnostics"))
+        result = repair.repair_main({**ctx, "args": [*ctx["args"], "--yes"]})
+        assert result["exit_code"] == 11
+        assert result["detail"].startswith("Another Engram command is open and may be waiting for an answer. "
+                                           "Finish or close it first.")
+        assert tree_hash(sys_dir) == before
+        if interrupt:
+            raise KeyboardInterrupt
+        return "n"
+
+    ctx["seams"] = {"input_fn": answer}
+    if interrupt:
+        with pytest.raises(KeyboardInterrupt):
+            repair.repair_main(ctx)
+    else:
+        assert repair.repair_main(ctx)["exit_code"] == 10
+    assert env_lock.inspect(sys_dir)["state"] == "free"
+
+
 def test_the_python_plan_allocates_write_ahead_paths(sys_dir, monkeypatch):
     seen = {}
     real_execute = env_ops.execute
@@ -187,6 +222,19 @@ def test_resume_of_a_python_operation_also_goes_through_the_runner(sys_dir, monk
     ctx = {"sys_dir": sys_dir, "base_dir": sys_dir.parent, "args": ["--resume"], "command": "engram repair"}
     res = repair.repair_main(ctx)
     assert res["exit_code"] == 75 and res["handoff"] is True
+
+
+def test_python_recovery_does_not_stage_a_runner_while_busy(sys_dir, monkeypatch):
+    monkeypatch.delenv("ENGRAM_IN_RUNNER", raising=False)
+    spec = [{"name": "update-python", "group": "A", "kind": "python", "params": {}}]
+    det = {**_det(), "journal": {"op_id": "op-x", "kind": "update", "phase": "STEPS_RUNNING", "data": {"spec": spec}}}
+    monkeypatch.setattr(repair, "detect", lambda *a, **k: det)
+    ctx = {"sys_dir": sys_dir, "base_dir": sys_dir.parent, "args": ["--resume"]}
+    with env_lock.guard(sys_dir, "current-operation", settle_exchange=False):
+        result = repair.repair_main(ctx)
+        assert result["exit_code"] == 11
+        assert "current-operation" in result["detail"]
+        assert not python_manager.handoff_path(sys_dir).exists()
 
 
 def test_rollback_of_a_python_operation_also_goes_through_the_runner(sys_dir, monkeypatch):

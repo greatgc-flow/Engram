@@ -138,7 +138,7 @@ def test_discovery_failure_is_unchecked(extra_series, capsys, monkeypatch):
 
 
 def fake_stage(root, destination, artifact, source, offline):
-    assert env_lock.inspect(root)["state"] == "free"
+    assert env_lock.inspect(root)["state"] == "held"
     if offline:
         assert source.is_file()
     destination.mkdir(parents=True)
@@ -157,9 +157,10 @@ def test_confirmed_update_applies_approved_patch_with_yes(update_root, extra_ser
 
     execute = python_install.execute
 
-    def confirmed(root, proposal, *, yes):
+    def confirmed(root, proposal, *, yes, environment_lock):
         assert yes and len(proposal.staged) == 1 and proposal.offline
-        return execute(root, proposal, yes=yes)
+        assert environment_lock.owns(root)
+        return execute(root, proposal, yes=yes, environment_lock=environment_lock)
 
     monkeypatch.setattr("builtins.input", unexpected if explicit_yes else approve)
     monkeypatch.setattr(python_install, "execute", confirmed)
@@ -174,6 +175,34 @@ def test_confirmed_update_applies_approved_patch_with_yes(update_root, extra_ser
     assert registry["revision"] == 2 and list(registry["series"]) == ["3.12"]
     previous = registry["builds"]["old-3.12"]
     assert previous["state"] == "RETAINED" and (update_root / previous["executable_rel"]).is_file()
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_update_prompt_blocks_second_command_and_releases_lock(update_root, extra_series, monkeypatch, interrupt):
+    extra_series("3.12")
+
+    def files():
+        return {path: (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in update_root.rglob("*") if path.is_file()}
+
+    def answer(prompt):
+        assert prompt.strip() == "Apply 1 change? [y/N]"
+        before = files()
+        result = updater.run({"args": ["--offline", "--yes"]})
+        assert result["exit_code"] == 11
+        assert result["detail"].startswith("Another Engram command is open and may be waiting for an answer. "
+                                           "Finish or close it first.")
+        assert files() == before
+        if interrupt:
+            raise KeyboardInterrupt
+        return "n"
+
+    monkeypatch.setattr("builtins.input", answer)
+    with pytest.raises(KeyboardInterrupt if interrupt else SystemExit) as result:
+        updater.run({"args": ["--offline"]})
+    if not interrupt:
+        assert isinstance(result.value, SystemExit) and result.value.code == 3
+    assert env_lock.inspect(update_root)["state"] == "free"
 
 
 def plan_tool_update(update_root, monkeypatch, apply):
@@ -198,10 +227,10 @@ def test_failed_series_keeps_other_applies_and_receipt(update_root, extra_series
 
     pack_plan = {"findings": [SimpleNamespace(state="PATCH_CANDIDATE")]}
 
-    def apply_pack(root, plan, *, allow_download):
+    def apply_pack(root, plan, *, allow_download, environment_lock):
         assert plan is pack_plan and allow_download
-        with env_lock.guard(root, env_ops.new_op_id("fixture-pack")):
-            order.append("pack")
+        assert environment_lock.owns(root)
+        order.append("pack")
         return ["fixture pack: APPLIED"], None, None
 
     def stage(root, destination, artifact, source, offline):
@@ -240,7 +269,15 @@ def test_pending_python_journal_stops_later_installs_and_tool_apply(update_root,
     extra_series("3.12", "3.13")
     plan_tool_update(update_root, monkeypatch, unexpected)
     monkeypatch.setattr(python_install, "_stage", fake_stage)
-    monkeypatch.setattr(env_lock, "guard", unexpected)
+    acquire = env_lock.acquire
+    locks = []
+
+    def record_lock(*args, **kwargs):
+        held = acquire(*args, **kwargs)
+        locks.append(held)
+        return held
+
+    monkeypatch.setattr(env_lock, "acquire", record_lock)
 
     def fail(ctx):
         raise OSError("Fixture publication and rollback failed.")
@@ -250,4 +287,5 @@ def test_pending_python_journal_stops_later_installs_and_tool_apply(update_root,
     assert result["status"] == "failed" and result["exit_code"] == 14
     assert [row["status"] for row in result["python_version_results"]] == ["FAILED", "NOT_ATTEMPTED"]
     assert env_ops.active_journal(update_root)["phase"] == "ROLLBACK_FAILED"
+    assert len(locks) == 1
     assert not env_lock.lock_path(update_root).exists()

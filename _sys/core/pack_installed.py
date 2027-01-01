@@ -347,11 +347,14 @@ def _finding(root, owner, row, catalog, *, allow_download=True):
                    installed_manifest=digest, candidate_manifest=update.manifest_sha256, archive_download=download)
 
 
-def _idle(root):
+def _idle(root, environment_lock=None):
     lock = _plain(root, "data/state/" + env_lock.LOCK_FILENAME)
+    if environment_lock is not None:
+        _require(environment_lock.owns(root), "environment lifecycle is busy")
     try:
         _require(_ordinary(lock) and lock.lstat().st_size <= 4096, "invalid lifecycle lock")
-        _require(env_lock.inspect(root)["state"] != "held", "environment lifecycle is busy")
+        if environment_lock is None:
+            _require(env_lock.inspect(root)["state"] != "held", "environment lifecycle is busy")
     except FileNotFoundError:
         pass
     except (TypeError, OverflowError) as exc:
@@ -370,9 +373,9 @@ def _idle(root):
     return sha256(raw).digest()
 
 
-def inspect_installed(root, catalog, *, allow_download=True):
+def inspect_installed(root, catalog, *, allow_download=True, environment_lock=None):
     """Return rows, the unresolved portion of this read-only check and the inspected registry bytes."""
-    journal = _idle(root)
+    journal = _idle(root, environment_lock)
     raw = read_metadata(root, _REGISTRY, _MAX_METADATA)
     owner, rows = _registry(root, catalog, raw)
     findings = [_finding(root, owner, rows[package], catalog, allow_download=allow_download) for package in sorted(rows)]
@@ -389,7 +392,7 @@ def inspect_installed(root, catalog, *, allow_download=True):
         except (OSError, ValueError):
             pass
         findings.append(Finding(*scope, "RECOVERY_REQUIRED"))
-    _require(journal == _idle(root) and owner == python_registry._installation(root)
+    _require(journal == _idle(root, environment_lock) and owner == python_registry._installation(root)
              and raw == read_metadata(root, _REGISTRY, _MAX_METADATA), "package state changed during inspection")
     unresolved = sum(finding.state not in _SETTLED | ACTIONABLE for finding in findings)
     return findings, f"{unresolved} pack entries require review" if unresolved else None, raw

@@ -703,6 +703,11 @@ def _repair_engine_main(ctx: dict, build_plan_fn: Callable, parser_setup: Callab
 
 
 def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callable[[argparse.ArgumentParser], None] = None) -> dict:
+    with contextlib.ExitStack() as lifecycle:
+        return _repair_with_lifecycle(ctx, build_plan_fn, parser_setup, lifecycle)
+
+
+def _repair_with_lifecycle(ctx, build_plan_fn, parser_setup, lifecycle):
     sys_dir = Path(ctx["sys_dir"])
     base_dir = Path(ctx["base_dir"])
     args_list = ctx.get("args", [])
@@ -785,6 +790,27 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     if pending is not None and pending["kind"] == env_ops.FILE_EXCHANGE_KIND:
         detail = f"File exchange {pending['op_id']} needs recovery. Run {env_ops.recovery_command(pending, sys_dir)}."
         return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 14}
+
+    from core import main_venv
+
+    main_kinds = {"python", "venv", "packages"}
+    requested = getattr(args, "update_components", only_set) or main_kinds
+    requested_main = bool(requested & main_kinds)
+    environment_lock = None
+
+    def admit(*, checks_main):
+        held = environment_lock
+        if held is None:
+            held = lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("repair"), settle_exchange=False))
+        if checks_main:
+            main_venv.require_legacy(sys_dir)
+        return held
+
+    if args.apply and pending is None and not (args.resume or args.rollback):
+        try:
+            environment_lock = admit(checks_main=requested_main)
+        except (OSError, ValueError, env_lock.EnvLockBusy) as exc:
+            return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
     
     if only_set == {"python-envs"}:
         detection = {"journal": pending}
@@ -815,7 +841,13 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
                     "detail": f"No journal to {mode}. Run {env_ops.install_command(sys_dir, 'doctor')}.", "exit_code": 11}
         spec = active.get("data", {}).get("spec", [])
         if _spec_needs_runner(spec) and not _in_runner():
-            return _handoff_result(sys_dir, mode)
+            try:
+                with env_lock.guard(sys_dir, env_ops.new_op_id(mode), settle_exchange=False):
+                    if env_ops.journal_blocks(sys_dir) != pending:
+                        raise env_ops.JournalError("Active operation changed before recovery")
+                    return _handoff_result(sys_dir, mode)
+            except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+                return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
 
         def steps_for(locked):
             kind = locked.get("kind")
@@ -885,6 +917,13 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
         return {"status": "success", "operation": "repair", "detail": "dry run", "exit_code": 0,
                 "plan": _plan_json(plan)}
         
+    writes_main = any(item["kind"] in main_kinds for item in plan["spec"])
+    if environment_lock is None or (writes_main and not requested_main):
+        try:
+            environment_lock = admit(checks_main=writes_main)
+        except (OSError, ValueError, env_lock.EnvLockBusy) as exc:
+            return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 11}
+
     if not args.yes and os.environ.get("ENGRAM_ASSUME_YES") != "1":
         if sys.stdin and sys.stdin.isatty():
             _print_plan(plan)
@@ -903,9 +942,6 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
     copy_install_id = plan.get("pack_copy_install_id")
 
     def prepare():
-        from core import main_venv
-        if any(item["kind"] in {"python", "venv", "packages"} for item in plan["spec"]):
-            main_venv.require_legacy(sys_dir)
         if "pack_relocation" not in plan:
             return {}
         from core import pack_apply
@@ -920,11 +956,13 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
 
     try:
         from core.pack_installed import _MAX_METADATA
+        env_lock.settle_writer(sys_dir)
         # The estimate covers the planned records only; half the read cap leaves
         # room for step data added later and for records appended on resume.
         res =env_ops.execute(sys_dir, plan["kind"], plan["steps"], op_id=op_id, paths=paths,
                               initial_data={"spec": plan["spec"]},
                               prepare_once=prepare,
+                              environment_lock=environment_lock,
                               journal_limit=_MAX_METADATA // 2 if copy_install_id is not None else None)
     except env_ops.JournalError as exc:
         return {"status": "failed", "operation": "repair", "detail": str(exc), "exit_code": 14}
@@ -947,6 +985,7 @@ def relocate_main(ctx: dict) -> dict:
 
 def update_env_main(ctx: dict, only: set[str]) -> dict:
     def setup(p):
+        p.set_defaults(update_components=only)
         p.add_argument("--check", action="store_true")
         p.add_argument("--refresh", "-r", action="store_true")
         target = p.add_mutually_exclusive_group()

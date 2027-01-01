@@ -204,12 +204,14 @@ def _result(code, **details):
     return {"status": "failed" if code else "success", "exit_code": code, **details}
 
 
-def apply(root, plan):
+def apply(root, plan, *, environment_lock=None):
     if not _eligible(plan):
         return _result(1, plan=plan.rows)
     if not plan.staged:
         return _result(0, plan=plan.rows, revision=plan.registry["revision"])
-    if env_ops.active_journal(root) or env_lock.inspect(root)["state"] == "held":
+    if environment_lock is not None and not environment_lock.owns(root):
+        raise ValueError("Python apply does not own the environment writer lock.")
+    if env_ops.active_journal(root) or (environment_lock is None and env_lock.inspect(root)["state"] == "held"):
         return _result(14, plan=plan.rows, detail="Finish the current Engram lifecycle operation before changing Python.")
 
     current = python_registry.inventory(root)["registry"] or python_registry.new_document(root)
@@ -237,7 +239,7 @@ def apply(root, plan):
 
     # After entering publication, recovery can need these exact staged paths.
     registry["revision"] += 1
-    committed = python_registry.publish(root, plan.registry["revision"], registry)
+    committed = python_registry.publish(root, plan.registry["revision"], registry, environment_lock=environment_lock)
     if committed["phase"] != "COMMITTED":
         return _result(committed["exit_code"], plan=plan.rows, detail=committed["detail"])
     status = "UPDATED" if plan.patch else "INSTALLED"
@@ -253,7 +255,7 @@ def run(root, selected, *, all_supported, offline, cache, preview, yes, patch=Fa
     return execute(root, proposal, yes=yes)
 
 
-def execute(root, proposal, *, yes):
+def execute(root, proposal, *, yes, environment_lock=None):
     """Confirm and apply a prepared plan."""
     if not proposal.staged:
         return _result(0, plan=proposal.rows, revision=proposal.registry["revision"])
@@ -271,10 +273,10 @@ def execute(root, proposal, *, yes):
             answer = ""
         if answer.strip().lower() not in ("y", "yes"):
             return _result(10, plan=proposal.rows, detail="Python change cancelled.")
-    return apply(root, proposal)
+    return apply(root, proposal, environment_lock=environment_lock)
 
 
-def apply_updates(root, proposal):
+def apply_updates(root, proposal, *, environment_lock=None):
     """Apply the confirmed candidates independently, preserving registry revision checks."""
     rows = {row["series"]: row for row in proposal.rows}
     revision = proposal.registry["revision"]
@@ -296,7 +298,8 @@ def apply_updates(root, proposal):
             if (registry is None or registry["revision"] != revision
                     or registry["installation_id"] != installation_id):
                 raise ProviderError("The Python registry changed. Review a fresh update plan.")
-            outcome = execute(root, InstallPlan(registry, [row], [item], proposal.offline, patch=True), yes=True)
+            outcome = execute(root, InstallPlan(registry, [row], [item], proposal.offline, patch=True),
+                              yes=True, environment_lock=environment_lock)
         except (ValueError, OSError, subprocess.SubprocessError, tarfile.TarError, EOFError,
                 env_ops.JournalError) as exc:
             outcome = _result(1, detail=str(exc))

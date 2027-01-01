@@ -30,10 +30,17 @@ def folder(root):
     return provisioner.venv_python_exe(root).parents[1]
 
 
+def _adopted(root):
+    try:
+        python_registry._plain(root, RECORD).lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def require_legacy(root):
-    path = python_registry._plain(root, RECORD)
-    if path.exists():
-        command = environments.preview_command(SCOPE, "--adopt")
+    if _adopted(root):
+        command = environments.preview_command(SCOPE)
         raise ValueError(f"The main environment is adopted. Legacy maintenance cannot write to it. "
                          f"Review package changes with {command}")
 
@@ -375,7 +382,7 @@ def _paths(live, current, target, cache, prepared):
     return changes
 
 
-def _pins(observed, previous, declarations, notes):
+def _pins(observed, previous, declarations, notes, *, action, request, older):
     direct = dict(previous.get("direct", {}))
     found = {}
     old_packages = previous.get("packages", {})
@@ -389,9 +396,40 @@ def _pins(observed, previous, declarations, notes):
                 notes.append(f"Found changed files in installed {name} {version}.")
         if (name not in declarations["requirements"] and name not in direct) or name in found and name in direct:
             direct[name] = apps_pip.keep_extras(direct.get(name, ""), f"{name}=={version}")
+        if action in {"adopt", "reconcile"} and name in found and old is not None and name not in direct:
+            direct[name] = f"{name}=={version}"
     for name in direct.keys() - observed["packages"].keys():
         notes.append(f"{direct[name]} is recorded but missing from the live environment.")
-    return direct, found
+    if selected := request.get("direct"):
+        direct.update(apps_pip.select_installed_roots(observed["packages"], selected))
+    if action == "adopt":
+        direct = {name: spec for name, spec in direct.items() if name in observed["packages"]}
+
+    target = dict(older["direct"]) if older else direct.copy()
+    edited, removed = set(), set()
+    for spec in request.get("requirements", []):
+        name = apps_pip._gate_requirement(spec, "Package request")
+        if name in edited or name in removed:
+            raise ValueError(f"{name} appears more than once in the request.")
+        if action == "remove":
+            if name not in observed["packages"] or not apps_pip._NAME.fullmatch(spec.strip()):
+                raise ValueError(f"Name an installed distribution to remove: {spec}")
+            if name in declarations["requirements"] or name == "pip":
+                raise ValueError(f"{name} is required by the provisioner and cannot be removed.")
+            target.pop(name, None)
+            removed.add(name)
+        else:
+            if action == "add" and name in observed["packages"]:
+                raise ValueError(f"{name} is installed. Use --update to change or pin it.")
+            if action == "update" and name not in observed["packages"]:
+                raise ValueError(f"{name} is missing. Use --add to install it.")
+            target[name] = apps_pip.keep_extras(target.get(name, ""), spec.strip())
+            edited.add(name)
+    return direct, found, target, edited, removed
+
+
+def _declared_roots(requirements, direct):
+    return {name: requirements[name] for name in requirements.keys() - direct.keys()}
 
 
 def _carry_wheels(root, wheelhouse, candidates, revisions):
@@ -414,30 +452,6 @@ def _carry_wheels(root, wheelhouse, candidates, revisions):
             candidates[filename] = metadata | artifact | {
                 "name": name, "bindings": bindings, "origin": source.as_uri(),
             }
-
-
-def _request_pins(direct, declarations, request, observed):
-    action = request["operation"]
-    edited, removed = set(), set()
-    for spec in request.get("requirements", []):
-        name = apps_pip._gate_requirement(spec, "Package request")
-        if name in edited or name in removed:
-            raise ValueError(f"{name} appears more than once in the request.")
-        if action == "remove":
-            if name not in observed["packages"] or not apps_pip._NAME.fullmatch(spec.strip()):
-                raise ValueError(f"Name an installed distribution to remove: {spec}")
-            if name in declarations["requirements"] or name == "pip":
-                raise ValueError(f"{name} is required by the provisioner and cannot be removed.")
-            direct.pop(name, None)
-            removed.add(name)
-        else:
-            if action == "add" and name in observed["packages"]:
-                raise ValueError(f"{name} is installed. Use --update to change or pin it.")
-            if action == "update" and name not in observed["packages"]:
-                raise ValueError(f"{name} is missing. Use --add to install it.")
-            direct[name] = apps_pip.keep_extras(direct.get(name, ""), spec.strip())
-            edited.add(name)
-    return edited, removed
 
 
 def _resolver_metadata(live, stage, observed, candidates, wheelhouse, removed):
@@ -478,25 +492,28 @@ def _resolver_metadata(live, stage, observed, candidates, wheelhouse, removed):
 
 
 def _resolve(root, stage, observed, direct, declarations, request, exe, manager, wheelhouse, candidates, rejected,
-             *, older=None):
-    edited, removed = _request_pins(direct, declarations, request, observed)
+             *, edited, removed, older, changed):
     installed = observed["packages"]
+    declared = _declared_roots(declarations["requirements"] if changed is None else changed, direct)
+    if changed is not None:
+        edited.update(declared)
     restore = {}
     if older:
         removed = installed.keys() - older["packages"].keys() - declarations["requirements"].keys() - {"pip"}
         restore = {name: f"{name}=={row['version']}" for name, row in older["packages"].items()
-                   if name not in declarations["requirements"]}
+                   if name not in declared}
         edited.update(restore)
     live = folder(root)
     inputs, available, synthetic = _resolver_metadata(live, stage, observed, candidates, wheelhouse, removed)
-    requested = sorted(set(direct.values()) | set(declarations["requirements"].values()) | set(restore.values()) |
-                       (installed.keys() - direct.keys() - declarations["requirements"].keys() - removed))
+    roots = declared | restore | direct
+    requested = sorted(set(roots.values()) | (installed.keys() - roots.keys() - removed))
     online = request.get("index") is None
 
     def resolve(released):
         constraints = [f"{name}=={row['version']}" for name, row in sorted(installed.items())
                        if name not in released and name not in removed
-                       and name not in declarations["requirements"]]
+                       and name not in declared]
+        constraints.extend(restore[name] for name in sorted(restore.keys() & direct.keys()))
         return apps_pip.resolve_pip(exe, manager, inputs, requested, constraints, available, rejected,
                                     embedded=True, online=online, pip_site=live, raw_scripts=True)
 
@@ -504,12 +521,10 @@ def _resolve(root, stage, observed, direct, declarations, request, exe, manager,
         apps_pip_index.checked_environment()
     try:
         packages, bindings, artifacts = resolve(edited)
-    except ValueError as error:
+    except ValueError:
         release = apps_pip._reachable(installed, edited) - direct.keys()
         if not release - edited:
-            declared = "; ".join(f"declared {declarations['requirements'][name]}, requested {direct[name]}"
-                                 for name in sorted(declarations["requirements"].keys() & direct.keys()))
-            raise ValueError(f"{error}" + (f" Provisioner pins and user requirements: {declared}." if declared else "")) from error
+            raise
         packages, bindings, artifacts = resolve(edited | release)
     if still_needed := removed & packages.keys():
         reasons = ", ".join(f"{name} required by {', '.join(sorted(parent for parent, row in packages.items() if any(apps_pip._requirement_name(dep) == name for dep in row['dependencies']))) or 'the selected closure'}"
@@ -659,27 +674,33 @@ def preview(root, request, body):
     raw, record = _read(root)
     previous = record["current"] if record else {}
     action = request["operation"]
-    if action == "auto":
-        action = body["operation"] = "adopt" if previous else "takeover"
+    if action == "auto" and not previous:
+        action = body["operation"] = "takeover"
     if action == "takeover" and previous:
         raise ValueError("Main is already adopted. Review manual changes with "
                          + environments.preview_command(SCOPE, "--adopt"))
-    if action not in {"takeover", "adopt", "add", "update", "remove", "rollback", "restore_previous"}:
+    if action not in {"auto", "takeover", "adopt", "add", "update", "remove", "rollback", "restore_previous"}:
         raise ValueError("Use main preview to take over, adopt, add, update, remove or undo.")
     if not previous and action != "takeover":
         raise ValueError("Adopt the main environment first with " + environments.preview_command(SCOPE, "--takeover"))
     identity, exe, manager = _runtime(root)
     declarations = _declarations(root)
+    old_requirements = previous.get("declarations", {}).get("requirements", {})
+    requirements = declarations["requirements"]
+    changed = {name for name in requirements.keys() | old_requirements.keys()
+               if requirements.get(name) != old_requirements.get(name)}
+    if action == "auto":
+        action = body["operation"] = "reconcile" if changed else "adopt"
     damaged = set()
     observed, cache = _observe(root, identity, damaged)
     notes = body["notes"]
     if damaged:
         notes.append("Damaged distributions, keep unowned bytes: " + ", ".join(sorted(damaged)) + ".")
-    direct, found = _pins(observed, previous, declarations, notes)
-    if request.get("direct"):
-        direct.update(apps_pip.select_installed_roots(observed["packages"], request["direct"]))
-    if action == "adopt":
-        direct = {name: spec for name, spec in direct.items() if name in observed["packages"]}
+    older = record.get("previous") if action == "restore_previous" else None
+    if action == "restore_previous" and not older:
+        raise ValueError("There is no previous main revision.")
+    direct, found, target_pins, edited, removed = _pins(
+        observed, previous, declarations, notes, action=action, request=request, older=older)
     body.update(before=file_exchange._hash(raw), observations={"main": apps_plan.digest(observed)},
                 previous=bool(record and record.get("previous")))
     stage_parent = python_registry._plain(root, environments.PREVIEW_HOME)
@@ -695,31 +716,37 @@ def preview(root, request, body):
         _carry_wheels(root, wheelhouse, candidates, (previous, record.get("previous") if record else None))
     _match_wheels(observed, stage, folder(root), identity, exe, manager, wheelhouse, candidates,
                   previous.get("packages", {}))
-    current = observed | {"python": identity, "declarations": declarations, "direct": direct.copy()}
-    removed = set()
+    current = observed | {"python": identity, "declarations": declarations, "direct": direct}
     baseline = current if action == "takeover" else previous
     if action == "rollback":
         target = _previous(root, record, current, identity, declarations)
     elif action in {"takeover", "adopt"}:
         target = current
+        if action == "adopt" and changed:
+            target = current | {"declarations": previous["declarations"]}
+            notes.append("Provisioner changes remain available with " + environments.preview_command(SCOPE))
         for name, declaration in declarations["requirements"].items():
             version = observed["packages"].get(name, {}).get("version")
             if version != declaration.split("==")[1]:
                 notes.append(f"Provisioner declares {declaration}; installed {name} is {version or 'absent'}.")
         notes.append("Record the observed environment without writing to it.")
     else:
-        older = None
-        if action == "restore_previous":
-            older = record.get("previous")
-            if not older:
-                raise ValueError("There is no previous main revision.")
-            direct = dict(older["direct"])
-        packages, bindings, preserved, install, removed = _resolve(
-            root, stage, observed, direct, declarations, request, exe, manager, wheelhouse, candidates, rejected,
-            older=older,
-        )
-        staged = _stage_packages(stage / "staged", folder(root), identity, exe, manager, wheelhouse, install)
-        target = current | _project(preserved, staged, bindings, packages, install) | {"direct": direct}
+        selected = None
+        if action == "reconcile":
+            selected = _declared_roots({name: requirements[name] for name in changed & requirements.keys()}, target_pins)
+            for name in sorted(changed):
+                before = old_requirements.get(name, "undeclared")
+                after = requirements.get(name, "undeclared")
+                pinned = f" Keeping user requirement {direct[name]}." if name in direct else ""
+                notes.append(f"Provisioner declaration for {name} changed from {before} to {after}.{pinned}")
+        target = current
+        if selected is None or selected:
+            packages, bindings, preserved, install, removed = _resolve(
+                root, stage, observed, target_pins, declarations, request, exe, manager, wheelhouse, candidates, rejected,
+                edited=edited, removed=removed, older=older, changed=selected,
+            )
+            staged = _stage_packages(stage / "staged", folder(root), identity, exe, manager, wheelhouse, install)
+            target = current | _project(preserved, staged, bindings, packages, install) | {"direct": target_pins}
     _verify_closure(target)
     _paths(folder(root), current, target, cache, lambda path, checksum: None)
     _check_pending(root)
@@ -747,10 +774,39 @@ def preview(root, request, body):
 
 
 def apply(root, body, *, crash_after=None):
-    _check_pending(root)
+    from core import env_lock
+
+    op_id = env_ops.new_op_id(env_ops.FILE_EXCHANGE_KIND)
+    try:
+        with env_lock.guard(root, op_id, settle_exchange=False) as held:
+            return _apply_locked(root, body, held, crash_after=crash_after)
+    except env_lock.EnvLockBusy as exc:
+        return {"status": "failed", "operation": env_ops.FILE_EXCHANGE_KIND, "op_id": op_id,
+                "phase": None, "detail": str(exc), "failed_step": None, "exit_code": 11}
+
+
+def _check_approval(root, body):
     raw, _ = _read(root)
     if file_exchange._hash(raw) != body["before"]:
         raise apps_store.Stale("The main record changed. Create a fresh preview.")
+    current = body["main_before"]
+    if _declarations(root) != current["declarations"]:
+        raise apps_store.Stale("Main provisioner declarations changed. Create a fresh preview.")
+    identity = current["python"]
+    if _runtime(root)[0] != identity:
+        raise apps_store.Stale("Main Python runtime changed. Create a fresh preview.")
+    observed, cache = _observe(root, identity)
+    _check_drift(observed, body["observations"][SCOPE], current, adopted=raw is not None)
+    if _installed_image(current) != observed:
+        raise ValueError("Main before-image does not match the approved live inventory.")
+    return raw, cache
+
+
+def _apply_locked(root, body, held, *, crash_after=None):
+    from core import env_lock
+
+    _check_pending(root)
+    raw, cache = _check_approval(root, body)
     live = folder(root)
     current, prior = body["main_before"], body["main_previous"]
     target = {key: value for key, value in body["target"].items() if key != "found_by_hand"}
@@ -758,11 +814,8 @@ def apply(root, body, *, crash_after=None):
         raise ValueError("Invalid main preview folder.")
     stage = python_registry._plain(root, f"{environments.PREVIEW_HOME}/{body['main_stage']}")
     identity = current["python"]
-    observed, cache = _observe(root, identity)
-    _check_drift(observed, body["observations"][SCOPE], current, adopted=raw is not None)
-    if _installed_image(current) != observed:
-        raise ValueError("Main before-image does not match the approved live inventory.")
     live_files = _files(current)
+    target_files = _files(target)
 
     def prepared(path, checksum):
         staged = python_registry._plain(stage, f"staged/{path}")
@@ -772,17 +825,10 @@ def apply(root, body, *, crash_after=None):
 
     changes = _paths(live, current, target, cache, prepared)
     record_path = python_registry._plain(root, RECORD)
-    record_path.parent.mkdir(parents=True, exist_ok=True)
     after = json.dumps({"schema": 1, "current": target, "previous": prior},
                        ensure_ascii=True, sort_keys=True).encode("ascii") + b"\n"
 
     def recheck(work):
-        if _read(root)[0] != raw or _runtime(root)[0] != identity or _declarations(root) != current["declarations"]:
-            raise apps_store.Stale("Main record, Python or provisioner declarations changed. Create a fresh preview.")
-        actual, actual_cache = _observe(root, identity)
-        _check_drift(actual, body["observations"][SCOPE], current, adopted=raw is not None)
-        if _affected_cache(live_files, _files(target), actual_cache) != _affected_cache(live_files, _files(target), cache):
-            raise apps_store.Stale("Affected bytecode changed since apply started. Close users of main and retry.")
         retained = set()
         for revision in (prior, target):
             if revision is None:
@@ -808,12 +854,17 @@ def apply(root, body, *, crash_after=None):
         actual, actual_cache = _observe(root, identity)
         if actual != _installed_image(target):
             raise ValueError("Main package ownership, payload or bindings differ from the approved revision.")
-        if _affected_cache(live_files, _files(target), actual_cache):
+        if _affected_cache(live_files, target_files, actual_cache):
             raise ValueError("A changed source acquired new bytecode. Close users of main before retrying.")
         _verify_removals(live, identity["version"], current, target, changes)
 
+    env_lock.settle_writer(root)
+    _, actual_cache = _check_approval(root, body)
+    if _affected_cache(live_files, target_files, actual_cache) != _affected_cache(live_files, target_files, cache):
+        raise apps_store.Stale("Affected bytecode changed since apply started. Close users of main and retry.")
+    record_path.parent.mkdir(parents=True, exist_ok=True)
     return file_exchange.execute(root, changes, record_path, raw, after, verify=verify, recheck=recheck,
-                                 crash_after=crash_after)
+                                 crash_after=crash_after, environment_lock=held)
 
 
 def managed_inventory(root):

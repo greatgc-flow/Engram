@@ -31,7 +31,7 @@ def online_release(update_root, catalog_inputs, tmp_path):
     return _release(update_root, reference), path
 
 
-def fake_opener(monkeypatch, root, body, *, redirect=CDN_URL):
+def fake_opener(monkeypatch, root, body, *, redirect=CDN_URL, lifecycle_held=False):
     calls, reads = [], []
 
     class Response(BytesIO):
@@ -42,7 +42,8 @@ def fake_opener(monkeypatch, root, body, *, redirect=CDN_URL):
     class Opener:
         def open(self, request, *, timeout):
             assert request.full_url == URL and timeout == 30
-            assert env_lock.inspect(root)["state"] != "held" and env_ops.active_journal(root) is None
+            assert (env_lock.inspect(root)["state"] == "held") == lifecycle_held
+            assert env_ops.active_journal(root) is None
             assert len(list((root / "data/packages/artifacts").glob("*.zip.partial"))) == 1
             calls.append(request.full_url)
             if redirect:
@@ -169,7 +170,7 @@ def test_update_downloads_only_after_confirmation(update_root, installed_pack, m
     archive = cache_path(update_root, _release(update_root, patch))
     raw = archive.read_bytes()
     archive.unlink()
-    calls, _ = fake_opener(monkeypatch, update_root, raw)
+    calls, _ = fake_opener(monkeypatch, update_root, raw, lifecycle_held=True)
 
     with pytest.raises(SystemExit) as checked:
         updater.run({"args": ["--check"]})

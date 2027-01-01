@@ -1668,15 +1668,22 @@ def deploy(ctx: dict) -> dict:
     held = ctx.get("environment_lock")
     with ExitStack() as lifecycle:
         try:
-            if not held or held.path != env_lock.lock_path(sys_dir):
-                lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("deploy")))
+            if held is None:
+                lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("deploy"), settle_exchange=False))
+            elif not held.owns(sys_dir):
+                raise ValueError("Deploy does not own the environment writer lock.")
             main_venv.require_legacy(sys_dir)
+            if held is None:
+                env_lock.settle_writer(sys_dir)
             if active := env_ops.active_journal(sys_dir):
                 raise ValueError(f"An environment operation is unfinished. Run {env_ops.recovery_command(active, sys_dir)}.")
-        except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalUnreadable) as exc:
+        except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
             failed = [{"component": "venv", "status": "error", "detail": str(exc)}]
             ctx["state"].update(installed=[], deferred=[], failed=failed)
-            return {"status": "failed", "installed": [], "deferred": [], "failed": failed, "detail": str(exc)}
+            result = {"status": "failed", "installed": [], "deferred": [], "failed": failed, "detail": str(exc)}
+            if isinstance(exc, env_lock.EnvLockBusy):
+                result["exit_code"] = 11
+            return result
         return _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv)
 
 

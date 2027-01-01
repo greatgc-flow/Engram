@@ -148,7 +148,7 @@ def run(ctx: dict[str, Any]) -> dict[str, Any]:
         return _run_update(ctx, lifecycle)
 
 
-def _managed_pack_report(sys_dir: Path, *, allow_download=True) -> tuple[list, str | None, dict | None]:
+def _managed_pack_report(sys_dir: Path, *, allow_download=True, environment_lock=None) -> tuple[list, str | None, dict | None]:
     """Return pack display lines, any unresolved scope and the plan a confirmed update may apply."""
     from core import pack_apply
     try:
@@ -197,7 +197,8 @@ def _managed_pack_report(sys_dir: Path, *, allow_download=True) -> tuple[list, s
     else:
         return [], "test fixture state requires a separate recovery review", None
     try:
-        findings, unresolved, raw = inspect_installed(sys_dir, catalog, allow_download=allow_download)
+        findings, unresolved, raw = inspect_installed(
+            sys_dir, catalog, allow_download=allow_download, environment_lock=environment_lock)
     except (OSError, ValueError, env_ops.JournalError) as exc:
         return [], f"catalog sequence {catalog.sequence} verified; package registry rejected: {exc}", None
     actions = [finding for finding in findings if finding.state in ACTIONABLE]
@@ -205,12 +206,12 @@ def _managed_pack_report(sys_dir: Path, *, allow_download=True) -> tuple[list, s
     return [finding.display() for finding in findings], unresolved, plan
 
 
-def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
+def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True, environment_lock=None):
     """Run confirmed pack transactions; return result lines, unresolved scope and any failure."""
     from core import pack_apply
     print("\nApplying managed app packs...")
     if "recover" in plan:
-        outcome = {**plan["recover"], **pack_apply.recover(sys_dir)}
+        outcome = {**plan["recover"], **pack_apply.recover(sys_dir, environment_lock=environment_lock)}
         label = {"COMMITTED": "COMPLETED", "ROLLED_BACK": "ROLLED_BACK",
                  "ABSENT": "ALREADY_RECOVERED"}.get(outcome.get("phase"))
         line = f"{outcome['package']}/{outcome['profile']}: {label or 'RECOVERY_FAILED'} ({outcome['op_id']})"
@@ -218,14 +219,16 @@ def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
         if label is None:
             return [line], None, (f"pack recovery failed: {outcome.get('detail')}. "
                                   f"Run {env_ops.install_command(sys_dir, 'repair --rollback')} after fixing the cause.")
-        lines, unresolved, fresh = _managed_pack_report(sys_dir, allow_download=allow_download)
+        lines, unresolved, fresh = _managed_pack_report(
+            sys_dir, allow_download=allow_download, environment_lock=environment_lock)
         for item in lines:
             print(f"  {item}")
         if fresh is not None:
             unresolved = unresolved or "run engram update again to review the remaining pack changes"
         return [line, *lines], unresolved, None
     results = pack_apply.apply(sys_dir, plan["catalog"], plan["findings"], plan["raw"],
-                               now=datetime.now(timezone.utc), allow_download=allow_download)
+                               now=datetime.now(timezone.utc), allow_download=allow_download,
+                               environment_lock=environment_lock)
     lines, failure = [], None
     for finding, outcome in results:
         phase = outcome.get("phase")
@@ -243,7 +246,8 @@ def _apply_managed_packs(sys_dir: Path, plan: dict, *, allow_download=True):
                 failure += f". Run {env_ops.install_command(sys_dir, 'repair --rollback')} to recover"
     unresolved = None
     if not failure:
-        _, unresolved, fresh = _managed_pack_report(sys_dir, allow_download=allow_download)
+        _, unresolved, fresh = _managed_pack_report(
+            sys_dir, allow_download=allow_download, environment_lock=environment_lock)
         if fresh is not None:
             unresolved = unresolved or "run engram update again to review the remaining pack changes"
     return lines, unresolved, failure
@@ -326,6 +330,22 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         return {"status": "failed", "detail": "Node.js latest unavailable: offline mode", "exit_code": 1}
     if args.latest and not args.yes:
         args.dry_run = True
+
+    # Discovery updates the cache during provider lookups, before publishing
+    # the proposal. Hold admission from that first write through deployment.
+    from core import main_venv
+
+    environment_lock = None
+    try:
+        if not (args.check or args.dry_run):
+            environment_lock = lifecycle.enter_context(
+                env_lock.guard(_SYS_DIR, env_ops.new_op_id("update"), settle_exchange=False))
+        if only_set is None:
+            main_venv.require_legacy(_SYS_DIR)
+    except env_lock.EnvLockBusy as exc:
+        return {"status": "failed", "detail": str(exc), "exit_code": 11}
+    except (OSError, ValueError, env_ops.JournalError) as exc:
+        return {"status": "failed", "detail": str(exc), "exit_code": 14}
 
     live_runtimes = provisioner.load_json_with_fallback(provisioner.resolve_declared_config(_SYS_DIR, "runtimes.json"))
     catalog = provisioner.load_json_with_fallback(provisioner.resolve_declared_config(_SYS_DIR, provisioner.TOOL_CATALOG_FILENAME))
@@ -478,7 +498,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     pack_unchecked = None
     pack_plan = None
     if only_set is None and not args.without_pack:
-        pack_lines, pack_unchecked, pack_plan = _managed_pack_report(sys_dir, allow_download=not args.offline)
+        pack_lines, pack_unchecked, pack_plan = _managed_pack_report(
+            sys_dir, allow_download=not args.offline, environment_lock=environment_lock)
         if pack_unchecked is not None:
             not_checked.append({"component": "Managed app packs", "reason": pack_unchecked})
     extra_python = None
@@ -782,11 +803,15 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     pack_results = []
     pack_failed = None
+    if environment_lock is not None:
+        try:
+            env_lock.settle_writer(sys_dir)
+        except (OSError, ValueError, env_ops.JournalError) as exc:
+            return {"status": "failed", "detail": str(exc), "exit_code": 14}
     if pack_changes:
-        # Each pack transaction takes and releases the lifecycle lock before core/tool apply.
         try:
             pack_results, pack_unchecked, pack_failed = _apply_managed_packs(
-                sys_dir, pack_plan, allow_download=not args.offline)
+                sys_dir, pack_plan, allow_download=not args.offline, environment_lock=environment_lock)
         except env_ops.JournalUnreadable as exc:
             return {"status": "failed", "detail": str(exc), "exit_code": 14}
         if not has_actionable and not python_changes:
@@ -811,7 +836,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         from core import python_install
 
         print("\nApplying extra Python patches...")
-        results, python_exit = python_install.apply_updates(sys_dir, extra_python)
+        results, python_exit = python_install.apply_updates(sys_dir, extra_python, environment_lock=environment_lock)
         extra_receipt["python_version_results"] = results
         if pack_results:
             extra_receipt["managed_pack_results"] = pack_results
@@ -839,14 +864,13 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             return {"status": "success", **extra_receipt}
 
     try:
-        environment_lock = lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
         active = env_ops.active_journal(sys_dir)
         if active is not None:
             raise env_ops.JournalError(
                 f"Environment operation {active['op_id']} requires recovery. "
                 f"Run {env_ops.install_command(sys_dir, 'repair --resume')} or "
                 f"{env_ops.install_command(sys_dir, 'repair --rollback')}.")
-    except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+    except (OSError, ValueError, env_ops.JournalError) as exc:
         return {"status": "failed", "detail": str(exc), "exit_code": 14, **extra_receipt}
 
     print("\nApplying declarations...")

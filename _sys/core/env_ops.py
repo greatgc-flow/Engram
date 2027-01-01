@@ -516,6 +516,16 @@ def _post_failure(ctx: OpContext, post_failed: list[str], posts: list[Step]) -> 
             "exit_code": 1, "recovery": recovery, "quiet": True}
 
 
+def _operation_lock(sys_dir, op_id, lock_probe, environment_lock):
+    from core import env_lock
+
+    if environment_lock is None:
+        return env_lock.acquire(sys_dir, op_id, process_probe=lock_probe or env_lock.default_process_probe)
+    if not environment_lock.owns(sys_dir):
+        raise JournalError("The operation does not own the environment writer lock.")
+    return environment_lock
+
+
 def execute(
     sys_dir: Path | str, kind: str, steps: list[Step], *, paths: Optional[dict[str, Path]] = None,
     op_id: Optional[str] = None, now: Callable[[], str] = utc_now, crash_after: Optional[str] = None,
@@ -523,22 +533,23 @@ def execute(
     prepare: Optional[Callable[[], dict]] = None,
     prepare_once: Optional[Callable[[], dict]] = None,
     journal_limit: Optional[int] = None,
+    environment_lock=None,
 ) -> dict:
     sys_dir = Path(sys_dir)
     jpath = journal_path(sys_dir)
 
     op_id = op_id or new_op_id(kind, now())
     paths = paths or {}
-    jpath.parent.mkdir(parents=True, exist_ok=True)
 
     from core import env_lock
     try:
-        lock_handle = env_lock.acquire(sys_dir, op_id, process_probe=lock_probe or env_lock.default_process_probe)
+        lock_handle = _operation_lock(sys_dir, op_id, lock_probe, environment_lock)
     except env_lock.EnvLockBusy as exc:
         return {"status": "failed", "operation": kind, "op_id": op_id, "phase": None, "detail": str(exc), "failed_step": None, "exit_code": 11}
 
     result = None
     try:
+        jpath.parent.mkdir(parents=True, exist_ok=True)
         active = active_journal(sys_dir)
         if active is not None:
             raise JournalError(f"active journal exists for {active['op_id']}. Run {recovery_command(active, sys_dir)}.")
@@ -668,19 +679,20 @@ def execute(
 
                 file_exchange.settle(sys_dir, terminal=result, admit=False)
         finally:
-            lock_handle.release()
+            if environment_lock is None:
+                lock_handle.release()
 
 
 def resume(
     sys_dir: Path | str, steps_for: Callable[[dict], list[Step]], *,
-    now: Callable[[], str] = utc_now, lock_probe=None, crash_after: Optional[str] = None
+    now: Callable[[], str] = utc_now, lock_probe=None, crash_after: Optional[str] = None, environment_lock=None,
 ) -> dict:
     sys_dir = Path(sys_dir)
     op_id = _peek_op_id(sys_dir)
 
     from core import env_lock
     try:
-        lock_handle = env_lock.acquire(sys_dir, op_id, process_probe=lock_probe or env_lock.default_process_probe)
+        lock_handle = _operation_lock(sys_dir, op_id, lock_probe, environment_lock)
     except env_lock.EnvLockBusy as exc:
         return {"status": "failed", "operation": "unknown", "op_id": op_id, "phase": "unknown", "detail": str(exc), "failed_step": None, "exit_code": 11}
 
@@ -787,19 +799,20 @@ def resume(
         return {"status": "failed", "operation": kind, "op_id": op_id, "phase": phase, "detail": f"unhandled phase: {phase}", "failed_step": None, "exit_code": 1}
 
     finally:
-        lock_handle.release()
+        if environment_lock is None:
+            lock_handle.release()
 
 
 def rollback(
     sys_dir: Path | str, steps_for: Callable[[dict], list[Step]], *,
-    now: Callable[[], str] = utc_now, lock_probe=None, crash_after: Optional[str] = None
+    now: Callable[[], str] = utc_now, lock_probe=None, crash_after: Optional[str] = None, environment_lock=None,
 ) -> dict:
     sys_dir = Path(sys_dir)
     op_id = _peek_op_id(sys_dir)
 
     from core import env_lock
     try:
-        lock_handle = env_lock.acquire(sys_dir, op_id, process_probe=lock_probe or env_lock.default_process_probe)
+        lock_handle = _operation_lock(sys_dir, op_id, lock_probe, environment_lock)
     except env_lock.EnvLockBusy as exc:
         return {"status": "failed", "operation": "unknown", "op_id": op_id, "phase": "unknown", "detail": str(exc), "failed_step": None, "exit_code": 11}
 
@@ -847,7 +860,8 @@ def rollback(
 
                 file_exchange.settle(sys_dir, terminal=result)
         finally:
-            lock_handle.release()
+            if environment_lock is None:
+                lock_handle.release()
 
 
 if __name__ == "__main__":

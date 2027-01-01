@@ -400,7 +400,7 @@ def _plan(root, catalog, finding, raw, op_id, now):
     return data | {"venv_rel": venv_rel, "had_venv": had_venv}, release, interpreter
 
 
-def apply(root, catalog, findings, raw, *, now, allow_download=True, crash_after=None):
+def apply(root, catalog, findings, raw, *, now, allow_download=True, crash_after=None, environment_lock=None):
     """Apply actionable rows in order and stop at the first incomplete transaction."""
     pending = [finding for finding in findings if finding.state in ACTIONABLE]
     results = []
@@ -419,7 +419,7 @@ def apply(root, catalog, findings, raw, *, now, allow_download=True, crash_after
                 reference = catalog.candidates[(finding.package, finding.profile)]
                 ensure_artifact(root, _release(root, reference))
             result = env_ops.execute(root, KIND, _steps(root, action, prepared), op_id=op_id,
-                                     prepare=prepare, crash_after=crash_after)
+                                     prepare=prepare, crash_after=crash_after, environment_lock=environment_lock)
         except (OSError, ValueError, TimeoutExpired, env_ops.JournalError) as exc:
             result = {"phase": None, "detail": str(exc), "op_id": op_id}
         results.append((finding, result))
@@ -507,7 +507,7 @@ def interrupted(root):
             "mode": "resume" if finished else "rollback"}
 
 
-def recover(root):
+def recover(root, *, environment_lock=None):
     """Finish a transaction that reached its last step; roll back anything else."""
     state = interrupted(root)
     if state is None:
@@ -520,7 +520,7 @@ def recover(root):
 
     try:
         runner = env_ops.resume if state["mode"] == "resume" else env_ops.rollback
-        result = runner(root, steps_for)
+        result = runner(root, steps_for, environment_lock=environment_lock)
     except env_ops.JournalError as exc:
         result = {"phase": None, "detail": str(exc)}
     return {**result, **{key: state[key] for key in ("op_id", "package", "profile", "action", "mode")}}

@@ -253,15 +253,17 @@ def bare_update(tmp_path, monkeypatch):
     return sys_dir
 
 
-def test_bare_update_keeps_preview_available_and_refuses_apply_with_live_lease(bare_update, monkeypatch):
+@pytest.mark.parametrize("scope", [[], ["--only", "core"]])
+def test_update_keeps_preview_available_and_refuses_apply_with_live_lease(bare_update, monkeypatch, scope):
     def unexpected_apply(*args, **kwargs):
         pytest.fail("a conflicting operation must prevent declaration writes")
 
     monkeypatch.setattr(check_tool_updates, "apply_proposal", unexpected_apply)
     with env_lock.guard(bare_update, "runtime-install"):
-        assert updater.run({"args": ["--dry-run"]})["status"] == "success"
-        result = updater.run({"args": ["--yes"]})
-        assert result["exit_code"] == 14
+        assert updater.run({"args": ["--dry-run", *scope]})["status"] == "success"
+        result = updater.run({"args": ["--yes", *scope]})
+        assert result["exit_code"] == 11
+        assert result["detail"].startswith("Another Engram command is open and may be waiting for an answer.")
         assert "runtime-install" in result["detail"]
 
 

@@ -343,11 +343,11 @@ def _wire_document(document):
 
 
 # WIRING-EXEMPT: EXPORTED_API reason="WP1 transaction interface for explicit provider apply planners; discovery and doctor are read-only."
-def publish(root: Path, expected_revision: int, document: dict) -> dict:
+def publish(root: Path, expected_revision: int, document: dict, *, environment_lock=None) -> dict:
     """Publish already verified build metadata, called only by an explicit apply planner."""
     _proposal(root, expected_revision, document)
 
     def prepare():
         return prepare_publication(root, expected_revision, document)
 
-    return env_ops.execute(root, KIND, [publication_step()], prepare=prepare)
+    return env_ops.execute(root, KIND, [publication_step()], prepare=prepare, environment_lock=environment_lock)
