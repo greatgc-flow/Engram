@@ -37,7 +37,8 @@ def _setup_tree(tmp_path):
     venv = env / "venv"
     py.mkdir(parents=True)
     venv.mkdir(parents=True)
-    (py / "python.exe").write_text("py")
+    # These fixtures exercise file operations. A text python.exe would trigger a real version probe.
+    (py / "runtime.txt").write_text("py")
     (venv / "env.txt").write_text("venv")
     return env, py, venv
 
@@ -235,7 +236,8 @@ def test_plan_execution_rollback(tmp_path, fail_step, monkeypatch):
         if "--version" in a: return 0, "3.14.9"
         return 0, ""
         
-    steps = plan_python_update(tmp_path, "3.14.9", url="x", downloader=dl, runner=run, force=True, sleep=lambda x: None)
+    steps = plan_python_update(tmp_path, "3.14.9", url="x", downloader=dl, runner=run,
+                               installed="3.14.9", force=True, sleep=lambda x: None)
     
     for s in steps:
         if s.name == fail_step:
@@ -273,7 +275,8 @@ def test_plan_execution_success(tmp_path, monkeypatch):
         if "--version" in a: return 0, "3.14.9"
         return 0, ""
         
-    steps = plan_python_update(tmp_path, "3.14.9", url="x", runner=run, force=True, sleep=lambda x: None)
+    steps = plan_python_update(tmp_path, "3.14.9", url="x", runner=run,
+                               installed="3.14.9", force=True, sleep=lambda x: None)
     paths = allocate_paths(tmp_path, "op123", lambda: "now")
     
     res = env_ops.execute(tmp_path, "update", steps, paths=paths, op_id="op123")

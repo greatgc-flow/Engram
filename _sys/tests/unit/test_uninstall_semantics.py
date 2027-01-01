@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from _sys.core.root import find_root
+from pycopy import copy_python
 
 _SYS_DIR = find_root(__file__)
 REPO_ROOT = _SYS_DIR.parent
@@ -643,8 +644,7 @@ def test_case_7_engram_cmd_uninstall_forwards_arguments(tmp_path):
     # Dummy python.exe so 'set up' condition holds by default
     py_dir = fixture_dir / "_sys" / "env" / "python"
     py_dir.mkdir(parents=True, exist_ok=True)
-    import sys, shutil
-    shutil.copy(sys.executable, py_dir / "python.exe")
+    copy_python(py_dir / "python.exe")
 
     # Dummy layout.json to bypass migrate-layout auto-trigger
     state_dir = fixture_dir / "_sys" / "data" / "state"

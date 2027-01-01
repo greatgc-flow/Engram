@@ -77,7 +77,15 @@ def pytest_addoption(parser):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session):
-    """Start memory guard and initialize strict CP949 tracking at session start."""
+    """Set process safeguards and initialize strict CP949 tracking."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        sem_failcriticalerrors = 0x0001
+        sem_nogpfaulterrorbox = 0x0002
+        kernel32.SetErrorMode(kernel32.GetErrorMode() | sem_failcriticalerrors | sem_nogpfaulterrorbox)
+
     # pytest-timeout: enforce 60s fallback when disabled (0 or None)
     # Values in pytest.ini or CLI --timeout take precedence.
     if session.config.pluginmanager.hasplugin("timeout"):

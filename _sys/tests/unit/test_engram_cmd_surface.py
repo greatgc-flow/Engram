@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from _sys.core.root import find_root
+from pycopy import copy_python
 
 REPO_ROOT = find_root(__file__).parent
 ENGRAM_CMD = REPO_ROOT / "engram.cmd"
@@ -50,17 +51,18 @@ def surface_root(tmp_path: Path):
         encoding="utf-8",
     )
 
-    # Dummy python.exe so 'set up' condition holds by default
-    py_dir = root / "_sys" / "env" / "python"
-    py_dir.mkdir(parents=True, exist_ok=True)
-    import sys, shutil
-    shutil.copy(sys.executable, py_dir / "python.exe")
+    copy_python(root / "_sys" / "env" / "python" / "python.exe")
     
     state_dir = root / "_sys" / "data" / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     (state_dir / "layout.json").write_text('{"layout_version": 2}', encoding="utf-8")
 
     return root
+
+
+def test_fixture_python_starts_in_isolated_mode(surface_root):
+    python = surface_root / "_sys" / "env" / "python" / "python.exe"
+    subprocess.run([str(python), "-I", "-c", "import ctypes, encodings"], check=True, timeout=10)
 
 
 def run_engram(root: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -354,8 +356,7 @@ def test_renamed_sys_dir_routes_commands_correctly(tmp_path: Path):
 
     py_dir = sys_dir / "env" / "python"
     py_dir.mkdir(parents=True, exist_ok=True)
-    import sys as _sys_mod, shutil
-    shutil.copy(_sys_mod.executable, py_dir / "python.exe")
+    copy_python(py_dir / "python.exe")
 
     state_dir = sys_dir / "data" / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -393,8 +394,7 @@ def test_renamed_sys_dir_env_var_override(tmp_path: Path, monkeypatch):
         )
         py_dir = root / name / "env" / "python"
         py_dir.mkdir(parents=True, exist_ok=True)
-        import sys as _sys_mod, shutil
-        shutil.copy(_sys_mod.executable, py_dir / "python.exe")
+        copy_python(py_dir / "python.exe")
         state_dir = root / name / "data" / "state"
         state_dir.mkdir(parents=True, exist_ok=True)
         (state_dir / "layout.json").write_text('{"layout_version": 2}', encoding="utf-8")
