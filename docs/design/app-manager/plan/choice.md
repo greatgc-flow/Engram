@@ -1,0 +1,17 @@
+# npm exchange choice
+
+**Recommendation.** Use the whole-prefix swap. The operator sees installed packages, previews a local install or update, and gets one retained tree to restore. npm itself changes the sibling copy and creates its launchers. Rename it into the same live path while the prefix is idle.
+
+The root plan copies and retains selected files, models per-root ownership and cross-root effects, and exchanges individual paths. It uses less disk for a small change and offers exact root undo. The whole-prefix plan leaves the current tree untouched during staging and retains the actual old tree with its unowned bytes. Undo acts on the whole prefix and can revert later changes to unrelated packages.
+
+**Size.** not measured. The run folder records manifest and edge counts without prefix byte totals. For a prefix of size P and candidate P′, budget P + P′ total while staging, plus isolated npm inputs/cache, verification scratch and any earlier retained trees. After swap, P is the retained old tree until operator disposal. Each additional retained revision adds its full tree size. A Node swap may additionally stage and retain complete runtime trees.
+
+**Time.** Copy and hash the complete tree, run npm and checks on the sibling, and scan it again for final drift. Work scales with bytes and entries even for a one-package update. The idle window covers final checks, two renames, live checks and publication or rollback. Rename cost is largely independent of tree size, with sharing violations able to block it.
+
+**Protection limits.** Raw shell, IDE and direct shim users can race by ignoring the idle agreement. An uncooperative external writer is outside the lock. Refuse without quiescence, supported same-volume paths, safe process containment and exact preservation of supported data. The two renames can expose an absent prefix. Stable repair handles interrupted local publication using the retained trees and journal. It does not protect user state or data outside the swapped tree and journaled settings/receipts, effects of an external installer, disk/volume loss, or Windows power-loss durability. The old folder is a local recovery image. It is restorable only while retained and compatible with approved current runtime, or as part of a compatible runtime restore.
+
+**Removed work.** Drop N4 as a separate takeover, N7–N8 registry staging/replay from first release, and N9 root undo. Replace N6 single-root exchange with tree publication and restore. Fold N1–N2 into whole-image inventory and preview, N3 into shared writer admission, N5 into one prefix-wide managed launch gate, and N10–N11 into shared tree recovery plus Later runtime apply. Keep the guard and final under-lock checks.
+
+Drop per-root current/previous revisions, per-root retained blobs, root replay manifests, and per-root or neighbour lease sets. Keep one prefix marker, whole-tree evidence, peer receipts and an admission hold only for managed start paths that actually acquire it. Keep raw idle confirmation across the whole prefix. Drop the unconditional five-second `--version` rule and the separate relocated-root replay canary pass. Keep static checks for every declared launcher, explicit staged/live Node and exact-shim execution when required, with isolation, descendant drain and a final live image recheck. Compare neighbour bindings from captured trees, including roots without records.
+
+The [npm design](design-npm-v4.md) specifies the swap and admission. The [slice plan](slices.md) sequences delivery.

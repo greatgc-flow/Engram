@@ -10,6 +10,7 @@ This directory contains architectural specifications, design decision records, a
 | **[`user_lifecycle_guide.md`](user_lifecycle_guide.md)** | **User Guide** | Personal settings, AI session data, backup, restore, reset, and uninstallation workflows. |
 | **[`isolation_guide.md`](isolation_guide.md)** | **User Guide** | Optional Windows Sandbox and WSL2 isolation features and setup. |
 | **[`env_resilience_guide.md`](env_resilience_guide.md)** | **User Guide** | Python/venv repair, root folder relocation, Python updates, and the backup registry. |
+| **[`HANDOFF.md`](../HANDOFF.md)** | **Maintainer Reference** | Current state of PR 199, decisions, open issues and next steps. Start here to continue the work. |
 | **[`maintainer_handoff.md`](maintainer_handoff.md)** | **Maintainer Reference** | Release recipe, operational pitfalls, decisions, and the current state. |
 | **[`engram-dotdir.md`](engram-dotdir.md)** | **Technical Specification** | Normative specification for `.engram/` dotdir isolation, path resolution, and AI CLI environment redirection. |
 | **[`cp949_verification.md`](cp949_verification.md)** | **Technical Specification** | Architecture and test procedures for CP949 Korean-locale and non-ASCII path resilience. |
