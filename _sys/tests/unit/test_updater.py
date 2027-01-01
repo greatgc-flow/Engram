@@ -608,7 +608,7 @@ def test_updater_core_channel_winget(monkeypatch, capsys, tmp_path):
 
 
 @pytest.mark.parametrize("interruption", [None, "replacing", "mid-copy", "undo-copy",
-                                         "end-update", "end-maintenance"])
+                                         "end-update", "end-maintenance", "end-preparing"])
 def test_updater_core_staging_renamed_sys_dir(monkeypatch, capsys, tmp_path, interruption):
     """Core update staging correctly passes sys_dir_name in plan.json for renamed installations."""
     import core.updater as updater
@@ -676,7 +676,12 @@ function Copy-Item {
 function Set-Content {
     param([Parameter(ValueFromPipeline=$true)]$Value, $LiteralPath, $Encoding)
     process {
-        if (($Value | ConvertFrom-Json).status -eq 'COMPLETED') {
+        $status = ($Value | ConvertFrom-Json).status
+        if ($Fault -eq 'end-preparing' -and $LiteralPath -eq "$($plan.journal_path).tmp" -and
+                $status -in @('REPLACING', 'FAILED_ROLLED_BACK')) {
+            throw [IO.IOException]::new('pointer temporarily unavailable')
+        }
+        if ($status -eq 'COMPLETED') {
             if ($Fault -eq 'undo-copy') { throw 'force rollback after publication' }
             if ($Fault -like 'end-*' -and $LiteralPath -eq "$($plan.journal_path).tmp") {
                 [Diagnostics.Process]::GetCurrentProcess().Kill()
@@ -690,9 +695,13 @@ function Set-Content {
         powershell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
         killed = subprocess.run([*powershell, str(wrapper), str(previous_helper), str(previous_plan),
                                  interruption], capture_output=True, timeout=25)
-        assert killed.returncode != 0, killed.stdout + killed.stderr
-        assert json.loads(pointer.read_text(encoding="utf-8-sig"))["status"] == (
-            "ROLLBACK_IN_PROGRESS" if interruption == "undo-copy" else "REPLACING")
+        if interruption == "end-preparing":
+            assert b"journal pointer could not be refreshed" in killed.stdout
+        else:
+            assert killed.returncode != 0, killed.stdout + killed.stderr
+        pointer_status = {"undo-copy": "ROLLBACK_IN_PROGRESS", "end-preparing": "PREPARING"}
+        assert json.loads(pointer.read_text(encoding="utf-8-sig"))["status"] == pointer_status.get(
+            interruption, "REPLACING")
         if interruption == "mid-copy":
             bytes_at_interruption = installed_helper.read_bytes()
             # Also exercise a partial installed helper left by an older publisher.
@@ -700,14 +709,15 @@ function Set-Content {
         elif interruption == "undo-copy":
             assert installed_helper.read_bytes() == candidate_helper
         else:
-            assert json.loads((attempt / "journal.json").read_text(encoding="utf-8-sig"))["status"] == "COMPLETED"
+            terminal = "FAILED_ROLLED_BACK" if interruption == "end-preparing" else "COMPLETED"
+            assert json.loads((attempt / "journal.json").read_text(encoding="utf-8-sig"))["status"] == terminal
 
     # Release zip has standard _sys internal naming per packaging convention
     prebuilt_zip = tmp_path / "release_v2.zip"
     with zipfile.ZipFile(prebuilt_zip, 'w') as zf:
         zf.writestr('_sys/core/version.json', '{"version": "2.0.0"}')
         zf.writestr('Engram.exe', 'dummy exe')
-        if interruption in {"mid-copy", "undo-copy"}:
+        if interruption in {"mid-copy", "undo-copy", "end-preparing"}:
             zf.writestr('_sys/core/core_update_helper.ps1', candidate_helper)
 
     import hashlib
@@ -774,7 +784,11 @@ function Set-Content {
         assert plan_data["attempt"] != attempt.name
         assert (attempt / "journal.json").read_text() == pending
         assert original.read_text() == '{"version": "1.0.0"}'
-    elif interruption in {"mid-copy", "undo-copy"}:
+    elif interruption in {"mid-copy", "undo-copy", "end-preparing"}:
+        if interruption == "end-preparing":
+            retained, = [ref for ref in backups.scan(renamed_sys).valid if ref.kind == "core-update"]
+            assert json.loads((retained.path / backups.PAYLOAD / "journal.json").read_text(
+                encoding="utf-8-sig"))["status"] == "FAILED_ROLLED_BACK"
         plan_data["skip_process_wait"] = True
         plan_file.write_text(json.dumps(plan_data))
         retry = subprocess.run(argv, capture_output=True, timeout=25)

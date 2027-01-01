@@ -60,6 +60,44 @@ _assert_inventory_identical = upgrade_harness.assert_inventory_identical
 _seed_user_data = upgrade_harness.seed_user_data
 
 
+def test_public_update_reads_each_stable_journal_once(tmp_path, monkeypatch):
+    journal = tmp_path / "_sys/data/temp/core-update/3.13.3/journal.json"
+    journal.parent.mkdir(parents=True)
+    clock = 0.0
+    reads = []
+    read_text = Path.read_text
+
+    def publish(content, mtime):
+        journal.write_text(content, encoding="utf-8")
+        os.utime(journal, (mtime, mtime))
+
+    def run(*args, **kwargs):
+        publish('{"status": "PREPARING"}', 1_800_000_000)
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    def sleep(seconds):
+        nonlocal clock
+        clock = round(clock + seconds, 1)
+        if clock == 1:
+            # The size changes even though the timestamp does not.
+            publish('{"status": "IN_PROGRESS"}', 1_800_000_000)
+        elif clock == 6:
+            # The timestamp changes but the padded journal has the same size.
+            publish('{"status": "COMPLETED"}  ', 1_800_000_001)
+
+    def read(path, *args, **kwargs):
+        if path == journal:
+            reads.append(clock)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(upgrade_harness.subprocess, "run", run)
+    monkeypatch.setattr(upgrade_harness.time, "monotonic", lambda: clock)
+    monkeypatch.setattr(upgrade_harness.time, "sleep", sleep)
+    monkeypatch.setattr(Path, "read_text", read)
+    upgrade_harness.public_update(tmp_path, tmp_path / "_sys", tmp_path / "fault", {}, "3.13.3", "COMPLETED")
+    assert reads == [3.0, 8.0]
+
+
 def test_public_update_reports_bounded_legacy_rollback_evidence(tmp_path, monkeypatch):
     receipt = tmp_path / "_sys/data/temp/core-update/3.11.14/journal.json"
     receipt.parent.mkdir(parents=True)
@@ -117,13 +155,15 @@ def test_public_update_reports_journal_diagnostics(tmp_path, monkeypatch, mode, 
     def sleep(seconds):
         nonlocal clock
         clock += seconds
-        if mode == "array":
+        if mode == "array" and clock > 4:
             journal.write_text('{"status": "COMPLETED"}', encoding="utf-8")
+        if mode == "later-unreadable" and 4 <= clock < 4.1:
+            os.utime(journal, (changed + 4, changed + 4))
 
     read_text = Path.read_text
 
     def read(path, *args, **kwargs):
-        if path == journal and (mode == "unreadable" or (mode == "later-unreadable" and clock > 0)):
+        if path == journal and (mode == "unreadable" or (mode == "later-unreadable" and clock >= 4)):
             raise PermissionError("Example Person")
         return read_text(path, *args, **kwargs)
 
@@ -144,9 +184,10 @@ def test_public_update_reports_journal_diagnostics(tmp_path, monkeypatch, mode, 
     assert ("Example Person" in detail) == (mode == "missing") and str(tmp_path) not in detail
     if mode == "legacy":
         assert "backup_files=1 scratch_files=2" in detail
-    deadline = {"missing": 3, "array": 0}.get(mode, 120)
+    deadline = {"missing": 3, "array": 2}.get(mode, 120)
     assert deadline <= clock < deadline + 0.1
-    assert f"age={'unknown' if mode == 'missing' else f'{deadline}s'}" in detail
+    age = deadline - 4 if mode == "later-unreadable" else deadline
+    assert f"age={'unknown' if mode == 'missing' else f'{age}s'}" in detail
 
 
 @pytest.mark.skipif(os.name != "nt", reason="native historical Windows updater")

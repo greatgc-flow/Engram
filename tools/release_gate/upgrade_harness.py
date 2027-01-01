@@ -261,10 +261,21 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
 
     deadline = time.monotonic() + 120
     journal, read_state = {}, "missing"
+    signature, read_after = None, float("inf")
     while time.monotonic() < deadline:
         try:
+            stat = journal_path.stat()
+            current_signature = (stat.st_mtime_ns, stat.st_size)
+            if current_signature != signature:
+                signature, read_after = current_signature, time.monotonic() + 2
+            # Opening the legacy journal can block the helper's Set-Content.
+            if time.monotonic() < read_after:
+                time.sleep(.1)
+                continue
+            read_after = float("inf")
             current = json.loads(journal_path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
+            signature = None
             read_state = "missing"
         except OSError:
             read_state = "unreadable"
