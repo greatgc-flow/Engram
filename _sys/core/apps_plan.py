@@ -19,6 +19,14 @@ def digest(value):
     ).hexdigest()
 
 
+def retry_command(operation, flags, *, output=None):
+    import secrets
+    from core.apps_environment_ops import format_command
+
+    return "Run " + format_command("engram", "apps", "plan", "--" + operation, *flags,
+                                   "--write-plan", output or f"review-{secrets.token_hex(4)}.json")
+
+
 def intent(
     keys=(),
     *,
@@ -27,8 +35,10 @@ def intent(
     portable_only=False,
     offline=False,
     operation="install",
+    exact=None,
+    allow_in_use=(),
 ):
-    return {
+    request = {
         "operation": operation,
         "scope": "selection",
         "target_refs": [],
@@ -42,6 +52,11 @@ def intent(
             {"group": k, "selected": v} for k, v in sorted((choices or {}).items())
         ],
     }
+    if exact or allow_in_use:
+        if operation not in {"update", "rollback"}:
+            raise ValueError("Exact selections and in-use overrides require update or rollback")
+        request.update(exact=dict(exact or {}), allow_in_use=sorted(set(allow_in_use)))
+    return request
 
 
 def _graph(c, request, installed):
@@ -123,12 +138,24 @@ def resolve(c, request, facts):
         return apps_environment_ops.preview_environment(facts["sys_dir"], request)
     installed = facts.get("installed", {})
     mode = request["operation"]
+    requested = list(request["requested"])
+    for scoped, version in request.get("exact", {}).items():
+        name, _, scope = scoped.rpartition("@")
+        owner, qualified, key = name.rpartition(":")
+        item = c["items"].get(key)
+        if (scope != "shared" or not item or item["owner"] not in {"file", "addon"}
+                or qualified and owner != item["owner"]):
+            raise ValueError(f"No supported exact target {scoped}")
+        available = facts.get("previous_pins", {}).get(key) if mode == "rollback" else item["variants"][0]["pin"]
+        if version != available:
+            raise ValueError(f"No verified {mode} to {version} for {scoped}")
+        requested.append(key)
     if mode not in ("remove", "rollback", "update", "install"):
         raise ValueError("Unsupported plan operation")
     if mode in ("remove", "rollback"):
-        if request["features"] or request["choices"] or len(request["requested"]) != 1:
+        if request["features"] or request["choices"] or len(requested) != 1:
             raise ValueError("Choose one installed ID")
-        key = request["requested"][0]
+        key = requested[0]
         consumers = facts.get("runtimes", {}).get(key, {}).get("consumers", [])
         if mode == "remove" and consumers:
             raise ValueError(
@@ -141,7 +168,7 @@ def resolve(c, request, facts):
         graph, reasons, pending = {key: []}, {key: mode}, []
     else:
         graph, reasons, pending = _graph(
-            c, request, {**installed, **facts.get("runtimes", {})}
+            c, dict(request, requested=requested), {**installed, **facts.get("runtimes", {})}
         )
     actions = []
     misses = False

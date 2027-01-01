@@ -25,7 +25,7 @@ from root import bootstrap_root_package, find_root  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
 from checks import check_tool_updates
-from core import cli_help, env_lock, env_ops, provisioner, state_paths
+from core import cli_help, consumers, env_lock, env_ops, provisioner, state_paths
 from core.doctor import check_components
 
 
@@ -420,6 +420,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     artifact_dir = payload.get("artifact_dir")
     if not artifact_dir:
         return {"status": "failed", "detail": "No artifact dir returned by update discovery"}
+    proposal_digest = payload.get("proposal_digest")
+    declaration_review = payload.get("writer_review")
     
     runtimes_updates = []
     tools_updates = []
@@ -452,25 +454,34 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
         elif section == "catalog":
             ai_clis_updates.append(update)
             
-    repairs_needed = check_components(sys_dir).get("missing", [])
-    if only_set is None:
-        repairs_needed = [r for r in repairs_needed if r.split("/")[-1] not in manual_update.TOOLS]
-    if only_set is not None:
-        alias_map = {}
-        for tool in catalog.get("tools", []):
-            if isinstance(tool, dict):
-                tid = tool.get("tool_id")
-                if tid:
-                    alias_map[tid.lower()] = tid
-                    for a in tool.get("aliases", []):
-                        alias_map[a.lower()] = tid
-        canonical_only = {alias_map.get(n.lower(), n) for n in only_set}
-        filtered_repairs = []
-        for rep in repairs_needed:
-            clean_rep = rep.split("/", 1)[-1]
-            if clean_rep in only_set or clean_rep in canonical_only:
-                filtered_repairs.append(rep)
-        repairs_needed = filtered_repairs
+    def selected_repairs(catalog):
+        missing = check_components(sys_dir).get("missing", [])
+        if only_set is None:
+            return [rep for rep in missing if rep.split("/")[-1] not in manual_update.TOOLS]
+        aliases = {alias.lower(): tool["tool_id"] for tool in catalog.get("tools", ())
+                   if isinstance(tool, dict) and tool.get("tool_id") for alias in tool.get("aliases", ())}
+        selected = only_set | {aliases.get(name, name) for name in only_set}
+        return [rep for rep in missing if rep.split("/", 1)[-1] in selected]
+
+    def review_repairs(*, approved=None):
+        current_catalog = provisioner._load_tool_catalog(sys_dir)
+        repairs = selected_repairs(current_catalog)
+
+        def copies():
+            if not repairs:
+                return {}, []
+            path = provisioner.resolve_declared_config(sys_dir, "runtimes.json")
+            current = json.loads(path.read_text(encoding="utf-8"))
+            return check_tool_updates._declaration_copies(sys_dir, current, current, current_catalog, current_catalog,
+                                                          repairs=repairs)
+
+        review, _ = consumers.guarded(sys_dir, copies, approved=approved, observe_only=approved is None)
+        return repairs, review
+
+    try:
+        repairs_needed, repair_review = review_repairs()
+    except consumers.Refused as exc:
+        return {"status": "failed", "detail": str(exc)}
 
     not_checked = list(payload.get("not_checked", []))
     could_not_check = list(payload.get("could_not_check", []))
@@ -604,29 +615,21 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                 aliases = tool.get("aliases", [])
                 if tid not in only_set and not any(a in only_set for a in aliases):
                     continue
-            bin_name = u_cfg.get("bin", tool.get("install", {}).get("bin", f"{tid}.exe"))
-            exe_path = sys_dir / "tools" / tid / bin_name
-            npm_cmd = provisioner.npm_global_dir(sys_dir) / f"{tid}.cmd"
-            if exe_path.exists() or npm_cmd.exists():
-                manifest_path = sys_dir / "tools" / tid / ".install_manifest.json"
-                cur_ver = tool.get("version", "unknown")
-                if manifest_path.exists():
-                    try:
-                        m_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-                        if m_data.get("observed_version"):
-                            cur_ver = m_data.get("observed_version")
-                    except Exception:
-                        pass
-                update_argv = u_cfg.get("argv", ["update"])
-                if update_argv and update_argv[0] in (tid, bin_name):
-                    update_argv = update_argv[1:]
-                self_update_tools.append({
-                    "tool": tid,
-                    "name": tool.get("name", tid),
-                    "current_version": cur_ver,
-                    "mechanism": "self_update",
-                    "command": " ".join([tid, *update_argv]),
-                })
+            preview = provisioner.self_update_peer(tid, sys_dir, preview=True)
+            if preview["status"] == "ready":
+                self_update_tools.append({"tool": tid, **preview})
+            elif preview["status"] == "in_use_deferred":
+                print(f"  {tid}: {preview['detail']}")
+
+    confirmation_digest = proposal_digest
+    if repairs_needed or self_update_tools:
+        from core.apps_plan import digest
+
+        confirmation_digest = digest([proposal_digest, repair_review, [su["approval"] for su in self_update_tools]])
+    reviews = [declaration_review or {}, repair_review, *(su["approval"]["review"] for su in self_update_tools)]
+    for review in reviews:
+        if review:
+            consumers.print_review(review)
 
     notices = [n for n in payload.get("notices", [])
                if n.get("component") != "python"]
@@ -719,12 +722,16 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     if has_actionable or python_commands or pack_changes or python_changes:
         print("\nNext steps:")
         if has_actionable:
-            print("  engram update     Apply core + tools after confirmation")
-            print("  engram update -y  Apply core + tools without prompting")
-            if pack_changes:
-                print("  The same confirmation applies the managed app pack changes above.")
-            if python_changes:
-                print("  The same confirmation applies the extra Python patches above.")
+            if any({"pin", "hold"} & policy.keys() for review in reviews
+                   for _, _, policy in review.get("consumers", ())):
+                print(f"  {consumers.NO_RETRY}")
+            else:
+                print("  engram update     Apply core + tools after confirmation")
+                print("  engram update -y  Apply core + tools without prompting")
+                if pack_changes:
+                    print("  The same confirmation applies the managed app pack changes above.")
+                if python_changes:
+                    print("  The same confirmation applies the extra Python patches above.")
         elif python_changes:
             changes = "extra Python patches"
             if pack_changes:
@@ -768,12 +775,16 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     )
 
     if args.dry_run:
+        if confirmation_digest:
+            print(f"Proposal digest {confirmation_digest}")
         print(f"\nDry run complete. Proposal written to {artifact_dir}")
         return {"status": "success", "detail": "Dry run complete"}
 
     if not args.yes:
         try:
-            choice = input(f"\nApply {total_changes} {'change' if total_changes == 1 else 'changes'}? [y/N] ")
+            proposal_label = f" from proposal {confirmation_digest}" if confirmation_digest else ""
+            choice = input(f"\nApply {total_changes} {'change' if total_changes == 1 else 'changes'}"
+                           f"{proposal_label}? [y/N] ")
         except (EOFError, OSError):
             choice = "n"
         if choice.strip().lower() != "y":
@@ -839,142 +850,111 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             return {"status": "success", **extra_receipt}
 
     try:
-        environment_lock = lifecycle.enter_context(env_lock.guard(sys_dir, env_ops.new_op_id("update")))
+        lifecycle.enter_context(consumers.writer(sys_dir, env_ops.new_op_id("update")))
         active = env_ops.active_journal(sys_dir)
         if active is not None:
             raise env_ops.JournalError(
                 f"Environment operation {active['op_id']} requires recovery. "
                 f"Run {env_ops.install_command(sys_dir, 'repair --resume')} or "
                 f"{env_ops.install_command(sys_dir, 'repair --rollback')}.")
-    except (env_lock.EnvLockBusy, env_ops.JournalError) as exc:
+    except (env_lock.EnvLockBusy, env_ops.JournalError, OSError, ValueError) as exc:
         return {"status": "failed", "detail": str(exc), "exit_code": 14, **extra_receipt}
+    try:
+        review_repairs(approved=repair_review)
+    except consumers.Refused as exc:
+        return {"status": "failed", "detail": str(exc), "exit_code": 1, **extra_receipt}
+
+    reconcile_error = None
+    deploy_result = {}
+    failed, deferred, untouched = [], [], []
+    refused = None
+
+    def reconcile():
+        nonlocal reconcile_error, deploy_result, failed, deferred, refused, untouched
+        maintenance_ctx = {**ctx, "base_dir": _PORTABLE_ROOT, "sys_dir": sys_dir,
+                           "update_confirmed": True}
+        maintenance = layout_migration.update_layout(maintenance_ctx)
+        if maintenance["status"] == "failed":
+            reconcile_error = maintenance
+            return set()
+
+        print("\nReconciling via provisioner (in-process)...")
+        try:
+            deploy_ctx = dict(ctx)
+            if only_set is not None:
+                deploy_ctx["only"] = only_set
+            else:
+                deploy_ctx["exclude"] = manual_update.TOOLS
+            deploy_result = provisioner.deploy(deploy_ctx)
+            if deploy_result.get("status") == "error":
+                print(f"Provisioner deploy error: {deploy_result.get('detail')}")
+                reconcile_error = {"status": "incomplete", "detail": "applied but deploy failed"}
+                return set()
+        except Exception as e:
+            print(f"Provisioner deploy exception: {e}")
+            reconcile_error = {"status": "incomplete", "detail": "applied but deploy threw exception"}
+            return set()
+
+        failed = deploy_result.get("failed", [])
+        deferred = deploy_result.get("deferred", [])
+        refused = deploy_result.get("refused")
+        untouched = list(deploy_result.get("untouched", ()))
+
+        if self_update_tools:
+            print("\nRunning self-updates for self-managed tools...")
+            for su in self_update_tools:
+                tool_id = su.get("tool")
+                if refused is not None:
+                    untouched.append(tool_id)
+                    continue
+                print(f"  >>> Updating {tool_id} (in-place)...")
+                res = provisioner.self_update_peer(tool_id, sys_dir, approved=su["approval"])
+                st = res.get("status")
+                det = res.get("detail", "")
+                if st == "success":
+                    print(f"  [OK] {tool_id} updated: {det}")
+                    deploy_result.setdefault("installed", []).append(tool_id)
+                elif st == "already_current":
+                    print(f"  [OK] {tool_id} (already_current: {det})")
+                    deploy_result.setdefault("installed", []).append(tool_id)
+                elif st == "in_use_deferred":
+                    print(f"  [!] {tool_id} deferred: {det}", file=sys.stderr)
+                    deferred.append(tool_id)
+                    refused = tool_id
+                else:
+                    print(f"  [!] {tool_id} update warning: {det}")
+
+        return {
+            item["component"] if isinstance(item, dict) else str(item)
+            for item in [*failed, *deferred, *untouched]
+        }
 
     print("\nApplying declarations...")
-    exit_code, apply_result = check_tool_updates.apply_proposal(
-        artifact_dir, yes=True
-    )
+    approval = {"approved_digest": proposal_digest} if proposal_digest else {}
+    exit_code, apply_result = check_tool_updates.apply_proposal(artifact_dir, yes=True, reconcile=reconcile, **approval)
 
     if exit_code in (1, 2):
+        if apply_result.get("refused"):
+            provisioner.print_batch_refusal(apply_result["completed"], apply_result["refused"], apply_result["untouched"])
+            for error in apply_result.get("errors", ()):
+                print(error, file=sys.stderr)
+            return {"status": "failed", "exit_code": 1, "detail": "Declaration review refused the batch",
+                    **{key: apply_result[key] for key in ("completed", "refused", "untouched")},
+                    "apply_result": apply_result, **extra_receipt}
         return {"status": "failed", "detail": "Apply failed or proposal invalid/stale",
                 "apply_result": apply_result, **extra_receipt}
     elif exit_code != 0:
         return {"status": "failed", "detail": f"Unknown exit code {exit_code}",
                 "apply_result": apply_result, **extra_receipt}
 
-    maintenance_ctx = {**ctx, "base_dir": _PORTABLE_ROOT, "sys_dir": sys_dir,
-                       "update_confirmed": True}
-    maintenance = layout_migration.update_layout(maintenance_ctx)
-    if maintenance["status"] == "failed":
-        return {**maintenance, **extra_receipt}
-
-    print("\nReconciling via provisioner (in-process)...")
-    try:
-        deploy_ctx = dict(ctx)
-        deploy_ctx["environment_lock"] = environment_lock
-        if only_set is not None:
-            deploy_ctx["only"] = only_set
-        else:
-            deploy_ctx["exclude"] = manual_update.TOOLS
-        deploy_result = provisioner.deploy(deploy_ctx)
-        if deploy_result.get("status") == "error":
-            print(f"Provisioner deploy error: {deploy_result.get('detail')}")
-            return {"status": "incomplete", "detail": "applied but deploy failed", **extra_receipt}
-    except Exception as e:
-        print(f"Provisioner deploy exception: {e}")
-        return {"status": "incomplete", "detail": "applied but deploy threw exception", **extra_receipt}
-
-    failed = deploy_result.get("failed", [])
-    deferred = deploy_result.get("deferred", [])
-    reverted_components = []
-
-    if self_update_tools:
-        print("\nRunning self-updates for self-managed tools...")
-        for su in self_update_tools:
-            tool_id = su.get("tool")
-            print(f"  >>> Updating {tool_id} (in-place)...")
-            res = provisioner.self_update_peer(tool_id, sys_dir)
-            st = res.get("status")
-            det = res.get("detail", "")
-            if st == "success":
-                print(f"  [OK] {tool_id} updated: {det}")
-                deploy_result.setdefault("installed", []).append(tool_id)
-            elif st == "already_current":
-                print(f"  [OK] {tool_id} (already_current: {det})")
-            elif st == "in_use_deferred":
-                print(f"  [!] {tool_id} deferred: {det}")
-                deferred.append(tool_id)
-            else:
-                print(f"  [!] {tool_id} update warning: {det}")
-    
-    if failed or deferred:
-        # We need to revert the specific components in runtimes.json and tool-catalog.v1.json
-        comp_names = []
-        for item in failed + deferred:
-            c = item.get("component") if isinstance(item, dict) else str(item)
-            if c and c not in comp_names:
-                comp_names.append(c)
-
-        print(f"\nReverting {len(comp_names)} failed/deferred component(s)...")
-        
-        backup_path = apply_result.get("backup_path")
-        catalog_backup_path = apply_result.get("catalog_backup_path")
-        
-        if backup_path and Path(backup_path).exists():
-            try:
-                old_runtimes = json.loads(Path(backup_path).read_text(encoding="utf-8"))
-                live_runtimes_path = _SYS_DIR / "runtimes.json"
-                live_runtimes = json.loads(live_runtimes_path.read_text(encoding="utf-8"))
-                
-                changed = False
-                for comp in comp_names:
-                    for section in ["runtimes", "tools"]:
-                        if section in live_runtimes and section in old_runtimes and comp in live_runtimes[section]:
-                            if comp in old_runtimes[section]:
-                                live_runtimes[section][comp] = old_runtimes[section][comp]
-                            else:
-                                del live_runtimes[section][comp]
-                            changed = True
-                            if comp not in reverted_components:
-                                reverted_components.append(comp)
-                            
-                if changed:
-                    check_tool_updates._atomic_write_json(live_runtimes_path, live_runtimes)
-            except Exception as e:
-                print(f"Failed to revert runtimes.json: {e}")
-
-        if catalog_backup_path and Path(catalog_backup_path).exists():
-            try:
-                old_catalog = json.loads(Path(catalog_backup_path).read_text(encoding="utf-8"))
-                live_catalog_path = _SYS_DIR / provisioner.TOOL_CATALOG_FILENAME
-                live_catalog = json.loads(live_catalog_path.read_text(encoding="utf-8"))
-                
-                changed = False
-                for comp in comp_names:
-                    if "tools" in live_catalog and "tools" in old_catalog:
-                        # Find index in live
-                        for i, tool in enumerate(live_catalog["tools"]):
-                            if tool.get("tool_id") == comp:
-                                # Find in old
-                                old_tool = next((t for t in old_catalog["tools"] if t.get("tool_id") == comp), None)
-                                if old_tool:
-                                    live_catalog["tools"][i] = old_tool
-                                else:
-                                    del live_catalog["tools"][i]
-                                changed = True
-                                if comp not in reverted_components:
-                                    reverted_components.append(comp)
-                                break
-                                
-                if changed:
-                    check_tool_updates._atomic_write_json(live_catalog_path, live_catalog)
-            except Exception as e:
-                print(f"Failed to revert tool-catalog.v1.json: {e}")
+    if reconcile_error is not None:
+        return {**reconcile_error, **extra_receipt}
 
     receipt = {
         "artifact_dir": artifact_dir,
         "planned_changes": apply_result.get("planned_changes", []),
         "applied": deploy_result.get("installed", []),
-        "reverted": reverted_components,
+        "reverted": apply_result.get("reverted", []),
         "deferred": deferred,
         "errors": failed,
         **extra_receipt,
@@ -986,6 +966,13 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
     if pack_results:
         receipt["managed_pack_results"] = pack_results
     receipt_path = _write_update_receipt(sys_dir, receipt)
+
+    if refused is not None:
+        if self_update_tools:
+            provisioner.print_batch_refusal(receipt["applied"], refused, untouched)
+        return {"status": "failed", "exit_code": 1, "detail": f"Update refused {refused}",
+                "completed": receipt["applied"], "refused": refused, "untouched": untouched,
+                "apply_result": apply_result, **extra_receipt}
 
     # Core update handoff would go here (Section 8.4)
     if core_update:

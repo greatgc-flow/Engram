@@ -231,7 +231,13 @@ def require_file(path):
 
 def catalogue_tools(root, emit, lookup):
     for filename in ("runtimes.json", provisioner.TOOL_CATALOG_FILENAME):
-        shipped = metadata_json(root / "defaults" / filename)
+        try:
+            shipped = metadata_json(root / "defaults" / filename)
+        except FileNotFoundError:
+            try:
+                shipped = metadata_json(root / filename)
+            except FileNotFoundError:
+                continue
         try:
             live = metadata_json(root / filename)
         except FileNotFoundError:
@@ -241,17 +247,17 @@ def catalogue_tools(root, emit, lookup):
             live = shipped
         if filename == "runtimes.json":
             for section, kind in (("runtimes", "runtime"), ("tools", "tool")):
-                table = live.get(section)
+                table = live.get(section, {} if section not in shipped else None)
                 if not isinstance(table, dict):
                     emit(Copy("catalogue", "shared", section, "inspection", reason="malformed"))
-                    table = shipped[section]
-                for key, public in shipped[section].items():
+                    table = shipped.get(section, {})
+                for key, public in shipped.get(section, {}).items():
                     provisioned_copy(root, key, kind, table.get(key, public), public, emit, lookup)
         else:
             entries = live.get("tools")
             by_id = {row.get("tool_id"): row for row in entries if isinstance(row, dict)
                      and isinstance(row.get("tool_id"), str)} if isinstance(entries, list) else {}
-            for public in shipped["tools"]:
+            for public in shipped.get("tools", ()):
                 key = public["tool_id"]
                 provisioned_copy(root, key, "peer", by_id.get(key, public), public, emit, lookup)
             invalid = (len(entries) - len(by_id)) if isinstance(entries, list) else 1
@@ -275,7 +281,7 @@ def provisioned_copy(root, key, kind, config, public, emit, lookup):
         emit(Copy("npm", "npm", installed_as, "npm package", reason="not installed",
                   aliases=(key, *aliases), lookup=("npm", package, None) if package == installed_as else None))
         return
-    public_source = public["source"] if kind == "peer" else public
+    public_source = public.get("source", {}) if kind == "peer" else public
     copy = Copy("provisioner", "shared", key, "catalogue", state="receipt", aliases=aliases,
                 lookup=lookup(public_source))
     present = False

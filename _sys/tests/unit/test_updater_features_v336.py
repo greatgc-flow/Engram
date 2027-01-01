@@ -225,9 +225,10 @@ def test_self_update_peer_deferred_when_in_use(tmp_path, monkeypatch):
         ]
     }
     (sys_dir / "tools" / "agy").mkdir(parents=True)
+    (sys_dir / "tools" / "agy" / "agy.exe").touch()
     (sys_dir / "tool-catalog.v1.json").write_text(json.dumps(catalog_data), encoding="utf-8")
 
-    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda sys_dir, tool: True)
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda sys_dir, tool, **kw: True)
 
     res = provisioner.self_update_peer("agy", sys_dir=sys_dir)
     assert res["status"] == "in_use_deferred"

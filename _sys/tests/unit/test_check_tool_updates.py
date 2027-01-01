@@ -1,6 +1,7 @@
 # _sys/tests/unit/test_check_tool_updates.py
 from __future__ import annotations
 
+import hashlib
 import json
 import pytest
 import sys
@@ -50,6 +51,72 @@ def _write_runtimes(path: Path) -> dict:
     }
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return data
+
+
+@pytest.mark.parametrize("policy", [{"tell_first": True}, {"pin": "1.0.0"}, {"hold": "rehearsal"}])
+def test_review_proposal_binds_consumer_observations(monkeypatch, tmp_path, policy):
+    path = tmp_path / "runtimes.json"
+    original = _write_runtimes(path)
+    proposed = json.loads(json.dumps(original))
+    proposed["tools"]["ripgrep"]["version"] = "1.1.0"
+    payload = {"base_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "updates_discovered": [
+        {"tool": "ripgrep", "current_version": "1.0.0", "latest_version": "1.1.0"}]}
+    monkeypatch.setattr(ctu, "RUNTIMES_PATH", path)
+    monkeypatch.setattr(ctu, "CATALOG_PATH", tmp_path / "tool-catalog.v1.json")
+    monkeypatch.setattr(ctu, "ARCHIVE_ROOT", tmp_path / "archive")
+    consumer = tmp_path / "data/state/tool-consumers.json"
+    consumer.parent.mkdir(parents=True)
+    consumer.write_text(json.dumps({"Example": {"ripgrep@shared": policy}}))
+    artifact = ctu.write_proposal_artifacts(payload, original, proposed, {}, {})
+    consumer.write_text('{"Other":{"ripgrep@shared":{"tell_first":true}}}')
+    code, result = ctu.apply_proposal(artifact, yes=True)
+    assert code != 0 and "consumer declarations changed" in result["errors"][0]
+    assert json.loads(path.read_text()) == original
+    assert payload["writer_review"]["consumers"] == [
+        ["provisioner:ripgrep@shared", "Example", policy]]
+    fresh = ctu.write_proposal_artifacts(payload.copy(), original, proposed, {}, {})
+    assert ctu.apply_proposal(fresh, yes=True, approved_digest=payload["proposal_digest"])[0] != 0
+    assert json.loads(path.read_text()) == original
+    record = fresh / "proposal.json"
+    wire = json.loads(record.read_text(encoding="utf-8"))
+    del wire["writer_review"], wire["proposal_digest"]
+    record.write_text(json.dumps(wire), encoding="utf-8")
+    code, result = ctu.apply_proposal(fresh, yes=True)
+    assert code != 0 and "no declaration approval" in result["errors"][0]
+    assert json.loads(path.read_text()) == original
+
+
+def test_approved_base_cannot_be_replaced_at_lock_entry(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+
+    from core import consumers
+
+    path = tmp_path / "runtimes.json"
+    original = _write_runtimes(path)
+    proposed = json.loads(json.dumps(original))
+    proposed["tools"]["ripgrep"]["version"] = "1.1.0"
+    monkeypatch.setattr(ctu, "RUNTIMES_PATH", path)
+    monkeypatch.setattr(ctu, "CATALOG_PATH", tmp_path / "tool-catalog.v1.json")
+    monkeypatch.setattr(ctu, "ARCHIVE_ROOT", tmp_path / "archive")
+    payload = {"base_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "updates_discovered": []}
+    artifact = ctu.write_proposal_artifacts(payload, original, proposed, {}, {})
+    live_edit = dict(original, _comment="edited after preview")
+    writer = consumers.writer
+
+    @contextmanager
+    def edit_at_lock(*args):
+        path.write_text(json.dumps(live_edit))
+        record = artifact / "proposal.json"
+        edited = json.loads(record.read_text())
+        edited["base_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        record.write_text(json.dumps(edited))
+        with writer(*args):
+            yield
+
+    monkeypatch.setattr(consumers, "writer", edit_at_lock)
+    code, result = ctu.apply_proposal(artifact, yes=True, approved_digest=payload["proposal_digest"])
+    assert code != 0 and "stale" in result["errors"][0].lower()
+    assert json.loads(path.read_text()) == live_edit
 
 
 def test_propose_diff_never_touches_real_runtimes_and_writes_artifacts(monkeypatch, tmp_path):
@@ -117,7 +184,7 @@ def test_propose_diff_never_touches_real_runtimes_and_writes_artifacts(monkeypat
     assert (artifact_dir / "runtimes.diff").exists()
 
     proposal = json.loads((artifact_dir / "proposal.json").read_text(encoding="utf-8"))
-    assert proposal["base_sha256"] == ctu._sha256_file(runtimes_path)
+    assert proposal["base_sha256"] == hashlib.sha256(runtimes_path.read_bytes()).hexdigest()
 
     proposed = json.loads((artifact_dir / "runtimes.proposed.json").read_text(encoding="utf-8"))
     assert proposed["tools"]["ripgrep"]["version"] == "1.1.0"
@@ -183,7 +250,8 @@ def test_apply_rejects_path_traversal_and_does_not_touch_runtimes(monkeypatch, t
     assert runtimes_path.read_text(encoding="utf-8") == original_text
 
 
-def test_apply_rejects_stale_proposal_and_does_not_touch_runtimes(monkeypatch, tmp_path):
+@pytest.mark.parametrize("pinned", [False, True])
+def test_apply_rejects_stale_or_pinned_proposal(monkeypatch, tmp_path, pinned):
     runtimes_path = tmp_path / "runtimes.json"
     _write_runtimes(runtimes_path)
 
@@ -207,17 +275,22 @@ def test_apply_rejects_stale_proposal_and_does_not_touch_runtimes(monkeypatch, t
     payload = ctu.run(propose_diff=True)
     artifact_dir = Path(payload["artifact_dir"])
 
-    data = json.loads(runtimes_path.read_text(encoding="utf-8"))
-    data["tools"]["ripgrep"]["version"] = "9.9.9"
-    stale_text = json.dumps(data, ensure_ascii=False, indent=2)
-    runtimes_path.write_text(stale_text, encoding="utf-8")
+    if pinned:
+        consumer = tmp_path / "data/state/tool-consumers.json"
+        consumer.parent.mkdir(parents=True)
+        consumer.write_text('{"Example":{"ripgrep@shared":{"hold":"release rehearsal"}}}', encoding="utf-8")
+    else:
+        data = json.loads(runtimes_path.read_text(encoding="utf-8"))
+        data["tools"]["ripgrep"]["version"] = "9.9.9"
+        runtimes_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    expected = runtimes_path.read_bytes()
 
     code, apply_payload = ctu.apply_proposal(artifact_dir, yes=True)
 
-    assert code == 2
+    assert code == (ctu.EXIT_ERROR if pinned else ctu.EXIT_INVALID_PROPOSAL)
     assert apply_payload["applied"] is False
-    assert "stale proposal" in apply_payload["errors"][0]
-    assert runtimes_path.read_text(encoding="utf-8") == stale_text
+    assert ("Example hold" if pinned else "stale proposal") in apply_payload["errors"][0]
+    assert runtimes_path.read_bytes() == expected
 
 
 def test_apply_without_yes_reports_planned_change_and_does_not_touch_runtimes(monkeypatch, tmp_path):
@@ -252,7 +325,10 @@ def test_apply_without_yes_reports_planned_change_and_does_not_touch_runtimes(mo
     assert runtimes_path.read_text(encoding="utf-8") == original_text
 
 
-def test_apply_yes_writes_backup_and_replaces_runtimes_with_proposed(monkeypatch, tmp_path):
+@pytest.mark.parametrize("refused", [False, True])
+def test_apply_yes_writes_backup_and_replaces_runtimes_with_proposed(monkeypatch, tmp_path, refused):
+    from core import consumers
+
     runtimes_path = tmp_path / "runtimes.json"
     original = _write_runtimes(runtimes_path)
 
@@ -279,7 +355,34 @@ def test_apply_yes_writes_backup_and_replaces_runtimes_with_proposed(monkeypatch
     artifact_dir = Path(payload["artifact_dir"])
     proposed = json.loads((artifact_dir / "runtimes.proposed.json").read_text(encoding="utf-8"))
 
-    code, apply_payload = ctu.apply_proposal(artifact_dir, yes=True)
+    kwargs = {}
+    if refused:
+        live_writes = []
+        original_write = ctu._atomic_write_json
+        guarded = consumers.guarded
+        within_gate = False
+
+        def watch_gate(*args, **kwargs):
+            nonlocal within_gate
+            within_gate = True
+            try:
+                return guarded(*args, **kwargs)
+            finally:
+                within_gate = False
+
+        def watch_write(path, value):
+            if path == runtimes_path:
+                live_writes.append(within_gate)
+            original_write(path, value)
+
+        def reconcile():
+            assert ctu._read_json(runtimes_path) == proposed
+            return {"ripgrep"}
+
+        monkeypatch.setattr(consumers, "guarded", watch_gate)
+        monkeypatch.setattr(ctu, "_atomic_write_json", watch_write)
+        kwargs["reconcile"] = reconcile
+    code, apply_payload = ctu.apply_proposal(artifact_dir, yes=True, **kwargs)
 
     assert code == 0
     assert apply_payload["applied"] is True
@@ -287,7 +390,10 @@ def test_apply_yes_writes_backup_and_replaces_runtimes_with_proposed(monkeypatch
     backup = json.loads((artifact_dir / "runtimes.json.bak").read_text(encoding="utf-8"))
     assert backup == original
     current = json.loads(runtimes_path.read_text(encoding="utf-8"))
-    assert current == proposed
+    assert current == (original if refused else proposed)
+    if refused:
+        assert live_writes == [True, True]
+        assert apply_payload["reverted"] == ["ripgrep"]
 
 
 def test_apply_install_success_runs_bootstrap_bat_skip_update(monkeypatch, tmp_path):
@@ -562,6 +668,48 @@ def test_main_forwards_refresh_flag(monkeypatch):
 
 
 
+
+
+def test_declaration_update_requires_visibility_of_the_configured_binary(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import psutil
+    from core import consumers
+
+    binary = tmp_path / "tools/ripgrep/rg.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"test")
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [
+        SimpleNamespace(info={"name": "rg.exe", "exe": None})
+    ])
+    old = {"tools": {"ripgrep": {"version": "1", "bin": "rg.exe"}}}
+    new = {"tools": {"ripgrep": {"version": "2", "bin": "rg.exe"}}}
+    with pytest.raises(consumers.InUse, match="ripgrep"):
+        consumers.guarded(tmp_path, lambda: ctu._declaration_copies(tmp_path, old, new, {}, {}))
+
+
+def test_declaration_update_probes_shared_npm_prefix_once(tmp_path, monkeypatch):
+    prefix = ctu.provisioner.npm_global_dir(tmp_path)
+    prefix.mkdir(parents=True)
+    (prefix / "example.cmd").touch()
+    native = tmp_path / "tools" / "ripgrep"
+    native.mkdir(parents=True)
+    (native / "rg.exe").touch()
+    monkeypatch.setattr(ctu.provisioner, "_npm_write_set", lambda *args, **kwargs: {})
+    monkeypatch.setattr(ctu.provisioner, "_load_tool_catalog", lambda root: {})
+    old = {"tools": {"ripgrep": {"version": "1", "bin": "rg.exe"}}}
+    new = {"tools": {"ripgrep": {"version": "2", "bin": "rg.exe"}}}
+    peer = {"tool_id": "example", "version": "1",
+            "install": {"mechanism": "npm_peer", "bin": "example.cmd"},
+            "source": {"discovery_id": "example"}}
+    replacement = {**peer, "version": "2", "install": {**peer["install"], "bin": "new-example.cmd"}}
+
+    _, groups = ctu._declaration_copies(tmp_path, old, new, {"tools": [peer]}, {"tools": [replacement]})
+
+    assert len(groups) == 2
+    npm_keys, _, npm_names = next(group for group in groups if group[1] == (prefix,))
+    assert npm_keys == ("npm:example@npm",)
+    assert {"example.exe", "new-example.exe"} <= set(npm_names)
 
 
 @pytest.mark.parametrize("digest", ["b" * 64, None])

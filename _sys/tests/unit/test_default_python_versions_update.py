@@ -210,9 +210,10 @@ def test_failed_series_keeps_other_applies_and_receipt(update_root, extra_series
             raise ProviderError("Fixture stage failed.")
         fake_stage(root, destination, artifact, source, offline)
 
-    def apply_tools(artifact_dir, *, yes):
+    def apply_tools(artifact_dir, *, yes, reconcile):
         assert yes and env_lock.inspect(update_root)["state"] == "held"
         order.append("tools")
+        reconcile()
         return 0, {"planned_changes": ["jq"]}
 
     plan_tool_update(update_root, monkeypatch, apply_tools)

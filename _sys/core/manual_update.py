@@ -5,7 +5,8 @@ import re
 from urllib.request import urlopen
 
 from checks.check_tool_updates import _atomic_write_json as write
-from core import env_lock, env_ops, provisioner
+from core import apps_plan, consumers, env_lock, env_ops, provisioner
+from core.registrar import _atomic_write_bytes
 
 PACKAGES = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex"}
 TOOLS = ("exiftool", *PACKAGES, "agy")
@@ -68,46 +69,213 @@ def pin(row, name, target):
         row.pop("update", None)
 
 
-def apply(root, name, before, target, undo, history):
-    filename = "runtimes.json" if name == "exiftool" else provisioner.TOOL_CATALOG_FILENAME
-    path = root / filename
-    data = json.loads(provisioner.resolve_declared_config(root, filename).read_text(encoding="utf-8"))
-    row = entry(data, name)
-    old = deepcopy(row)
-    pin(old, name, before)
+def _candidate(root, name, row, before, target, undo, history):
     if undo:
         saved = json.loads(history.read_text(encoding="utf-8"))
         if saved["after"] != before or saved["previous"]["version"] != target:
             raise ValueError("Rollback record no longer matches")
         candidate = saved["previous"]
-    elif name not in PACKAGES:
-        candidate = entry(json.loads((root / "defaults" / filename).read_text(encoding="utf-8")), name)
-    else:
+    elif name in PACKAGES:
         candidate = deepcopy(row)
+    else:
+        filename = "runtimes.json" if name == "exiftool" else provisioner.TOOL_CATALOG_FILENAME
+        candidate = entry(json.loads((root / "defaults" / filename).read_text(encoding="utf-8")), name)
     pin(candidate, name, target)
-    ensure = provisioner.ensure_tool if name == "exiftool" else provisioner.ensure_peer_cli
-    history.parent.mkdir(parents=True, exist_ok=True)
-    previous_record = history.read_bytes() if history.exists() else None
-    write(history, {"after": target, "previous": old})
-    row.clear()
-    row.update(candidate)
+    return candidate
+
+
+def _read_declaration(root, filename):
     try:
-        write(path, data)
-        result = ensure(name, sys_dir=root, isolated=True)
-        if result["status"] not in ("success", "already_current") or installed(root, name) != target:
-            raise ValueError(f"{name} installation could not be verified")
-    except Exception:
+        original = (root / filename).read_bytes()
+    except FileNotFoundError:
+        original = None
+    return original, json.loads(original if original is not None else (root / "defaults" / filename).read_bytes())
+
+
+def _restore_file(path, original):
+    if original is None:
+        path.unlink(missing_ok=True)
+    else:
+        _atomic_write_bytes(path, original)
+
+
+def apply(root, name, before, target, undo, history, *, approved=None, preview=False):
+    filename = "runtimes.json" if name == "exiftool" else provisioner.TOOL_CATALOG_FILENAME
+    path = root / filename
+    original, data = _read_declaration(root, filename)
+    row = entry(data, name)
+    candidate = _candidate(root, name, row, before, target, undo, history)
+    package = PACKAGES.get(name)
+    key = f"npm:{package}@npm" if package else f"provisioner:{name}@shared"
+    location = lambda: _copies(root, key, name, "peer" if package else "tool", candidate, before, target)
+    if preview:
+        review, _ = consumers.guarded(root, location, observe_only=True)
+        return review
+    old = deepcopy(row)
+    pin(old, name, before)
+    ensure = provisioner.ensure_tool if name == "exiftool" else provisioner.ensure_peer_cli
+    previous_record = history.read_bytes() if history.exists() else None
+
+    def publish():
+        history.parent.mkdir(parents=True, exist_ok=True)
+        write(history, {"after": target, "previous": old})
         row.clear()
-        row.update(old)
+        row.update(candidate)
         write(path, data)
+        return ensure(name, sys_dir=root, isolated=True)
+
+    def verify(result):
+        if result["status"] not in {"success", "already_current"} or installed(root, name) != target:
+            raise ValueError(result.get("detail") or f"{name} installation could not be verified")
+        return result
+
+    def restore():
+        _restore_file(path, original)
         if installed(root, name) == before:
-            if previous_record is None:
-                history.unlink(missing_ok=True)
-            else:
-                history.write_bytes(previous_record)
-        print("Previous pin restored. Verify the actual binary before retrying.")
-        raise
+            _restore_file(history, previous_record)
+        consumers.notice("Previous pin restored.")
+
+    request = {"exact": {key: target}, "operation": "rollback" if undo else "update"}
+    consumers.guarded(root, location, publish, approved=approved, verify=verify, restore=restore,
+                      retry=lambda copy, overrides, _: _scoped_retry(request, copy, overrides))
     print(f"{name} {before} -> {target} verified")
+
+
+def _copies(root, key, name, adapter, config, before, after):
+    targets = {key: (before, after)}
+    folder, names = provisioner.declaration_location(root, adapter, name, config)
+    direct = ((key,), (folder,), names)
+    package = key.split(":", 1)[1].rsplit("@", 1)[0] if key.startswith("npm:") else None
+    if not package and name != "nodejs":
+        return targets, [direct]
+    targets.update(provisioner._npm_write_set(root, exclude=package, include_bundled=name == "nodejs"))
+    groups = provisioner._npm_groups(root, targets, key, names)
+    return targets, groups if package and groups else [*groups, direct]
+
+
+def _scoped_retry(request, key, overrides, flags=(), output=None):
+    if key not in request["exact"]:
+        return None
+    allowed = [arg for copy in sorted(set(request.get("allow_in_use", ())) | set(overrides))
+               for arg in ("--allow-in-use", copy)]
+    return apps_plan.retry_command(request["operation"],
+                                   ["--add", f"{key}={request['exact'][key]}", *flags, *allowed],
+                                   output=output)
+
+
+def scoped_plan(root, request, *, report=None, retry_flags=(), retry_output=None):
+    from core import apps_check, apps_store
+    from checks import check_tool_updates
+
+    if report is None:
+        report = apps_check.inspect(root, offline=True)
+    if report["changes_blocked"]:
+        raise ValueError("Finish environment recovery first")
+    exact = request.get("exact", {})
+    if (request["operation"] not in {"update", "rollback"} or len(exact) != 1
+            or request["requested"] or request["features"] or request["choices"]):
+        raise ValueError("Choose one exact provisioner copy")
+    scope, requested = next(iter(exact.items()))
+    matches = apps_check.resolve_consumer_targets(report["rows"], (scope,))[scope]
+    if len(matches) != 1 or matches[0]["owner"] not in {"npm", "provisioner"}:
+        raise ValueError(f"No verified provisioner copy for {scope}")
+    row = matches[0]
+    key, before = row["key"], row["installed"]
+    request = request | {"exact": {key: requested}}
+    peers = provisioner._load_tool_catalog(root)
+    npm = row["owner"] == "npm"
+    name = next((entry["tool_id"] for entry in peers.get("tools", ())
+                 if npm and provisioner.npm_peer_package(entry) == row["id"]), row["id"])
+    peer = provisioner._resolve_tool_from_catalog(peers, name)
+    declared = json.loads(provisioner.resolve_declared_config(root, "runtimes.json").read_text(encoding="utf-8"))
+    section = "tools" if name in declared.get("tools", {}) else "runtimes"
+    adapter = "peer" if peer else "tool" if section == "tools" else "runtime"
+    config = peer or declared.get(section, {}).get(name)
+    if not config or name == "python" or (npm and not peer):
+        raise ValueError(f"No exact installer for {scope}")
+    undo = request["operation"] == "rollback"
+    manual = name in TOOLS
+    if request["offline"]:
+        raise ValueError("This exact install requires its release source")
+    if manual:
+        history = root / "data" / "state" / f"manual-{name}.json"
+        candidate = _candidate(root, name, config, before, version(name, requested), undo, history)
+    elif undo:
+        raise ValueError(f"No approved rollback adapter for {scope}")
+    else:
+        candidate = config
+        if config.get("version") != requested:
+            _, _, proposed, _, proposed_catalog = check_tool_updates.discover_updates(only=[name], root=root)
+            candidate = (provisioner._resolve_tool_from_catalog(proposed_catalog, name) if peer else
+                         proposed.get(section, {}).get(name))
+        if not candidate or candidate.get("version") != requested:
+            raise ValueError(f"No verified online install recipe for {scope}={requested}")
+    review, allowed = consumers.guarded(
+        root, lambda: _copies(root, key, name, adapter, candidate, before, requested),
+        exact={key: requested}, overrides=request.get("allow_in_use", ()),
+        retry=lambda copy, overrides, _: _scoped_retry(request, copy, overrides, retry_flags, retry_output),
+    )
+    if allowed:
+        request = request | {"allow_in_use": allowed}
+    return {"kind": "scoped-provisioner", "status": "READY", "intent": request, "root": apps_store._root_id(root),
+            "key": key, "name": name, "adapter": adapter, "manual": manual, "before": before, "after": requested,
+            "writer_review": review,
+            "recipe": apps_plan.digest(config), "candidate": candidate,
+            "source": (f"npm install -g {row['id']}@{requested}" if npm else
+                       candidate.get("url") or candidate.get("source", {}).get("url"))}
+
+
+def apply_scoped_plan(root, body, digest):
+    with consumers.writer(root, env_ops.new_op_id("scoped-provisioner")):
+        if env_ops.journal_blocks(root):
+            raise ValueError("Finish environment recovery first")
+        fresh = scoped_plan(root, body["intent"])
+        if apps_plan.digest(fresh) != digest:
+            raise ValueError("Stale plan. Review again.")
+        name, key, before, after = (fresh[field] for field in ("name", "key", "before", "after"))
+        with consumers.approval(root, {key: after}, body["intent"].get("allow_in_use", ()),
+                                fresh["writer_review"]):
+            if fresh["manual"]:
+                if installed(root, name) != before:
+                    raise ValueError("Installed version changed during selection")
+                apply(root, name, before, after, body["intent"]["operation"] == "rollback",
+                      root / "data" / "state" / f"manual-{name}.json")
+                return {"status": "success"}
+            ensure = {"peer": provisioner.ensure_peer_cli, "tool": provisioner.ensure_tool,
+                      "runtime": provisioner.ensure_runtime}[fresh["adapter"]]
+            result = _apply_declared(root, fresh, ensure)
+            if result["status"] not in ("success", "already_current"):
+                raise ValueError(result["detail"])
+            return result
+
+
+def _apply_declared(root, plan, ensure):
+    adapter, name, candidate = (plan[field] for field in ("adapter", "name", "candidate"))
+    filename = provisioner.TOOL_CATALOG_FILENAME if adapter == "peer" else "runtimes.json"
+    path = root / filename
+    original, data = _read_declaration(root, filename)
+    row = entry(data, name) if adapter == "peer" else data[adapter + "s"][name]
+    if row == candidate:
+        return ensure(name, sys_dir=root, force=True, isolated=True)
+    def publish():
+        row.clear()
+        row.update(candidate)
+        write(path, data)
+        return ensure(name, sys_dir=root, isolated=True)
+
+    def verify(result):
+        if result["status"] not in {"success", "already_current"}:
+            raise ValueError(result["detail"])
+        return result
+
+    def restore():
+        _restore_file(path, original)
+
+    return consumers.guarded(
+        root, lambda: _copies(root, plan["key"], name, adapter, candidate, plan["before"], plan["after"]),
+        publish, verify=verify, restore=restore,
+        retry=lambda key, overrides, _: _scoped_retry(plan["intent"], key, overrides),
+    )
 
 
 def _sync_observation(root, name, args):
@@ -176,14 +344,16 @@ def run(root, args, only):
                 "Choose one tool (" + ", ".join(plans) + ") or Enter to cancel: ").strip()
             if name:
                 before, target, history = plans[name]
+                review = apply(root, name, before, target, undo, history, preview=True)
+                consumers.print_review(review)
                 if not args.yes and input(f"Install {name} {before} -> {target}? [y/N] ").strip().lower() != "y":
                     return {"status": "success", "detail": "Cancelled"}
-                with env_lock.guard(root, env_ops.new_op_id("update")):
-                    if env_ops.journal_blocks(root) or provisioner._is_component_in_use(root, name):
+                with consumers.writer(root, env_ops.new_op_id("update")):
+                    if env_ops.journal_blocks(root):
                         raise ValueError("Environment recovery pending or tool in use")
                     if installed(root, name) != before:
                         raise ValueError("Installed version changed during selection")
-                    apply(root, name, before, target, undo, history)
+                    apply(root, name, before, target, undo, history, approved=review)
         return {"status": "failed" if failed else "success", "detail": "Manual check completed"}
     except (OSError, ValueError, KeyError, EOFError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
         return {"status": "failed", "detail": str(exc)}

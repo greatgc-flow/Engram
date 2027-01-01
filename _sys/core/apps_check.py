@@ -185,7 +185,7 @@ def failure(source: str, reason: str) -> Copy:
 
 def resolve_consumer_targets(rows, targets):
     """Index verified copies and mark duplicate canonical keys."""
-    matches = defaultdict(list)
+    matches: defaultdict[str, list[dict]] = defaultdict(list)
     for row in rows:
         if row["reason"] is None and row["installed"] is not None:
             scope = row["scope"]

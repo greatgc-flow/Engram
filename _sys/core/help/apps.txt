@@ -15,6 +15,8 @@ Usage: engram apps [--update]
        engram apps plan --update --add jq --from DIR
        engram apps plan --feature NAME [--choose GROUP=ID]
        engram apps plan --add ID [--update | --rollback | --remove]
+       engram apps plan --add ID@scope=VERSION (--update | --rollback)
+                        [--allow-in-use ID@scope] [--write-plan FILE]
        engram apps apply --plan FILE --approve DIGEST
        engram apps check [--offline] [--all] [--json]
        engram apps check --add ID [--from FILE [--lock FILE]] [--offline]
@@ -65,9 +67,14 @@ Description:
   Use the OWNER:ID@SCOPE key shown in the table or the full key from --json.
   For example, main:python@main selects the interpreter and
   pip-package:main:python@main selects the pip package. The shorthand
-  ID@SCOPE or ALIAS@SCOPE works when unique, such as codex@npm. Unmatched or
-  ambiguous declarations confer no protection. Pin records an exact version,
-  tell_first requests notice, and hold explains why to defer a change.
+  ID@SCOPE or ALIAS@SCOPE works when unique, such as codex@npm.
+  A pin or hold requires the scoped ID and exact version in the plan.
+  Tell-first declarations request notice before applying.
+  A running copy or incomplete process visibility blocks writes. To proceed,
+  make a fresh plan naming each in-use override. Use the full key when a
+  short name matches multiple copies. Approval covers the resolved keys.
+  npm writes honor these checks. Recovery from a partial npm write is
+  deferred to the staged npm root exchange.
   Check with --add or --feature still previews the selected apps or features.
   For a saved profile, --choose GROUP prompts for a replacement in a TTY.
   Cache verifies original files for offline plans. Run starts a managed EXE
@@ -83,6 +90,8 @@ Description:
 
 Options:
   --add ID           App, pk.profile/category or @group (repeat, default none).
+  --add ID@scope=VERSION  Exact update or rollback target (default none).
+  --allow-in-use ID@scope  Record an override in the plan (default none).
   --feature NAME     Feature requirements (repeat, default none).
   --choose GROUP[=ID]  Bind a provider (default prompt or pending).
   --category NAME    Filter list (default all).

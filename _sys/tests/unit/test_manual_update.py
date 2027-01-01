@@ -20,7 +20,7 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.delenv("ENGRAM_PEER_PROBE", raising=False)
     state = {"codex": "0.179.0"}
     monkeypatch.setattr(manual, "installed", lambda root, name: state.get(name))
-    monkeypatch.setattr(manual.provisioner, "_is_component_in_use", lambda *a: False)
+    monkeypatch.setattr(manual.provisioner, "_is_component_in_use", lambda *a, **kw: False)
     def ensure(name, **kwargs):
         state[name] = manual.entry(manual.provisioner._load_tool_catalog(root), name)["version"]
         return {"status": "success"}
@@ -32,6 +32,18 @@ def run(*args):
     return updater.run({"args": list(args)})["status"]
 
 
+@pytest.mark.parametrize("exists", [False, True])
+def test_review_refused_manual_update_restores_catalogue_bytes(sandbox, monkeypatch, exists):
+    root, _ = sandbox
+    path = root / "tool-catalog.v1.json"
+    original = (root / "defaults" / path.name).read_bytes() + b" \r\n"
+    if exists:
+        path.write_bytes(original)
+    monkeypatch.setattr(manual.provisioner, "ensure_peer_cli", lambda *a, **k: {"status": "in_use_deferred"})
+    assert run("--only", "codex", "--manual", "-y") == "failed"
+    assert (path.read_bytes() if path.exists() else None) == (original if exists else None)
+
+
 def test_read_only_and_decline(sandbox, monkeypatch, capsys):
     root, state = sandbox
     assert run("--manual", "--check") == "success"
@@ -40,6 +52,26 @@ def test_read_only_and_decline(sandbox, monkeypatch, capsys):
     assert run("--manual", "--only", "codex") == "success"
     assert not (root / "tool-catalog.v1.json").exists()
     assert state["codex"] == "0.179.0"
+
+
+def test_legacy_manual_confirmation_shows_and_rechecks_consumer(sandbox, monkeypatch, capsys):
+    root, state = sandbox
+    path = root / "data/state/tool-consumers.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"Original":{"codex@npm":{"tell_first":true}}}')
+    preview = []
+
+    def confirm(prompt):
+        preview.append(capsys.readouterr().out)
+        path.write_text('{"Later":{"codex@npm":{"tell_first":true}}}')
+        return "y"
+
+    monkeypatch.setattr("builtins.input", confirm)
+    result = updater.run({"args": ["--manual", "--only", "codex"]})
+    assert result["status"] == "failed"
+    assert "Original" in preview[0] and "tell_first" in preview[0]
+    assert state["codex"] == "0.179.0"
+    assert not (root / "tool-catalog.v1.json").exists()
 
 
 @pytest.mark.parametrize("args", [("--manual",), ("--only", "codex", "--manual"),
@@ -61,10 +93,27 @@ def test_bad_scope_version_and_busy_peer(sandbox, monkeypatch):
     assert run("--manual", "--only", "python") == "failed"
     assert run("--only", "codex", "--to", "latest") == "failed"
     assert run("--rollback") == "failed"
-    monkeypatch.setattr(manual.provisioner, "_is_component_in_use", lambda *a: True)
+    monkeypatch.setattr(manual.provisioner, "_is_component_in_use", lambda *a, **kw: True)
     monkeypatch.setattr("builtins.input", lambda _: "y")
     assert run("--manual", "--only", "codex") == "failed"
     assert not (root / "tool-catalog.v1.json").exists()
+
+
+def test_scoped_npm_plan_updates_the_same_copy_when_approved(sandbox, capsys):
+    from core import apps_cli, apps_store, provisioner
+
+    root, state = sandbox
+    package = provisioner.npm_global_dir(root) / "node_modules/@openai/codex/package.json"
+    package.parent.mkdir(parents=True)
+    package.write_text('{"name":"@openai/codex","version":"0.179.0"}', encoding="utf-8")
+    consumers = root / "data/state/tool-consumers.json"
+    consumers.parent.mkdir(parents=True)
+    consumers.write_text('{"Example":{"codex@npm":{"pin":"0.179.0"}}}', encoding="utf-8")
+    assert apps_cli._main(root, ["plan", "--update", "--add", "codex@npm=0.180.0", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["body"]["key"] == "npm:@openai/codex@npm"
+    assert apps_store.apply(root, plan, plan["digest"])["status"] == "success"
+    assert state["codex"] == "0.180.0"
 
 
 @pytest.mark.parametrize("name,previous,target", [
@@ -96,7 +145,8 @@ def test_failed_install_restores_previous_pin(sandbox, monkeypatch):
     monkeypatch.setattr(manual.provisioner, "ensure_peer_cli", lambda *a, **k: {"status": "error"})
     monkeypatch.setattr("builtins.input", lambda _: "y")
     assert run("--only", "codex", "--manual") == "failed"
-    assert manual.entry(manual.provisioner._load_tool_catalog(root), "codex")["version"] == state["codex"]
+    assert not (root / "tool-catalog.v1.json").exists()
+    assert state["codex"] == "0.179.0"
 
 
 @pytest.mark.parametrize("verb,args", [
@@ -149,7 +199,7 @@ def test_portable_npm_manifest_follows_update_and_rollback(tmp_path, monkeypatch
     shim = prefix / "codex.cmd"
     shim.write_text("0.179.0")
     monkeypatch.setattr(updater, "_SYS_DIR", root)
-    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a: False)
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a, **kw: False)
     monkeypatch.setattr(provisioner, "_is_peer_leased", lambda *a: False)
     monkeypatch.delenv("ENGRAM_PEER_PROBE", raising=False)
 
@@ -160,7 +210,11 @@ def test_portable_npm_manifest_follows_update_and_rollback(tmp_path, monkeypatch
         assert argv[2:4] == ["install", "-g"]
         assert kwargs["env"]["NPM_CONFIG_PREFIX"] == str(prefix)
         assert argv[4].startswith("@openai/codex@")
-        shim.write_text(argv[4].rsplit("@", 1)[1])
+        package, version = argv[4].rsplit("@", 1)
+        shim.write_text(version)
+        manifest = prefix / "node_modules" / package / "package.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"name": package, "version": version}))
 
     def canary(folder, config, **kwargs):
         assert folder == prefix

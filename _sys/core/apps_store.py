@@ -364,7 +364,7 @@ def _publish(root, old, new, *, state_path=STATE):
         os.replace(stage, path)
 
 
-def _steps(root, preflight=True):
+def _steps(root, preflight=True, guard=None):
     def check(ctx):
         if not _matches(root, ctx.intent):
             raise Stale("Review the original host and root before recovery")
@@ -383,7 +383,16 @@ def _steps(root, preflight=True):
                         raise Stale(
                             "Settings changed. Close the application and review again."
                         )
-        _publish(root, ctx.intent["before"], ctx.intent["after"])
+        publish = lambda: _publish(root, ctx.intent["before"], ctx.intent["after"])
+        if guard is None:
+            publish()
+        else:
+            def verify(_):
+                if _state(root) != ctx.intent["after"]:
+                    raise Stale("Could not verify the active app selection")
+                probe(ctx)
+
+            guard(publish, verify)
 
     def undo(ctx):
         _publish(root, ctx.intent["after"], ctx.intent["before"])
@@ -412,6 +421,100 @@ def recovery_steps(root, active):
     return _steps(root, "binding" in intent)
 
 
+def _writer_copies(root, catalog, body):
+    before = _state(root)
+    targets, hosts = {}, {}
+    def addon_version(name, record):
+        return next((v["pin"] for v in catalog["items"][name]["variants"]
+                     if digest(v) == record.get("ref")), None)
+
+    for action in body["actions"]:
+        name, owner, operation = (action[key] for key in ("id", "owner", "operation"))
+        if owner not in {"file", "addon"} or operation == "retain":
+            continue
+        variant = catalog["items"][name]["variants"][0]
+        host = EDITOR if owner == "addon" else name
+        row = before.get(host, {})
+        key = f"{owner}:{name}@shared"
+        after = (row.get("pin") if operation == "settings" else
+                 row.get("previous", {}).get("pin") if operation == "rollback"
+                 else None if operation == "remove" else variant["pin"])
+        installed = row.get("pin") if owner == "file" else addon_version(name, row.get("addons", {}).get(name, {}))
+        targets[key] = (installed, after)
+        if row:
+            hosts.setdefault(host, []).append(key)
+        if owner == "addon":
+            host_key = f"file:{host}@shared"
+            targets.setdefault(host_key, (row.get("pin"), row.get("pin")))
+            if row:
+                hosts[host].append(host_key)
+        if host == EDITOR:
+            old_plugins = row.get("addons", {})
+            new_plugins = (row.get("previous", {}).get("addons", {}) if operation == "rollback" else
+                           old_plugins if owner == "addon" or operation == "settings" else {})
+            for plugin in old_plugins.keys() | new_plugins.keys():
+                plugin_key = f"addon:{plugin}@shared"
+                targets.setdefault(plugin_key, (addon_version(plugin, old_plugins.get(plugin, {})),
+                                                addon_version(plugin, new_plugins.get(plugin, {}))))
+                if row:
+                    hosts[host].append(plugin_key)
+    groups = []
+    for host, keys in hosts.items():
+        row = before[host]
+        folder = _directory(root, host, row)
+        groups.append((tuple(dict.fromkeys(keys)), (folder,), (_entry(folder, row).name,)))
+    return targets, groups
+
+
+def _plan_retry(body, key, overrides, targets, flags, output):
+    request = body["intent"]
+    operation = request["operation"]
+    if operation not in {"update", "rollback"}:
+        return None
+    exact = dict(request.get("exact", {}))
+    if key and key not in exact:
+        action = next((a for a in body["actions"] if a["id"] == key.split(":", 1)[1].rsplit("@", 1)[0]), None)
+        version = targets.get(key, (None, None))[1]
+        if not action or not version:
+            return None
+        exact[key] = version
+    flags = list(flags)
+    if request["offline"]:
+        flags.append("--offline")
+    if request["portable_only"]:
+        flags.append("--portable-only")
+    selected = {scope.rsplit("@", 1)[0].rsplit(":", 1)[-1] for scope in exact}
+    for flag, values in (
+        ("--add", [*(name for name in request["requested"] if name not in selected),
+                   *(f"{k}={v}" for k, v in exact.items())]),
+        ("--feature", request["features"]),
+        ("--choose", [f'{c["group"]}={c["selected"]}' for c in request["choices"]]),
+        ("--allow-in-use", sorted(set(overrides) | set(request.get("allow_in_use", ())))),
+    ):
+        flags.extend(arg for value in values for arg in (flag, value))
+    return apps_plan.retry_command(operation, flags, output=output)
+
+
+def _file_gate(root, catalog, body, action=None, *, retry_flags=(), retry_output=None, **kwargs):
+    from core import consumers
+
+    request = body["intent"]
+    return consumers.guarded(root, lambda: _writer_copies(root, catalog, body), action,
+                             exact=request.get("exact"), overrides=request.get("allow_in_use", ()),
+                             retry=lambda key, overrides, targets: _plan_retry(
+                                 body, key, overrides, targets, retry_flags, retry_output),
+                             **kwargs)
+
+
+def review_consumers(root, catalog, body, *, bind=True, **retry_options):
+    review, allowed = _file_gate(root, catalog, body, **retry_options)
+    if allowed:
+        body["intent"] = body["intent"] | {"allow_in_use": allowed}
+    if bind or review["consumers"] or body["intent"].get("exact") or allowed:
+        body["writer_review"] = review
+    return review
+
+
 def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
     if type(envelope) is not dict or set(envelope) != {"body", "digest"}:
         raise ValueError("Invalid plan envelope")
@@ -420,6 +523,10 @@ def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
         if body.get("kind") == env_ops.ENVIRONMENT_KIND:
             raise Stale("Invalid approval digest. Use the apply command printed by a fresh preview.")
         raise Stale("Invalid approval digest")
+    if body.get("kind") == "scoped-provisioner":
+        from core import manual_update
+
+        return manual_update.apply_scoped_plan(root, body, approval)
     if body.get("kind") == env_ops.ENVIRONMENT_KIND:
         from core import apps_environment_ops
 
@@ -447,17 +554,23 @@ def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
         offline=request["offline"],
         portable_only=request["portable_only"],
         operation=request["operation"],
+        exact=request.get("exact"),
+        allow_in_use=request.get("allow_in_use", ()),
     )
     if canonical != request:
         raise ValueError("Review a canonical plan before applying")
 
+    approved_review = None
+
     def prepare():
+        nonlocal approved_review
         c = apps_catalog.load(root)
         try:
             facts = observe(root, c)
         except (OSError, ValueError) as exc:
             raise Stale("Local files changed. Review again.") from exc
         fresh = apps_plan.resolve(c, body["intent"], facts)
+        approved_review = review_consumers(root, c, fresh, bind="writer_review" in body)
         if digest(fresh) != approval:
             raise Stale("Stale plan. Review again.")
         shortfall = (
@@ -544,20 +657,39 @@ def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
         if env_ops.active_journal(root) or prepare()["before"] != _state(root):
             raise Stale("State changed")
         return {"status": "unchanged"}
-    return _commit(root, prepare, crash_after)
+    def guard(action, verify):
+        catalog = apps_catalog.load(root)
+        return _file_gate(root, catalog, body, action, approved=approved_review, verify=verify)
+
+    return _commit(root, prepare, crash_after, guard=guard)
 
 
-def _commit(root, prepare, crash_after=None):
+def _commit(root, prepare, crash_after=None, *, guard=None):
     _plain(root, "data/state/env-op.journal.jsonl")
+    refusal = None
+
+    def publish(*args):
+        from core import consumers
+
+        nonlocal refusal
+        if guard is not None:
+            try:
+                guard(*args)
+            except consumers.Refused as exc:
+                refusal = exc
+                raise
+
     report = env_ops.execute(
         root,
         KIND,
-        _steps(root),
+        _steps(root, guard=publish if guard else None),
         prepare_once=prepare,
         crash_after=crash_after,
         journal_limit=8 << 20,
     )
     if report.get("phase") == "ROLLED_BACK":
+        if refusal is not None:
+            raise refusal
         raise ValueError(
             f"{report['failed_step']} failed. Previous selection restored. Close open apps, review the plan and retry."
         )
@@ -590,6 +722,20 @@ def pack_findings(root, offline):
 
 def import_settings(root, key, source, approval, names=None):
     """Overlay only named settings on a verified copy of the active generation."""
+    from core import consumers
+    from core.apps_environment_ops import format_command
+
+    preview = {"actions": [{"id": key, "owner": "file", "operation": "settings"}], "intent": {}}
+    flags = [arg for name in names or () for arg in ("--setting", name)]
+    continuation = "Run " + format_command("engram", "apps", "import-settings", key, "--from", str(source), *flags)
+
+    def gate(action=None, **kwargs):
+        try:
+            return consumers.guarded(root, lambda: _writer_copies(root, apps_catalog.load(root), preview),
+                                     action, **kwargs)
+        except consumers.StaleReview as exc:
+            raise consumers.StaleReview(f"Review the settings again. {continuation}") from exc
+
     def review():
         before = _state(root)
         if key not in SETTINGS or key not in before:
@@ -603,22 +749,27 @@ def import_settings(root, key, source, approval, names=None):
             raise ValueError("A selected setting is missing from the source")
         if not incoming:
             raise ValueError("No supported settings in the selected folder")
-        token = digest([key, _root_id(root), platform.node(), before, current, incoming])
-        return before, folder, current, incoming, token
+        observed, _ = gate()
+        token = digest([key, _root_id(root), platform.node(), before, current, incoming, observed])
+        return before, folder, current, incoming, token, observed
 
     if approval is None:
-        _, _, current, incoming, token = review()
+        _, _, current, incoming, token, observed = review()
         return {
             "id": key, "digest": token,
             "replace": sorted(incoming.keys() & current.keys()),
             "add": sorted(incoming.keys() - current.keys()),
             "keep": sorted(current.keys() - incoming.keys()),
+            "consumers": observed["consumers"],
         }
 
+    approved_review = None
+
     def prepare():
-        before, folder, current, incoming, token = review()
+        nonlocal approved_review
+        before, folder, current, incoming, token, approved_review = review()
         if token != approval:
-            raise Stale("Review the settings again")
+            raise Stale(f"Review the settings again. {continuation}")
         row = _copy_generation(root, before[key], folder, current, overlay=(source, incoming, names))
         return {
             "before": before, "after": before | {key: row},
@@ -626,7 +777,7 @@ def import_settings(root, key, source, approval, names=None):
             "root_id": _root_id(root), "app_settings": {key: current},
         }
 
-    return _commit(root, prepare)
+    return _commit(root, prepare, guard=lambda action, verify: gate(action, approved=approved_review, verify=verify))
 
 
 def enable_packs(root):

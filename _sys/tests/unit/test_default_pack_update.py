@@ -475,7 +475,12 @@ def test_confirmed_tools_record_unchecked_pack_scope(update_root, monkeypatch):
         "artifact_dir": "mock", "updates_discovered": [{"tool": "jq", "section": "tools"}],
         "python_status": {"checked": True, "installed": None, "commands": [], "report_lines": []},
     })
-    monkeypatch.setattr(check_tool_updates, "apply_proposal", lambda *a, **k: (0, {"planned_changes": ["jq"]}))
+    def apply_proposal(artifact, *, yes, reconcile):
+        assert yes
+        reconcile()
+        return 0, {"planned_changes": ["jq"]}
+
+    monkeypatch.setattr(check_tool_updates, "apply_proposal", apply_proposal)
     monkeypatch.setattr(layout_migration, "update_layout", lambda ctx: {"status": "success"})
     monkeypatch.setattr(updater.provisioner, "deploy", lambda ctx: {"installed": ["jq"]})
 

@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import shutil
 import zipfile
 from pathlib import Path
@@ -70,6 +71,88 @@ def install(root, operation="install", **kw):
     return store.apply(root, p, p["digest"], **kw)
 
 
+def test_review_printed_rollback_retry_replays(pilot, monkeypatch, tmp_path):
+    import shlex
+    from core import apps_cli, provisioner
+
+    local(pilot)
+    install(pilot)
+    local(pilot, b"new", pin="2")
+    install(pilot, "update")
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a, **kw: True)
+    output = tmp_path / "rollback plan.json"
+    with pytest.raises(ValueError) as refusal:
+        apps_cli._main(pilot, ["plan", "--rollback", "--add", "pandoc", "--offline", "--portable-only",
+                               "--json", "--write-plan", str(output)])
+    command = shlex.split(str(refusal.value).split("Run ", 1)[1])
+    assert command[:2] == ["engram", "apps"]
+    assert command.count("--add") == 1
+    assert {"--offline", "--portable-only", "--json"} <= set(command)
+    assert command[command.index("--write-plan") + 1].replace("\\", "/") == output.as_posix()
+    monkeypatch.setenv("ENGRAM_CALLER_CWD", str(tmp_path))
+    assert apps_cli._main(pilot, command[2:]) == 0
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_review_retry_accounts_for_all_running_and_pinned_copies(pilot, monkeypatch, tmp_path, pinned):
+    import shlex
+    from core import apps_cli, consumers, provisioner
+
+    local(pilot)
+    install(pilot)
+    editor(pilot, "1")
+    local(pilot, b"new", pin="2")
+    editor(pilot, "2", "update", preview=True)
+    if pinned:
+        (pilot / "data/state/tool-consumers.json").write_text(
+            '{"Example":{"pandoc@shared":{"pin":"1"}}}')
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a, **kw: True)
+    monkeypatch.setenv("ENGRAM_CALLER_CWD", str(tmp_path))
+    with pytest.raises(consumers.Refused) as error:
+        apps_cli._main(pilot, ["plan", "--update", "--offline", "--add", "pandoc", "--add", "notepad++"])
+    if pinned:
+        assert consumers.NO_RETRY in str(error.value)
+    else:
+        command = shlex.split(str(error.value).split("Run ", 1)[1])
+        assert command.count("--allow-in-use") == 2
+        assert apps_cli._main(pilot, command[2:]) == 0
+
+
+@pytest.mark.parametrize("policy", [{"pin": "1"}, {"hold": "rehearsal"}, None])
+def test_review_settings_refusal_prints_no_retry(pilot, tmp_path, monkeypatch, policy):
+    from core import consumers, provisioner
+
+    editor(pilot, "1")
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    (incoming / "config.xml").write_text("replacement")
+    if policy:
+        (pilot / "data/state/tool-consumers.json").write_text(
+            json.dumps({"Example": {"notepad++@shared": policy}}))
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a, **kw: policy is None)
+    with pytest.raises(consumers.Refused, match=consumers.NO_RETRY):
+        store.import_settings(pilot, "notepad++", incoming, None, ["config.xml"])
+
+
+def test_review_settings_stale_during_staging_keeps_preview_command(pilot, tmp_path, monkeypatch):
+    editor(pilot, "1")
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    (incoming / "config.xml").write_text("replacement")
+    preview = store.import_settings(pilot, "notepad++", incoming, None, ["config.xml"])
+    copy_generation = store._copy_generation
+
+    def stage(*args, **kwargs):
+        row = copy_generation(*args, **kwargs)
+        (pilot / "data/state/tool-consumers.json").write_text(
+            '{"Example":{"notepad++@shared":{"tell_first":true}}}')
+        return row
+
+    monkeypatch.setattr(store, "_copy_generation", stage)
+    with pytest.raises(ValueError, match=r"Run engram apps import-settings .*--setting config\.xml"):
+        store.import_settings(pilot, "notepad++", incoming, preview["digest"], ["config.xml"])
+
+
 def test_T047_lifecycle(pilot):
     local(pilot)
     install(pilot)
@@ -86,6 +169,84 @@ def test_T047_lifecycle(pilot):
     with pytest.raises(ValueError):
         store.location(pilot, "pandoc")
     assert first.exists()
+
+
+def test_exact_update_binds_pin_and_in_use_override(pilot, monkeypatch, capsys):
+    from core import apps_cli, provisioner
+
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *args, **kwargs: True)
+    local(pilot)
+    install(pilot)
+    active = store.location(pilot, "pandoc")
+    local(pilot, b"new", pin="2")
+    consumer_file = pilot / "data/state/tool-consumers.json"
+    consumer_file.write_text('{"Example":{"pandoc@shared":{"pin":"1"}}}', encoding="utf-8")
+    args = ["plan", "--update", "--add", "pandoc@shared=2", "--offline", "--json"]
+    with pytest.raises(ValueError, match="--allow-in-use.*pandoc@shared"):
+        apps_cli._main(pilot, args)
+    assert store.location(pilot, "pandoc") == active
+    assert apps_cli._main(pilot, [*args, "--allow-in-use", "pandoc@shared"]) == 0
+    approved = json.loads(capsys.readouterr().out)
+    assert approved["body"]["intent"]["allow_in_use"] == ["file:pandoc@shared"]
+    original = consumer_file.read_text(encoding="utf-8")
+    consumer_file.write_text(original.replace('"1"', '"1.1"'), encoding="utf-8")
+    with pytest.raises(store.Stale, match="Stale plan"):
+        store.apply(pilot, approved, approved["digest"])
+    consumer_file.write_text(original, encoding="utf-8")
+    assert store.apply(pilot, approved, approved["digest"])["status"] == "success"
+    assert store.location(pilot, "pandoc").read_bytes() == b"new"
+
+
+def test_file_change_refuses_pin_added_while_staging(pilot, monkeypatch):
+    local(pilot)
+    install(pilot)
+    selected = store.location(pilot, "pandoc")
+    local(pilot, b"new", pin="2")
+    envelope = plan(pilot, "update")
+    original = store._stage
+
+    def stage(*args, **kwargs):
+        row = original(*args, **kwargs)
+        (pilot / "data/state/tool-consumers.json").write_text('{"Example":{"pandoc@shared":{"pin":"1"}}}')
+        return row
+
+    monkeypatch.setattr(store, "_stage", stage)
+    with pytest.raises(ValueError, match="Example pin"):
+        store.apply(pilot, envelope, envelope["digest"])
+    assert store.location(pilot, "pandoc") == selected
+
+
+def test_settings_apply_keeps_tell_first_notice_out_of_json(pilot, tmp_path, capsys):
+    from core import apps_cli
+
+    editor(pilot, "1")
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    (incoming / "config.xml").write_text("replacement")
+    (pilot / "data/state/tool-consumers.json").write_text(
+        '{"Example":{"notepad++@shared":{"tell_first":true}}}')
+    args = ["import-settings", "notepad++", "--from", str(incoming)]
+    assert apps_cli._main(pilot, args) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["consumers"] == [["file:notepad++@shared", "Example", {"tell_first": True}]]
+    assert apps_cli._main(pilot, [*args, "--approve", preview["digest"]]) == 0
+    applied = capsys.readouterr()
+    assert json.loads(applied.out)["status"] == "success"
+    assert "Example asks to tell first" in applied.err
+
+
+def test_exact_selection_requires_owner_when_copies_share_a_name(pilot, monkeypatch):
+    from core import apps_check, apps_cli
+
+    local(pilot)
+    install(pilot)
+    local(pilot, b"new", pin="2")
+    monkeypatch.setattr(apps_check, "catalogue_tools", lambda root, emit, lookup: emit(
+        apps_check.Copy("provisioner", "shared", "pandoc", "tool", "1")))
+    args = ["plan", "--update", "--offline", "--json", "--add"]
+    with pytest.raises(ValueError, match="full key"):
+        apps_cli._main(pilot, [*args, "pandoc@shared=2"])
+    assert apps_cli._main(pilot, [*args, "file:pandoc@shared=2"]) == 0
 
 
 def test_T032_stale_approval(pilot):

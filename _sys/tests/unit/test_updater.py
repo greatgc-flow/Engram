@@ -1,5 +1,6 @@
 import pytest
 from pathlib import Path
+import hashlib
 import json
 import sys
 
@@ -78,7 +79,7 @@ def test_latest_node_short_yes_applies_but_dry_run_wins(latest_node, monkeypatch
     result = updater.run({"args": [*flags, "--dry-run"]})
     assert result["status"] == "success" and applied == []
     result = updater.run({"args": flags})
-    assert len(applied) == 1 and applied[0][1] == {"yes": True}
+    assert len(applied) == 1 and applied[0][1]["yes"] is True
     assert result["detail"] == "Apply failed or proposal invalid/stale"
 
 
@@ -163,12 +164,16 @@ def test_updater_run_zero_updates(monkeypatch, capsys, tmp_path):
     out = capsys.readouterr().out
     assert "up to date" in out
 
-def test_updater_run_dry_run(monkeypatch, capsys):
+@pytest.mark.parametrize("blocked", [False, True])
+def test_updater_run_dry_run(monkeypatch, capsys, blocked):
     """run() --dry-run shows proposal but calls apply_proposal ZERO times."""
     def mock_run(propose_diff=False):
         return {
             "artifact_dir": "mock_dir",
             "updates_discovered": [{"tool": "A", "section": "tools", "current_version": "1", "latest_version": "2"}],
+            "proposal_digest": "f" * 64,
+            "writer_review": {"consumers": [["provisioner:A@shared", "Example",
+                                              {"hold": "rehearsal"} if blocked else {"tell_first": True}]]},
             "not_checked": []
         }
     monkeypatch.setattr(check_tool_updates, "run", mock_run)
@@ -186,12 +191,15 @@ def test_updater_run_dry_run(monkeypatch, capsys):
     assert not apply_called
     out = capsys.readouterr().out
     assert "Dry run complete" in out
+    assert 'provisioner:A@shared: Example ' in out
+    assert ("engram update -y" in out) is not blocked
 
 def test_updater_run_yes_calls_apply(monkeypatch):
     """run() with --yes calls apply_proposal(artifact_dir_exactly_from_payload, yes=True) and maps exit 0->success."""
     def mock_run(propose_diff=False):
         return {
             "artifact_dir": "mock_dir_123",
+            "proposal_digest": "f" * 64,
             "updates_discovered": [{"tool": "A", "section": "tools", "current_version": "1", "latest_version": "2"}],
             "not_checked": []
         }
@@ -199,9 +207,10 @@ def test_updater_run_yes_calls_apply(monkeypatch):
     monkeypatch.setattr("core.updater.check_components", lambda sys_dir: {})
     
     apply_args = None
-    def mock_apply(artifact_dir, yes):
+    def mock_apply(artifact_dir, yes, reconcile, approved_digest):
         nonlocal apply_args
-        apply_args = (artifact_dir, yes)
+        apply_args = (artifact_dir, yes, approved_digest)
+        reconcile()
         return 0, {"applied": True}
     monkeypatch.setattr(check_tool_updates, "apply_proposal", mock_apply)
     
@@ -211,7 +220,48 @@ def test_updater_run_yes_calls_apply(monkeypatch):
     
     res = updater.run({"args": ["--yes"]})
     assert res == {"status": "success", "apply_result": {"applied": True}}
-    assert apply_args == ("mock_dir_123", True)
+    assert apply_args == ("mock_dir_123", True, "f" * 64)
+
+@pytest.mark.parametrize("late_change", [False, True])
+def test_delegated_update_tell_first_is_in_confirmation(monkeypatch, tmp_path, capsys, late_change):
+    from core import provisioner
+
+    root = tmp_path / "_sys"
+    monkeypatch.setattr(updater, "_SYS_DIR", root)
+    monkeypatch.setattr(updater, "_PORTABLE_ROOT", tmp_path)
+    monkeypatch.setattr(updater, "check_components", lambda root: {})
+    entry = {"tool_id": "demo", "version": "1", "install": {"mechanism": "exe_tool"},
+             "update": {"mechanism": "self_update"}}
+    launcher = root / "tools/demo/demo.exe"
+    launcher.parent.mkdir(parents=True)
+    launcher.touch()
+    (root / "tool-catalog.v1.json").write_text(json.dumps({"tools": [entry]}))
+    consumer = root / "data/state/tool-consumers.json"
+    consumer.parent.mkdir(parents=True)
+    consumer.write_text('{"Example":{"demo@shared":{"tell_first":true}}}')
+    monkeypatch.setattr(check_tool_updates, "run", lambda **kwargs: {"artifact_dir": "mock"})
+    monkeypatch.setattr(check_tool_updates, "apply_proposal",
+                        lambda *a, reconcile, **kw: (0, {"reverted": sorted(reconcile())}))
+    monkeypatch.setattr(provisioner, "deploy", lambda ctx: {"status": "success"})
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *a, **kw: False)
+    commands = []
+
+    def run(argv, **kwargs):
+        commands.append(argv)
+        return provisioner.subprocess.CompletedProcess(argv, 0, "1", "")
+
+    def confirm(prompt):
+        assert "from proposal" in prompt
+        assert "Example" in capsys.readouterr().out
+        if late_change:
+            consumer.write_text('{"Other":{"demo@shared":{"tell_first":true}}}')
+        return "y"
+
+    monkeypatch.setattr(provisioner.subprocess, "run", run)
+    monkeypatch.setattr("builtins.input", confirm)
+    updater.run({"args": ["--only", "demo", "--offline"]})
+    assert any(argv[-1] == "update" for argv in commands) is not late_change
+
 
 def test_updater_run_deploy_failure(monkeypatch):
     """deploy error -> status 'incomplete'."""
@@ -225,6 +275,7 @@ def test_updater_run_deploy_failure(monkeypatch):
     monkeypatch.setattr("core.updater.check_components", lambda sys_dir: {})
     
     def mock_apply(*args, **kwargs):
+        kwargs["reconcile"]()
         return 0, {"applied": True, "backup_path": "some_backup_path"}
     monkeypatch.setattr(check_tool_updates, "apply_proposal", mock_apply)
 
@@ -296,6 +347,7 @@ def test_bare_update_holds_runtime_lease_until_deploy_returns(bare_update, monke
 
     def apply(*args, **kwargs):
         under_lease("declarations")
+        kwargs["reconcile"]()
         return 0, {}
 
     def deploy(ctx):
@@ -1051,28 +1103,23 @@ def test_updater_reverts_failed_and_deferred_dict_components(tmp_path, monkeypat
     backup_runtimes = {
         "tools": {"gh": {"version": "2.96.0"}}
     }
-    backup_file = tmp_path / "runtimes.json.bak"
-    backup_file.write_text(json.dumps(backup_runtimes), encoding="utf-8")
-
     live_runtimes = {
         "tools": {"gh": {"version": "2.101.0"}, "ripgrep": {"version": "14.1.0"}}
     }
     live_file = sys_dir / "runtimes.json"
-    live_file.write_text(json.dumps(live_runtimes), encoding="utf-8")
+    live_file.write_text(json.dumps(backup_runtimes), encoding="utf-8")
+    monkeypatch.setattr(check_tool_updates, "RUNTIMES_PATH", live_file)
+    monkeypatch.setattr(check_tool_updates, "CATALOG_PATH", sys_dir / "tool-catalog.v1.json")
+    monkeypatch.setattr(check_tool_updates, "ARCHIVE_ROOT", tmp_path / "archive")
 
-    mock_run = lambda propose_diff=False, only=None: {
-        "artifact_dir": str(tmp_path / "proposal"),
+    payload = {
+        "base_sha256": hashlib.sha256(live_file.read_bytes()).hexdigest(),
         "updates_discovered": [{"tool": "gh", "section": "tools", "current_version": "2.96.0", "latest_version": "2.101.0"}],
         "not_checked": [],
     }
-    monkeypatch.setattr(check_tool_updates, "run", mock_run)
+    artifact = check_tool_updates.write_proposal_artifacts(payload, backup_runtimes, live_runtimes, {}, {})
+    monkeypatch.setattr(check_tool_updates, "run", lambda **kwargs: {**payload, "artifact_dir": str(artifact)})
     monkeypatch.setattr("core.updater.check_components", lambda s: {})
-
-    apply_result = {
-        "applied": True,
-        "backup_path": str(backup_file),
-    }
-    monkeypatch.setattr(check_tool_updates, "apply_proposal", lambda *a, **kw: (0, apply_result))
 
     import core.provisioner as provisioner
     deploy_result = {
@@ -1245,6 +1292,25 @@ def test_new_default_tools_advisory_preserves_results_and_proposals(default_tool
     proposals = list((sd / "data/tool-updates").rglob("runtimes.proposed.json"))
     assert proposals
     assert all(json.loads(p.read_text(encoding="utf-8")) == live for p in proposals)
+
+
+def test_unchanged_repair_confirmation_shows_and_rechecks_consumer(default_tools_advisory_env, monkeypatch, capsys):
+    root, _ = default_tools_advisory_env
+    monkeypatch.setattr(updater, "check_components", lambda *a: {"missing": ["tool/jq"]})
+    path = root / "data/state/tool-consumers.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"Original":{"jq@shared":{"tell_first":true}}}')
+    preview = []
+
+    def confirm(prompt):
+        preview.append(capsys.readouterr().out)
+        path.write_text('{"Later":{"jq@shared":{"tell_first":true}}}')
+        return "y"
+
+    monkeypatch.setattr("builtins.input", confirm)
+    result = updater.run({"args": ["--only", "jq"]})
+    assert result["status"] == "failed"
+    assert "Original" in preview[0] and "tell_first" in preview[0]
 
 
 def test_advised_migration_command_is_dispatchable():

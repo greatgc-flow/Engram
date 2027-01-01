@@ -1,8 +1,8 @@
 """Tests for provisioner.py's D10 ensure_tool/ensure_peer_cli auto-install path.
 
 All filesystem operations happen under tmp_path (never the real _sys/tools).
-Only the network boundary (_secure_download) and npm subprocess calls are
-mocked; extraction, flattening, checksum, and manifest logic run for real.
+The tests control network, npm and process visibility. Extraction, flattening,
+checksum and manifest logic run for real.
 """
 import json
 import sys
@@ -15,6 +15,13 @@ from _sys.core.root import find_root
 SYS_DIR = find_root(__file__)  # _sys/
 sys.path.insert(0, str(SYS_DIR / "core"))
 import provisioner as pv  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def idle_processes(monkeypatch):
+    import psutil
+
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: ())
 
 
 def _make_sys_dir(tmp_path: Path, tools: dict | None = None, peers: dict | None = None, catalog_tools: list | None = None) -> Path:
@@ -63,6 +70,116 @@ def _make_sys_dir(tmp_path: Path, tools: dict | None = None, peers: dict | None 
     (sys_dir / "data" / "setup-files").mkdir(parents=True, exist_ok=True)
     return sys_dir
 
+
+
+def test_review_delegated_refuses_foreign_launcher(tmp_path, monkeypatch):
+    entry = {"tool_id": "demo", "enabled": True, "install": {"mechanism": "exe_tool"},
+             "update": {"mechanism": "self_update"}}
+    root = _make_sys_dir(tmp_path, catalog_tools=[entry])
+    prefix = pv.npm_global_dir(root)
+    prefix.mkdir(parents=True)
+    (prefix / "demo.cmd").touch()
+    monkeypatch.setattr(pv.subprocess, "run", lambda *a, **kw: pytest.fail("started foreign launcher"))
+    result = pv.self_update_peer("demo", root)
+    assert result["status"] == "in_use_deferred"
+    assert "belongs to npm" in result["detail"] and "update the package" in result["detail"]
+    assert not (root / "tools/demo/.install_manifest.json").exists()
+
+
+@pytest.mark.parametrize("fault", ["read", "write"])
+def test_review_unavailable_queue_keeps_current_launch(tmp_path, monkeypatch, capsys, fault):
+    cfg = {"version": "2", "bin": "demo.exe"}
+    root = _make_sys_dir(tmp_path, {"demo": cfg})
+    active = root / "tools/demo"
+    active.mkdir()
+    (active / "demo.exe").touch()
+    (active / ".install_manifest.json").write_text(
+        json.dumps({"declared_version": "2", "source_config_hash": pv._canon_hash(cfg)}))
+    pv._add_deferred(root, "other", "runtime")
+    queue = pv._get_deferred_path(root)
+    original = queue.read_bytes()
+    monkeypatch.setattr(pv, "ensure_runtime", lambda *a: {"status": "already_current"})
+
+    def fail(*args):
+        raise PermissionError("queue unavailable")
+
+    monkeypatch.setattr(pv, "_load_deferred" if fault == "read" else "_save_deferred", fail)
+    assert pv.ensure_tool("demo", sys_dir=root)["status"] == "already_current"
+    assert queue.read_bytes() == original
+    assert len(capsys.readouterr().err.splitlines()) == 1
+
+
+def test_review_current_ensure_does_not_unpin_recovery(tmp_path, monkeypatch):
+    from core import backups
+
+    cfg = {"version": "2", "bin": "demo.exe", "preserve_paths": ["settings"]}
+    root = _make_sys_dir(tmp_path, {"demo": cfg})
+    active = root / "tools/demo"
+    active.mkdir()
+    (active / "demo.exe").touch()
+    ref = backups.create(root, "legacy-old", active, reason="test", op_id="provision-demo", label="demo")
+    backups.pin(ref)
+    active.mkdir()
+    (active / "demo.exe").touch()
+    (active / ".install_manifest.json").write_text(
+        json.dumps({"declared_version": "2", "source_config_hash": pv._canon_hash(cfg)}))
+    marker = ref.path / backups.MARKER
+    original = marker.read_bytes()
+    assert pv.ensure_tool("demo", sys_dir=root, isolated=True)["status"] == "already_current"
+    assert marker.read_bytes() == original
+
+
+@pytest.mark.parametrize("entry", [
+    {"kind": "tool", "name": []}, {"kind": [], "name": "bad"}, None,
+    {"kind": "peer", "name": "bad", "attempts": "5"},
+])
+def test_malformed_queue_keeps_launch_and_other_entries(tmp_path, monkeypatch, capsys, entry):
+    cfg = {"version": "2", "bin": "demo.exe"}
+    root = _make_sys_dir(tmp_path, {"demo": cfg})
+    active = root / "tools/demo"
+    active.mkdir()
+    (active / "demo.exe").touch()
+    (active / ".install_manifest.json").write_text(
+        json.dumps({"declared_version": "2", "source_config_hash": pv._canon_hash(cfg)}))
+    queue = pv._get_deferred_path(root)
+    pv._save_deferred(root, {"peer:bad": entry, "runtime:other": {"kind": "runtime", "name": "other"}})
+    monkeypatch.setattr(pv, "ensure_runtime", lambda *a: {"status": "already_current"})
+    assert pv.ensure_tool("demo", sys_dir=root)["status"] == "already_current"
+    assert json.loads(queue.read_text()) == {"peer:bad": entry}
+    assert len(capsys.readouterr().err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("error", ["denied", "damaged", "busy"])
+def test_native_lock_creation_failure_keeps_launch(tmp_path, monkeypatch, capsys, error):
+    from core import env_lock, env_ops
+
+    cfg = {"version": "2", "bin": "demo.exe", "url": "https://example.invalid/demo.exe"}
+    root = _make_sys_dir(tmp_path, {"demo": cfg})
+    active = root / "tools/demo"
+    active.mkdir()
+    (active / "demo.exe").write_bytes(b"old")
+    monkeypatch.setattr(pv, "_default_sys_dir", lambda: root)
+    monkeypatch.setattr(pv, "_secure_download", lambda *a: pytest.fail("download after lock denial"))
+
+    def deny(*args):
+        if error == "damaged":
+            raise env_ops.JournalDamaged("cannot create writer lock")
+        if error == "busy":
+            raise env_lock.EnvLockBusy({"op_id": "cannot create writer lock", "pid": 1})
+        raise PermissionError("cannot create writer lock")
+
+    monkeypatch.setattr(env_lock, "acquire", deny)
+    assert pv._cli_ensure_tool(["demo"]) == 0
+    output = capsys.readouterr()
+    assert not output.out and output.err.count("\n") == 1
+    assert "cannot create writer lock" in output.err
+    assert (active / "demo.exe").read_bytes() == b"old"
+
+
+def _npm_package(prefix, name, version):
+    manifest = prefix / "node_modules" / name / "package.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({"name": name, "version": version}))
 
 
 def _make_fixture_zip(dest: Path, exe_name: str, nested: bool = True) -> None:
@@ -141,13 +258,20 @@ class TestDeployOutcomeTruthfulness:
         assert ctx["state"]["failed"] == result["failed"]
         assert not (sys_dir / "env" / "nodejs" / "node.exe").exists()
 
-    def test_deferred_only_deploy_remains_nonfatal(self, monkeypatch, tmp_path):
+    def test_deploy_stops_at_refused_target(self, monkeypatch, tmp_path):
         _sys_dir, ctx = _make_deploy_ctx(tmp_path, {
-            "nodejs": {"version": "1.0.0", "url": "https://example/node.zip"}
+            "nodejs": {"version": "1.0.0", "url": "https://example/node.zip"},
+            "git": {"version": "2.0.0", "url": "https://example/git.zip"},
         })
+        ctx["only"] = ["nodejs", "git"]
+        calls = []
+
+        def ensure(name, **kwargs):
+            calls.append(name)
+            return {"status": "in_use_deferred", "detail": "active lease"}
+
         monkeypatch.setattr(
-            pv, "ensure_runtime",
-            lambda *_args, **_kwargs: {"status": "in_use_deferred", "detail": "active lease"},
+            pv, "ensure_runtime", ensure,
         )
         monkeypatch.setattr(
             pv.subprocess, "run",
@@ -156,14 +280,18 @@ class TestDeployOutcomeTruthfulness:
 
         result = pv.deploy(ctx)
 
-        assert result["status"] == "deferred"
+        assert calls == ["nodejs"]
+        assert result["status"] == "failed"
         assert result["failed"] == []
         assert result["deferred"] == [{
             "component": "nodejs",
             "status": "in_use_deferred",
             "detail": "active lease",
         }]
-        assert pv._exit_code(result) == 0
+        assert result["completed"] == []
+        assert result["refused"] == "nodejs"
+        assert result["untouched"] == ["git"]
+        assert pv._exit_code(result) != 0
 
 
 class TestEnsureToolZip:
@@ -380,6 +508,9 @@ class TestEnsurePeerCliNpm:
             calls.append(argv)
             if "view" in argv:
                 return FakeCompleted('"sha512-fakeintegrity"')
+            prefix = pv.npm_global_dir(sys_dir)
+            _npm_package(prefix, "@anthropic-ai/claude-code", "2.1.206")
+            (prefix / "claude.cmd").touch()
             return FakeCompleted("")
 
         monkeypatch.setattr(pv.subprocess, "run", fake_run)
@@ -478,7 +609,7 @@ class TestDeferredDrainDispatch:
         pv._add_deferred(sys_dir, "ripgrep", "tool")
 
         calls = []
-        monkeypatch.setattr(pv, "ensure_tool", lambda name, orch=None, sys_dir=None, force=False: calls.append(name))
+        monkeypatch.setattr(pv, "ensure_tool", lambda name, *args: calls.append(name) or {"status": "success"})
 
         pv._drain_deferred_lazy(None, sys_dir)
 
@@ -490,7 +621,7 @@ class TestDeferredDrainDispatch:
         pv._add_deferred(sys_dir, "nodejs", "runtime")
 
         calls = []
-        monkeypatch.setattr(pv, "ensure_runtime", lambda name, orch=None, sys_dir=None, force=False: calls.append(name))
+        monkeypatch.setattr(pv, "ensure_runtime", lambda name, *args: calls.append(name) or {"status": "success"})
 
         pv._drain_deferred_lazy(None, sys_dir)
 
@@ -526,8 +657,18 @@ class TestEnsureRuntime:
         assert "mismatch" in res["detail"]
         assert not (sys_dir / "env" / "python").exists()
 
-    def test_preserve_tree_strip_components_1_unwraps_nodejs_style_zip(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize("precreated", [False, True])
+    def test_preserve_tree_strip_components_1_unwraps_nodejs_style_zip(self, monkeypatch, tmp_path, precreated):
+        import psutil
+
         sys_dir = _make_sys_dir(tmp_path, {})
+        if precreated:
+            (sys_dir / "env/nodejs").mkdir(parents=True)
+
+        def no_process_visibility(attrs):
+            raise PermissionError("Process visibility is unavailable")
+
+        monkeypatch.setattr(psutil, "process_iter", no_process_visibility)
         (sys_dir / "runtimes.json").write_text(json.dumps({
             "runtimes": {"nodejs": {
                 "version": "22.22.3",
@@ -747,6 +888,54 @@ class TestPreservePathsMigration:
 
 
 class TestInUseGate:
+    @pytest.mark.parametrize("argument", ["--require=entry.js", "-e", "cli"])
+    def test_portable_node_uses_head_ownership(self, tmp_path, monkeypatch, argument):
+        import psutil
+        from types import SimpleNamespace
+
+        exe = str(tmp_path / "tools/another-runtime/node.exe")
+        process = SimpleNamespace(info={"name": "node.exe", "exe": exe},
+                                  cwd=lambda: str(tmp_path), cmdline=lambda: [exe, argument])
+        monkeypatch.setattr(psutil, "process_iter", lambda attrs: [process])
+        assert pv._is_component_in_use(tmp_path, "codex", paths=(pv.npm_global_dir(tmp_path),),
+                                       names=("node.exe",))
+
+    @pytest.mark.parametrize("cwd_known", [True, False])
+    def test_portable_node_extensionless_entry(self, tmp_path, monkeypatch, cwd_known):
+        import psutil
+        from types import SimpleNamespace
+
+        prefix = pv.npm_global_dir(tmp_path)
+        exe = str(tmp_path / "tools/another-runtime/node.exe")
+
+        def cwd():
+            if not cwd_known:
+                raise psutil.AccessDenied(123)
+            return str(prefix / "node_modules/example")
+
+        process = SimpleNamespace(info={"name": "node.exe", "exe": exe},
+                                  cwd=cwd, cmdline=lambda: [exe, "cli"])
+        monkeypatch.setattr(psutil, "process_iter", lambda attrs: [process])
+        assert pv._is_component_in_use(tmp_path, "example", paths=(prefix,), names=("node.exe",))
+
+    @pytest.mark.parametrize("launcher", ["node", "git"])
+    def test_probe_covers_relative_launcher_and_unreadable_helper(self, tmp_path, monkeypatch, launcher):
+        import psutil
+        from types import SimpleNamespace
+
+        if launcher == "node":
+            prefix = pv.npm_global_dir(tmp_path)
+            exe = str(prefix.parent / "node.exe")
+            process = SimpleNamespace(info={"name": "node.exe", "exe": exe},
+                                      cwd=lambda: str(prefix),
+                                      cmdline=lambda: [exe, "node_modules/example/cli.js"])
+            names = ("node.exe",)
+        else:
+            prefix, names = pv.declaration_location(tmp_path, "runtime", "git", {})
+            process = SimpleNamespace(info={"name": "git-remote-https.exe", "exe": None})
+        monkeypatch.setattr(psutil, "process_iter", lambda attrs: [process])
+        assert pv._is_component_in_use(tmp_path, launcher, paths=(prefix,), names=names)
+
     """The install/update interlock now observes real OS process ownership.
 
     Session/lease bookkeeping moved to the separately-installed peerhub
@@ -772,7 +961,7 @@ class TestInUseGate:
         )
         import sys as _sys
         monkeypatch.setitem(_sys.modules, "psutil", pv.psutil)
-        assert pv._is_peer_leased(sys_dir, "cx") is True
+        assert pv._is_component_in_use(sys_dir, "codex", paths=(sys_dir / "env/nodejs",)) is True
 
     def test_in_use_false_for_unrelated_host_process(self, monkeypatch, tmp_path):
         sys_dir = tmp_path / "_sys"
@@ -783,7 +972,7 @@ class TestInUseGate:
                               "NoSuchProcess": Exception, "AccessDenied": Exception})()
         import sys as _sys
         monkeypatch.setitem(_sys.modules, "psutil", fake)
-        assert pv._is_peer_leased(sys_dir, "cx") is False
+        assert pv._is_component_in_use(sys_dir, "codex", paths=(sys_dir / "env/nodejs",)) is False
 
     def test_in_use_false_when_nothing_runs(self, monkeypatch, tmp_path):
         sys_dir = tmp_path / "_sys"
@@ -792,14 +981,14 @@ class TestInUseGate:
                               "NoSuchProcess": Exception, "AccessDenied": Exception})()
         import sys as _sys
         monkeypatch.setitem(_sys.modules, "psutil", fake)
-        assert pv._is_peer_leased(sys_dir, "cx") is False
+        assert pv._is_component_in_use(sys_dir, "codex", paths=(sys_dir / "env/nodejs",)) is False
 
-    def test_unknown_tool_is_never_reported_in_use(self, tmp_path):
+    def test_unmapped_tool_is_reported_in_use(self, tmp_path):
         sys_dir = tmp_path / "_sys"
         sys_dir.mkdir()
-        assert pv._is_peer_leased(sys_dir, "some-unknown-tool") is False
+        assert pv._is_component_in_use(sys_dir, "some-unknown-tool", paths=()) is True
 
-    def test_no_longer_reads_ai_leases_json(self, tmp_path):
+    def test_no_longer_reads_ai_leases_json(self, tmp_path, monkeypatch):
         """Regression guard: .ai/leases.json is peerhub's concern, not Engram's."""
         sys_dir = tmp_path / "_sys"
         sys_dir.mkdir()
@@ -810,8 +999,10 @@ class TestInUseGate:
             "11111111-1111-1111-1111-111111111111":
                 {"peer_id": "cx", "status": "open", "expires_at": future}
         }), encoding="utf-8")
+        import psutil
+        monkeypatch.setattr(psutil, "process_iter", lambda attrs: [])
         # An open lease file must NOT by itself gate the install anymore.
-        assert pv._is_peer_leased(sys_dir, "cx") is False
+        assert pv._is_component_in_use(sys_dir, "codex", paths=(sys_dir / "env/nodejs",)) is False
 
     def test_in_use_agy_process(self, monkeypatch, tmp_path):
         sys_dir = tmp_path / "_sys"
@@ -821,9 +1012,7 @@ class TestInUseGate:
                               "NoSuchProcess": Exception, "AccessDenied": Exception})()
         import sys as _sys
         monkeypatch.setitem(_sys.modules, "psutil", fake)
-        assert pv._is_peer_leased(sys_dir, "agy") is True
-        assert pv._is_peer_leased(sys_dir, "ag") is True
-        assert pv._is_peer_leased(sys_dir, "antigravity") is True
+        assert pv._is_component_in_use(sys_dir, "agy", paths=(sys_dir / "tools/agy",)) is True
 
     def test_in_use_false_for_sibling_dir_sharing_prefix(self, monkeypatch, tmp_path):
         base_dir = tmp_path / "engram"
@@ -837,7 +1026,7 @@ class TestInUseGate:
         monkeypatch.setitem(_sys.modules, "psutil", fake)
         # Because sibling_dir shares the prefix 'engram', a naive startswith would match.
         # Boundary matching with trailing separator must return False!
-        assert pv._is_peer_leased(sys_dir, "agy") is False
+        assert pv._is_component_in_use(sys_dir, "agy", paths=(sys_dir / "tools/agy",)) is False
 
 
 
@@ -867,6 +1056,75 @@ class TestNpmPeerCanaryAndRetry:
         node_exe.write_bytes(b"fake node")
         return sys_dir, catalog_entry
 
+    def test_npm_damaged_lock_keeps_launch(self, monkeypatch, tmp_path, capsys):
+        from core import env_lock, env_ops
+
+        root, _ = self._base_setup(tmp_path)
+        prefix = pv.npm_global_dir(root)
+        prefix.mkdir()
+        launcher = prefix / "claude.cmd"
+        launcher.write_bytes(b"working")
+        monkeypatch.setattr(pv, "_default_sys_dir", lambda: root)
+        monkeypatch.setattr(pv.subprocess, "run", lambda *a, **k: pytest.fail("started npm"))
+
+        def deny(*args):
+            raise env_ops.JournalDamaged("repair damaged journal")
+
+        monkeypatch.setattr(env_lock, "acquire", deny)
+        assert pv._cli_ensure_peer_cli(["claude"]) == 0
+        assert capsys.readouterr().err.splitlines() == ["Installed copy kept. repair damaged journal"]
+        assert launcher.read_bytes() == b"working"
+
+    @pytest.mark.parametrize("restored", [False, True])
+    def test_exact_npm_missing_metadata_enters_rollback(self, monkeypatch, tmp_path, restored):
+        from core import consumers
+
+        root, entry = self._base_setup(tmp_path)
+        prefix = pv.npm_global_dir(root)
+        prefix.mkdir()
+        launcher = prefix / "claude.cmd"
+        launcher.write_bytes(b"old")
+        receipt = root / "tools/claude/.install_manifest.json"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text('{"declared_version":"1.0.0"}')
+        package = pv.npm_peer_package(entry)
+        installs = []
+
+        def npm(argv, **kwargs):
+            if "view" in argv:
+                return pv.subprocess.CompletedProcess(argv, 0, stdout='"sha512-fake"')
+            installs.append(argv[-1])
+            launcher.write_bytes(b"new" if len(installs) == 1 else b"old")
+            if len(installs) == 2 and restored:
+                _npm_package(prefix, package, "1.0.0")
+            return pv.subprocess.CompletedProcess(argv, 0)
+
+        monkeypatch.setattr(pv.subprocess, "run", npm)
+        with consumers.approval(root, {f"npm:{package}@npm": entry["version"]}, (), None):
+            result = pv.ensure_peer_cli("claude", sys_dir=root, isolated=True)
+        assert installs == [f'{package}@{entry["version"]}', f"{package}@1.0.0"]
+        assert ("rolled back" in result["detail"]) == restored
+
+    @pytest.mark.parametrize("pin", [True, False])
+    def test_forced_ensure_keeps_installed_copy_when_pinned_or_running(self, monkeypatch, tmp_path, pin):
+        from core import provisioner
+
+        sys_dir, _ = self._base_setup(tmp_path)
+        prefix = pv.npm_global_dir(sys_dir)
+        prefix.mkdir()
+        command = prefix / "claude.cmd"
+        command.write_text("working", encoding="utf-8")
+        if pin:
+            consumer = sys_dir / "data/state/tool-consumers.json"
+            consumer.parent.mkdir(parents=True)
+            consumer.write_text('{"Example":{"cc@npm":{"pin":"2.1.0"}}}', encoding="utf-8")
+        monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *args, **kwargs: not pin)
+
+        monkeypatch.setattr(pv.subprocess, "run", lambda *a, **k: pytest.fail("started npm"))
+        result = pv.ensure_peer_cli("cc", sys_dir=sys_dir, force=True)
+        assert result["status"] == "in_use_deferred" and result["retained"]
+        assert command.read_text(encoding="utf-8") == "working"
+
     def test_canary_runs_after_install_before_manifest_write(self, monkeypatch, tmp_path):
         sys_dir, _ = self._base_setup(tmp_path, canary={"argv": ["claude.cmd", "--version"], "expect_regex": "2\\.1\\.206"})
 
@@ -878,6 +1136,7 @@ class TestNpmPeerCanaryAndRetry:
             if "install" in argv:
                 npm_global.mkdir(parents=True, exist_ok=True)
                 (npm_global / "claude.cmd").write_text("@echo 2.1.206\n", encoding="utf-8")
+                _npm_package(npm_global, "@anthropic-ai/claude-code", "2.1.206")
                 return type("R", (), {"returncode": 0})()
             if argv[0].endswith("claude.cmd"):
                 return type("R", (), {"stdout": b"2.1.206", "stderr": b"", "returncode": 0})()
@@ -934,6 +1193,7 @@ class TestNpmPeerCanaryAndRetry:
                 pkg_at_version = argv[argv.index("install") + 2]
                 install_calls.append(pkg_at_version)
                 current_version["v"] = pkg_at_version.split("@")[-1]
+                _npm_package(npm_global, "@anthropic-ai/claude-code", current_version["v"])
                 npm_global.mkdir(parents=True, exist_ok=True)
                 (npm_global / "claude.cmd").write_text("@echo off\n", encoding="utf-8")
                 return type("R", (), {"returncode": 0})()
@@ -1038,6 +1298,7 @@ class TestNpmPeerCanaryAndRetry:
             if "install" in argv:
                 npm_global.mkdir(parents=True, exist_ok=True)
                 (npm_global / "claude.cmd").write_text("@echo off\n", encoding="utf-8")
+                _npm_package(npm_global, "@anthropic-ai/claude-code", "2.2.0")
                 return type("R", (), {"returncode": 0})()
             raise AssertionError(f"unexpected call: {argv}")
 
@@ -1061,6 +1322,7 @@ class TestNpmPeerCanaryAndRetry:
                 (npm_global / "claude.cmd").write_text("@echo off\n", encoding="utf-8")
                 real_exe.parent.mkdir(parents=True, exist_ok=True)
                 real_exe.write_bytes(b"fake claude.exe binary")
+                _npm_package(npm_global, "@anthropic-ai/claude-code", "2.1.206")
                 return type("R", (), {"returncode": 0})()
             if argv[0] == str(real_exe):
                 recorded_canary["argv"] = list(argv)
@@ -1115,6 +1377,7 @@ class TestNpmPeerCanaryAndRetry:
                 (npm_global / "codex.cmd").write_text("@echo off\n", encoding="utf-8")
                 codex_js.parent.mkdir(parents=True, exist_ok=True)
                 codex_js.write_text("// fake codex.js", encoding="utf-8")
+                _npm_package(npm_global, "@openai/codex", "0.144.6")
                 return type("R", (), {"returncode": 0})()
             if argv[0] == str(node_exe) and argv[1] == str(codex_js):
                 recorded_canary["argv"] = list(argv)
@@ -1142,6 +1405,7 @@ class TestNpmPeerCanaryAndRetry:
             if "install" in argv:
                 npm_global.mkdir(parents=True, exist_ok=True)
                 (npm_global / "claude.cmd").write_text("@echo 2.1.206\n", encoding="utf-8")
+                _npm_package(npm_global, "@anthropic-ai/claude-code", "2.1.206")
                 return type("R", (), {"returncode": 0})()
             if argv[0] == "claude.cmd":
                 recorded_canary["argv"] = list(argv)
@@ -1227,8 +1491,41 @@ def test_deploy_respects_only_filter(monkeypatch, tmp_path):
     assert "nodejs" not in called_runtimes
 
 
-def test_drain_deferred_lazy_respects_active_only_filter(tmp_path, monkeypatch):
-    """When _ACTIVE_ONLY_FILTER is active, unrelated deferred items remain in queue and are not retried."""
+def test_drain_deferred_lazy_retires_terminal_failure(tmp_path, monkeypatch):
+    root = _make_sys_dir(tmp_path)
+    pv._add_deferred(root, "demo", "tool")
+    calls = []
+
+    def fail(name, *args):
+        calls.append(name)
+        return {"status": "governance_required", "detail": "Download rejected"}
+
+    monkeypatch.setattr(pv, "ensure_tool", fail)
+    pv._drain_deferred_lazy(None, root)
+    pv._drain_deferred_lazy(None, root)
+    assert calls == ["demo"]
+    assert pv._load_deferred(root) == {}
+
+
+def test_drain_deferred_lazy_rechecks_entry_after_lock(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from core import consumers
+
+    root = _make_sys_dir(tmp_path)
+    pv._add_deferred(root, "demo", "tool")
+
+    @contextmanager
+    def acquire(*args):
+        pv._remove_deferred(root, "demo", "tool")
+        yield
+
+    monkeypatch.setattr(consumers, "writer", acquire)
+    monkeypatch.setattr(pv, "ensure_tool", lambda *a: pytest.fail("Retried an already retired entry"))
+    pv._drain_deferred_lazy(None, root)
+    assert pv._load_deferred(root) == {}
+
+
+def test_drain_deferred_lazy_keeps_refused_item(tmp_path, monkeypatch):
     sys_dir = tmp_path / "_sys"
     def_file = pv._get_deferred_path(sys_dir)
     def_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1240,19 +1537,12 @@ def test_drain_deferred_lazy_respects_active_only_filter(tmp_path, monkeypatch):
     }
     def_file.write_text(json.dumps(deferred_initial), encoding="utf-8")
 
-    called_tools = []
-    monkeypatch.setattr(pv, "ensure_tool", lambda name, *a, **kw: called_tools.append(name) or {"status": "success"})
+    def ensure(name, *args, **kwargs):
+        return {"status": "success" if name == "sqlite" else "in_use_deferred"}
 
-    # Set active filter to only sqlite
-    monkeypatch.setattr(pv, "_ACTIVE_ONLY_FILTER", {"sqlite"})
-    monkeypatch.setattr(pv, "_LAZY_DRAINING", False)
-
+    monkeypatch.setattr(pv, "ensure_tool", ensure)
     pv._drain_deferred_lazy(None, sys_dir)
 
-    # Only sqlite should be drained/called
-    assert called_tools == ["sqlite"]
-
-    # ripgrep must remain in deferred queue
     remaining = json.loads(def_file.read_text(encoding="utf-8"))
     assert "tool:ripgrep" in remaining
     assert "tool:sqlite" not in remaining
@@ -1348,6 +1638,7 @@ def test_install_atomic_swap_locked_defers_and_rolls_back(tmp_path, monkeypatch)
 
     assert res["status"] == "in_use_retry_at_session_boundary"
     assert "Swap to active locked" in res["detail"]
+    assert pv._ensure_result(res) == 0
 
     # Active dir must have been safely restored from old_dir
     assert tool_dir.exists()
@@ -1603,7 +1894,7 @@ def test_official_exiftool_archive_keeps_runtime_and_command(tmp_path, monkeypat
     system = _make_sys_dir(tmp_path, {"exiftool": cfg})
     monkeypatch.setattr(pv, "_secure_download", lambda url, path: shutil.copyfile(archive, path))
     monkeypatch.setattr(pv, "_run_canary", lambda folder, canary: (
-        (folder / canary["argv"][0]).is_file(), "fixture"))
+        (folder / canary["argv"][0]).is_file(), cfg["version"]))
     result = pv.ensure_tool("exiftool", sys_dir=system)
     assert result["status"] == "success", result
     installed = system / "tools/exiftool"

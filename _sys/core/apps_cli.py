@@ -41,6 +41,7 @@ def _parser():
     p.add_argument("name", nargs="?")
     for opt in ("add", "feature", "choose", "setting"):
         p.add_argument("--" + opt, action="append", default=[])
+    p.add_argument("--allow-in-use", action="append", default=[], metavar="ID@scope")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--from", dest="source")
     source.add_argument("--exit-code", type=int)
@@ -279,6 +280,16 @@ def select(c, ask=input, *, choices=None, initial=(), managed=None):
 _path = apps_environment_cli.caller_path
 
 
+def _print_writer_review(body):
+    if body["intent"].get("exact"):
+        for key, (before, after) in body.get("writer_review", {}).get("targets", {}).items():
+            print(key, before or "unknown", "->", after or "unknown")
+    for key, project, policy in body.get("writer_review", {}).get("consumers", ()):
+        print(key, project, ", ".join(f"{kind.replace('_', ' ')} {value}" for kind, value in policy.items()))
+    for key in body["intent"].get("allow_in_use", ()):
+        print("Allow in use", key)
+
+
 def _print_plan(body):
     for key, guidance in body["feature_guidance"].items():
         print("Feature", key, "-", guidance)
@@ -290,7 +301,32 @@ def _print_plan(body):
         "| max transfer bytes",
         sum(x["download_bytes"] for x in body["actions"]),
     )
+    _print_writer_review(body)
     print("Approval digest:", apps_plan.digest(body))
+
+
+def _publish_plan(body, options):
+    envelope = {"body": body, "digest": apps_plan.digest(body)}
+    command = None
+    if options.write_plan and body["status"] == "READY":
+        with _path(options.write_plan).open("x", encoding="utf-8") as output:
+            json.dump(envelope, output, indent=2)
+        command = apps_environment_ops.format_command("engram", "apps", "apply", "--plan",
+                                                       str(_path(options.write_plan)), "--approve", envelope["digest"])
+        if options.json:
+            print(command, file=sys.stderr)
+    if options.json:
+        print(json.dumps(envelope))
+        return envelope
+    if body.get("kind") == "scoped-provisioner":
+        _print_writer_review(body)
+        print("Source:", body["source"])
+        print("Approval digest:", envelope["digest"])
+    else:
+        _print_plan(body)
+    if command:
+        print(command)
+    return envelope
 
 
 PROFILE_FIELDS = ("requested", "features", "choices", "portable_only", "offline")
@@ -424,6 +460,11 @@ def _main(root, args):
     if args[:1] == ["environment"]:
         return apps_environment_cli.run(root, args[1:])
     a = parser.parse_args(args)
+    exact = dict(value.split("=", 1) for value in a.add if "=" in value)
+    if (exact or a.allow_in_use) and not (a.action == "plan" and (a.update or a.rollback)):
+        parser.error("Exact --add and --allow-in-use require plan --update or --rollback")
+    if len(exact) != sum("=" in value for value in a.add):
+        parser.error("Name each exact target once")
     version_view = a.action == "check" and not (a.add or a.feature)
     if a.all and not version_view:
         parser.error("--all requires a check without a selection")
@@ -749,6 +790,31 @@ def _main(root, args):
         return report.get("exit_code", 0)
     if a.plan or a.approve:
         parser.error("Approval is only valid with apply")
+    retry_flags = [flag for flag, enabled in (("--json", a.json), ("--details", a.details)) if enabled]
+    if exact:
+        from core import apps_check, manual_update
+
+        report = apps_check.inspect(root, offline=True)
+        matches = apps_check.resolve_consumer_targets(report["rows"], exact)
+        selected, provisioned = {}, False
+        for key, rows in matches.items():
+            if len(rows) != 1:
+                raise ValueError("Choose one verified copy per exact target using its full key from apps check")
+            row, = rows
+            selected[row["key"]] = exact[key]
+            provisioned |= row["owner"] not in {"file", "addon"}
+        if len(selected) != len(exact):
+            raise ValueError("Name each exact target once")
+        exact = selected
+        if provisioned:
+            if a.overlay or a.source or a.profile or a.save_profile or a.portable_only or a.choose:
+                parser.error("Exact provisioner plans use the installed owner configuration")
+            request = apps_plan.intent(
+                [value for value in a.add if "=" not in value], features=a.feature, offline=a.offline,
+                operation="rollback" if a.rollback else "update", exact=exact, allow_in_use=a.allow_in_use)
+            _publish_plan(manual_update.scoped_plan(root, request, report=report, retry_flags=retry_flags,
+                                                    retry_output=a.write_plan), a)
+            return 0
     c = apps_catalog.load(root, _path(a.overlay) if a.overlay else None)
     if a.action == "path":
         print(apps_store.location(root, a.name))
@@ -818,11 +884,13 @@ def _main(root, args):
         )
     while True:
         request = apps_plan.intent(
-            a.add,
+            [value for value in a.add if "=" not in value],
             features=a.feature,
             choices=choices,
             offline=a.offline,
             portable_only=a.portable_only,
+            exact=exact,
+            allow_in_use=a.allow_in_use,
             operation="update"
             if a.update
             else "rollback"
@@ -871,16 +939,14 @@ def _main(root, args):
             ):
                 return 0
             body = subset
-    envelope = {"body": body, "digest": apps_plan.digest(body)}
+    if body["status"] == "READY" and (a.action == "plan" or a.action is None):
+        retry_flags.extend(arg for flag, value in (("--from", a.source), ("--overlay", a.overlay),
+                                                   ("--save-profile", a.save_profile))
+                           if value for arg in (flag, value))
+        apps_store.review_consumers(root, c, body, retry_flags=retry_flags, retry_output=a.write_plan)
     if a.save_profile:
         _save_selection(_path(a.save_profile), request)
-    if a.write_plan:
-        with _path(a.write_plan).open("x", encoding="utf-8") as f:
-            json.dump(envelope, f, indent=2)
-    if a.json:
-        print(json.dumps(envelope))
-    else:
-        _print_plan(body)
+    envelope = _publish_plan(body, a)
     if (
         a.action is None
         and not a.save_profile

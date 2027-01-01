@@ -90,10 +90,17 @@ def preview_advice(operation):
 
 
 def format_command(*arguments):
-    if os.name == "nt":
-        return " ".join(arg if arg and all(c.isalnum() or c in "-_./:\\" for c in arg)
-                        else '"' + arg + '"' for arg in arguments)
-    return shlex.join(arguments)
+    if os.name != "nt":
+        return shlex.join(arguments)
+
+    def quote(arg):
+        if arg and all(c.isalnum() or c in "-_./:\\" for c in arg):
+            return arg
+        if any(c in arg for c in '$`"'):
+            return "'" + arg.replace("'", "''") + "'"
+        return '"' + arg + '"'
+
+    return " ".join(map(quote, arguments))
 
 
 def preview_command(scope, *options):

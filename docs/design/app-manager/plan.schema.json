@@ -92,6 +92,15 @@
         },
         "portable_only": {
           "type": "boolean"
+        },
+        "exact": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "minLength": 1}
+        },
+        "allow_in_use": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
         }
       },
       "required": [
@@ -131,6 +140,27 @@
       "additionalProperties": {
         "type": "string",
         "minLength": 1
+      }
+    },
+    "writer_review": {
+      "type": "object",
+      "required": ["targets", "consumers"],
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "items": {"type": ["string", "null"]}
+          }
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "array", "minItems": 3, "maxItems": 3,
+            "prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "object"}]
+          }
+        }
       }
     },
     "actions": {

@@ -60,15 +60,30 @@ def _utc_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ")
 
 
-def _sha256_file(path: Path) -> str:
-    return provisioner._hash_file(path, "sha256")
-
-
 def _read_json(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return _parse_json(path, path.read_bytes())
+
+
+def _parse_json(path: Path, raw: bytes) -> dict[str, Any]:
+    data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a JSON object")
     return data
+
+
+def _declaration_before(path: Path, *, optional=False):
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        source = path.parent / "defaults" / path.name
+        try:
+            raw = source.read_bytes()
+        except FileNotFoundError:
+            if not optional:
+                raise
+            return None, {}, False
+        return raw, _parse_json(source, raw), False
+    return raw, _parse_json(path, raw), True
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
@@ -191,15 +206,16 @@ def discover_updates(
     allow_major_runtime_upgrade: bool = False,
     force_refresh: bool = False,
     ttl_seconds: int = version_resolver.DEFAULT_CACHE_TTL_SECONDS,
+    root: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
-    defaults_dir = _SYS_DIR / "defaults" if RUNTIMES_PATH.parent == _SYS_DIR else RUNTIMES_PATH.parent / "defaults"
-    runtimes_source = RUNTIMES_PATH if RUNTIMES_PATH.exists() else (defaults_dir / "runtimes.json")
-    catalog_source = CATALOG_PATH if CATALOG_PATH.exists() else (defaults_dir / provisioner.TOOL_CATALOG_FILENAME)
-    base_sha = _sha256_file(runtimes_source)
-    catalog_base_sha = _sha256_file(catalog_source) if catalog_source.exists() else None
-    runtimes = _read_json(runtimes_source)
+    runtimes_path = RUNTIMES_PATH if root is None else root / "runtimes.json"
+    catalog_path = CATALOG_PATH if root is None else root / provisioner.TOOL_CATALOG_FILENAME
+    runtime_bytes, runtimes, _ = _declaration_before(runtimes_path)
+    catalog_bytes, catalog, _ = _declaration_before(catalog_path, optional=True)
+    assert runtime_bytes is not None
+    base_sha = hashlib.sha256(runtime_bytes).hexdigest()
+    catalog_base_sha = hashlib.sha256(catalog_bytes).hexdigest() if catalog_bytes is not None else None
     proposed = copy.deepcopy(runtimes)
-    catalog = _read_json(catalog_source) if catalog_source.exists() else {}
     proposed_catalog = copy.deepcopy(catalog)
 
     payload: dict[str, Any] = {
@@ -253,7 +269,7 @@ def discover_updates(
             "provider": str(provider),
             "current_version": current_version,
             "discovery_id": str(cfg.get("discovery_id")),
-            "cache_path": DISCOVERY_CACHE_PATH,
+            "cache_path": DISCOVERY_CACHE_PATH if root is None else state_paths.discovery_cache(root),
             "force_refresh": force_refresh,
             "ttl_seconds": ttl_seconds,
         }
@@ -268,7 +284,7 @@ def discover_updates(
 
         if name == "python":
             from core import repair
-            status = repair.python_update_status(RUNTIMES_PATH.parent, pin={
+            status = repair.python_update_status(runtimes_path.parent, pin={
                 "version": current_version, "url": cfg.get("url", ""), "sha256": cfg.get("sha256")},
                 discovery=discovery)
             payload["python_status"] = status
@@ -379,7 +395,23 @@ def prune_tool_update_archives(archive_root: Path = ARCHIVE_ROOT, keep: int = RE
         shutil.rmtree(old, ignore_errors=True)
 
 
+def _proposal_digest(payload, proposed, proposed_catalog):
+    from core.apps_plan import digest
+
+    return digest([{key: value for key, value in payload.items() if key != "proposal_digest"},
+                   proposed, proposed_catalog])
+
+
 def write_proposal_artifacts(payload: dict[str, Any], runtimes: dict[str, Any], proposed: dict[str, Any], catalog: dict[str, Any], proposed_catalog: dict[str, Any]) -> Path:
+    from core import consumers
+
+    changes_declarations = runtimes != proposed or catalog != proposed_catalog
+    if changes_declarations:
+        root = RUNTIMES_PATH.parent
+        payload["writer_review"], _ = consumers.guarded(
+            root, lambda: _declaration_copies(root, runtimes, proposed, catalog, proposed_catalog),
+            observe_only=True,
+        )
     artifact_dir = ARCHIVE_ROOT / _utc_stamp()
     suffix = 1
     while artifact_dir.exists():
@@ -388,6 +420,8 @@ def write_proposal_artifacts(payload: dict[str, Any], runtimes: dict[str, Any], 
     artifact_dir.mkdir(parents=True, exist_ok=False)
 
     payload["artifact_dir"] = _display_path(artifact_dir)
+    if changes_declarations:
+        payload["proposal_digest"] = _proposal_digest(payload, proposed, proposed_catalog)
     proposal_path = artifact_dir / "proposal.json"
     proposed_path = artifact_dir / "runtimes.proposed.json"
     diff_path = artifact_dir / "runtimes.diff"
@@ -424,35 +458,26 @@ def write_proposal_artifacts(payload: dict[str, Any], runtimes: dict[str, Any], 
     return artifact_dir
 
 
-def verify_proposal_still_valid(artifact_dir: str | Path) -> bool:
-    proposal_path = Path(artifact_dir) / "proposal.json"
+def verify_proposal_still_valid(artifact_dir: str | Path, *, proposal: dict[str, Any] | None = None) -> bool:
     try:
-        proposal = _read_json(proposal_path)
-    except (OSError, json.JSONDecodeError, ValueError):
+        if proposal is None:
+            proposal = _read_json(Path(artifact_dir) / "proposal.json")
+        _approved_before(proposal)
+    except (OSError, ValueError):
         return False
-    expected = proposal.get("base_sha256")
-    if not isinstance(expected, str) or not expected:
-        return False
-    defaults_dir = _SYS_DIR / "defaults" if RUNTIMES_PATH.parent == _SYS_DIR else RUNTIMES_PATH.parent / "defaults"
-    try:
-        runtimes_source = RUNTIMES_PATH if RUNTIMES_PATH.exists() else (defaults_dir / "runtimes.json")
-        current = _sha256_file(runtimes_source)
-    except OSError:
-        return False
-    if current != expected:
-        return False
-
-    expected_catalog = proposal.get("catalog_base_sha256")
-    if expected_catalog is not None:
-        try:
-            catalog_source = CATALOG_PATH if CATALOG_PATH.exists() else (defaults_dir / provisioner.TOOL_CATALOG_FILENAME)
-            current_catalog = _sha256_file(catalog_source) if catalog_source.exists() else None
-        except OSError:
-            return False
-        if current_catalog != expected_catalog:
-            return False
-
     return True
+
+
+def _approved_before(proposal):
+    runtimes = _declaration_before(RUNTIMES_PATH)
+    catalog = _declaration_before(CATALOG_PATH, optional=True)
+    runtime_bytes, catalog_bytes = runtimes[0], catalog[0]
+    if runtime_bytes is None or hashlib.sha256(runtime_bytes).hexdigest() != proposal.get("base_sha256"):
+        raise ValueError("stale proposal: current runtimes.json sha256 does not match proposal base_sha256")
+    expected = proposal.get("catalog_base_sha256")
+    if expected is not None and (catalog_bytes is None or hashlib.sha256(catalog_bytes).hexdigest() != expected):
+        raise ValueError("stale proposal: current catalogue sha256 does not match proposal catalog_base_sha256")
+    return runtimes, catalog
 
 
 def _resolve_artifact_dir_under_archive(artifact_dir: str | Path) -> Path:
@@ -493,11 +518,78 @@ def _run_install_step() -> subprocess.CompletedProcess:
     )
 
 
+def _declaration_copies(root, before, after, old_catalog, new_catalog, *, repairs=()):
+    targets, npm_targets, locations = {}, {}, {}
+    npm_names = set()
+    replaces_node = False
+    for kind, old, new in [
+        ("runtime", before.get("runtimes", {}), after.get("runtimes", {})),
+        ("tool", before.get("tools", {}), after.get("tools", {})),
+        ("peer", {row["tool_id"]: row for row in old_catalog.get("tools", ())},
+                 {row["tool_id"]: row for row in new_catalog.get("tools", ())}),
+    ]:
+        for name in sorted(old.keys() | new.keys()):
+            previous, target = old.get(name, {}), new.get(name, {})
+            repair = f"{'tool' if kind == 'peer' else kind}/{name}" in repairs
+            if (previous == target and not repair) or (kind == "runtime" and name == "python"):
+                continue
+            replaces_node |= kind == "runtime" and name == "nodejs"
+            for index, config in enumerate((previous, target)):
+                if config:
+                    pkg = provisioner.npm_peer_package(config)
+                    key = f"npm:{pkg}@npm" if pkg else f"provisioner:{name}@shared"
+                    versions = (npm_targets if pkg else targets).setdefault(key, [None, None])
+                    folder, names = provisioner.declaration_location(root, kind, name, config)
+                    receipt_dir = root / "tools" / name if pkg else folder
+                    versions[index] = (provisioner._receipt_version(receipt_dir / ".install_manifest.json")
+                                       if repair and index == 0 else config.get("version"))
+                    if pkg:
+                        npm_names.update(names)
+                    else:
+                        locations.setdefault((key, folder), set()).update(names)
+    groups = [((key,), (folder,), tuple(sorted(names))) for (key, folder), names in locations.items()
+              if provisioner.has_installation_files(folder)]
+    if npm_targets or replaces_node:
+        for neighbor, versions in provisioner._npm_write_set(root, include_bundled=replaces_node).items():
+            npm_targets.setdefault(neighbor, list(versions))
+        targets.update(npm_targets)
+        if replaces_node:
+            node_key = "provisioner:nodejs@shared"
+            npm_targets = {node_key: targets[node_key], **npm_targets}
+        groups.extend(provisioner._npm_groups(root, npm_targets, next(iter(npm_targets)), sorted(npm_names)))
+    return targets, groups
+
+
+def _restore_selection(published, previous, names, *, catalogue=False):
+    """Restore selected entries from this transaction's before-image."""
+    catalogue_entries = {}
+    if catalogue:
+        old = {row["tool_id"]: row for row in previous.get("tools", ())}
+        catalogue_entries = {row["tool_id"]: row for row in published.get("tools", ())}
+        sections = [(old, catalogue_entries)]
+    else:
+        published = {**published, **{key: dict(published[key]) for key in ("runtimes", "tools") if key in published}}
+        sections = [(previous.get(key, {}), published[key]) for key in ("runtimes", "tools") if key in published]
+    reverted = set()
+    for old, new in sections:
+        for name in names:
+            if old.get(name) == new.get(name):
+                continue
+            if name in old:
+                new[name] = old[name]
+            else:
+                new.pop(name, None)
+            reverted.add(name)
+    return ({**published, "tools": list(catalogue_entries.values())} if catalogue else published), reverted
+
+
 def apply_proposal(
     artifact_dir: str | Path,
     *,
     yes: bool = False,
     install: bool = False,
+    reconcile=None,
+    approved_digest: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     result: dict[str, Any] = {
         "artifact_dir": str(artifact_dir),
@@ -527,10 +619,6 @@ def apply_proposal(
 
     result["planned_changes"] = _planned_changes(proposal)
 
-    if not verify_proposal_still_valid(resolved_dir):
-        result["errors"].append("stale proposal: current runtimes.json sha256 does not match proposal base_sha256")
-        return EXIT_INVALID_PROPOSAL, result
-
     try:
         proposed = _read_json(proposed_path)
     except (OSError, json.JSONDecodeError, ValueError) as exc:
@@ -550,32 +638,103 @@ def apply_proposal(
             result["errors"].append(f"invalid tool-catalog.proposed.json: {exc}")
             return EXIT_INVALID_PROPOSAL, result
 
+    saved_digest = proposal.get("proposal_digest")
+    review = proposal.get("writer_review")
+    if saved_digest is None and review is None and approved_digest is None:
+        review = {"targets": {}, "consumers": []}
+    elif (not isinstance(review, dict) or not isinstance(review.get("consumers"), list)
+            or not isinstance(review.get("targets"), dict)
+            or saved_digest != _proposal_digest(proposal, proposed, proposed_catalog)
+            or (approved_digest is not None and approved_digest != saved_digest)):
+        result["errors"].append("Stale or modified proposal. Generate a fresh preview.")
+        return EXIT_INVALID_PROPOSAL, result
+    if saved_digest is not None:
+        result.update(proposal_digest=saved_digest, consumers=review["consumers"])
+
     if not yes:
+        if not verify_proposal_still_valid(resolved_dir, proposal=proposal):
+            result["errors"].append("stale proposal: current runtimes.json sha256 does not match proposal base_sha256")
+            return EXIT_INVALID_PROPOSAL, result
         result["confirmation_required"] = True
         return EXIT_CONFIRMATION_REQUIRED, result
 
+    from core import consumers, env_ops
+    from core.registrar import _atomic_write_bytes
+
     try:
-        defaults_dir = _SYS_DIR / "defaults" if RUNTIMES_PATH.parent == _SYS_DIR else RUNTIMES_PATH.parent / "defaults"
-        runtimes_source = RUNTIMES_PATH if RUNTIMES_PATH.exists() else (defaults_dir / "runtimes.json")
-        catalog_source = CATALOG_PATH if CATALOG_PATH.exists() else (defaults_dir / provisioner.TOOL_CATALOG_FILENAME)
-        shutil.copy2(runtimes_source, backup_path)
-        if has_catalog_update and catalog_source.exists():
-            shutil.copy2(catalog_source, catalog_backup_path)
+        with consumers.writer(RUNTIMES_PATH.parent, env_ops.new_op_id("apply-declarations")):
+            try:
+                runtimes, catalog = _approved_before(proposal)
+            except (OSError, ValueError) as exc:
+                result["errors"].append(str(exc))
+                return EXIT_INVALID_PROPOSAL, result
+            root = RUNTIMES_PATH.parent
+            previous, previous_catalog = runtimes[1], catalog[1] if has_catalog_update else {}
 
-        _atomic_write_json(RUNTIMES_PATH, proposed)
-        try:
+            def copies():
+                if saved_digest is None and (previous != proposed or previous_catalog != proposed_catalog):
+                    raise consumers.Refused("Proposal has no declaration approval. Generate a fresh preview.")
+                return _declaration_copies(root, previous, proposed, previous_catalog, proposed_catalog)
+
+            verified = False
+            written = []
+            declarations = [(RUNTIMES_PATH, proposed, backup_path, runtimes)]
             if has_catalog_update:
-                _atomic_write_json(CATALOG_PATH, proposed_catalog)
-        except OSError as catalog_exc:
-            # Revert runtimes.json if catalog write fails
-            shutil.copy2(backup_path, RUNTIMES_PATH)
-            raise OSError(f"catalog apply failed, reverted runtimes.json: {catalog_exc}")
+                declarations.append((CATALOG_PATH, proposed_catalog, catalog_backup_path, catalog))
 
-        result["applied"] = True
-        result["backup_path"] = _display_path(backup_path)
-        if has_catalog_update:
-            result["catalog_backup_path"] = _display_path(catalog_backup_path)
-    except OSError as exc:
+            def publish():
+                for _, _, backup, (raw, _, _) in declarations:
+                    if raw is not None:
+                        backup.write_bytes(raw)
+                for path, data, _, before in declarations:
+                    try:
+                        _atomic_write_json(path, data)
+                    except OSError as exc:
+                        if path == CATALOG_PATH:
+                            raise OSError(f"catalog apply failed, reverted runtimes.json: {exc}") from exc
+                        raise
+                    written.append((path, before))
+
+            def verify(_):
+                nonlocal verified
+                if any(_read_json(path) != data for path, data, _, _ in declarations):
+                    raise ValueError("Could not verify published declarations")
+                verified = True
+                if reconcile is not None and (names := reconcile()):
+                    print(f"\nReverting {len(names)} failed/deferred component(s)...")
+                    reverted = set()
+                    for path, data, _, (_, previous, _) in declarations:
+                        current = _read_json(path)
+                        restored, changed = _restore_selection(data, previous, names, catalogue=path == CATALOG_PATH)
+                        if changed:
+                            if current != data:
+                                raise ValueError(f"Cannot restore changed declaration {path.name}")
+                            _atomic_write_json(path, restored)
+                            reverted.update(changed)
+                    result["reverted"] = sorted(reverted)
+
+            def restore():
+                if verified:
+                    return
+                for path, (raw, _, was_live) in reversed(written):
+                    if was_live and raw is not None:
+                        _atomic_write_bytes(path, raw)
+                    else:
+                        path.unlink(missing_ok=True)
+
+            consumers.guarded(root, copies, publish, approved=review, verify=verify, restore=restore)
+            result["applied"] = True
+            result["backup_path"] = _display_path(backup_path)
+            if has_catalog_update:
+                result["catalog_backup_path"] = _display_path(catalog_backup_path)
+    except consumers.Refused as exc:
+        names = [row["tool"] for row in proposal.get("updates_discovered", ()) if isinstance(row, dict) and "tool" in row]
+        selected = exc.key.split(":", 1)[1].rsplit("@", 1)[0] if exc.key else None
+        refused = selected or next(iter(names), None)
+        result.update(completed=[], refused=refused, untouched=[name for name in names if name != refused])
+        result["errors"].append(f"apply failed: {exc}")
+        return EXIT_ERROR, result
+    except consumers.LOCK_ERRORS as exc:
         result["errors"].append(f"apply failed: {exc}")
         return EXIT_ERROR, result
 

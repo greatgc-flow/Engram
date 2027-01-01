@@ -11,6 +11,61 @@ import pytest
 from core import apps_catalog, apps_cli, provisioner
 
 
+def test_writer_requires_exact_scoped_version(installation, capsys):
+    from core import consumers
+
+    write_json(installation / "data/state/tool-consumers.json", {
+        "Example": {"sample-lint@shared": {"pin": "1.0", "tell_first": True}}})
+    targets = {"tool:sample-lint@shared": ("1.0", "2.0")}
+    with pytest.raises(consumers.Refused, match=r"sample-lint@shared.*Example.*pin.*No equivalent retry"):
+        consumers.guarded(installation, lambda: (targets, ()))
+    with consumers.writer(installation, "test"):
+        consumers.guarded(installation, lambda: (targets, ()), lambda: None,
+                          exact={"tool:sample-lint@shared": "2.0"})
+    assert "tell first" in capsys.readouterr().err
+
+
+def test_writer_rejects_damaged_consumer_file(installation):
+    from core import consumers
+
+    write_json(installation / "data/state/tool-consumers.json", {"Example": []})
+    with pytest.raises(ValueError, match="tool-consumers.json"):
+        consumers.guarded(installation, lambda: ({"tool:sample-lint@shared": ("1.0", "2.0")}, ()))
+
+
+def test_writer_override_cannot_authorize_other_copies_in_the_prefix(installation, monkeypatch):
+    from core import consumers
+
+    first, second = "npm:sample-one@npm", "npm:sample-two@npm"
+    monkeypatch.setattr(provisioner, "_is_component_in_use", lambda *args, **kwargs: True)
+    def copies():
+        return {first: ("1.0", "2.0"), second: ("1.0", None)}, [((first, second), (installation,), ("node.exe",))]
+
+    with pytest.raises(consumers.InUse, match="sample-two@npm"):
+        consumers.guarded(installation, copies, overrides=[first])
+    consumers.guarded(installation, copies, overrides=[first, second])
+
+
+def test_override_requires_full_key_when_owners_share_a_short_name(installation):
+    from core import consumers
+
+    targets = {"file:sample@shared": ("1", "2"), "provisioner:sample@shared": ("1", "2")}
+    with pytest.raises(consumers.Refused, match="full key"):
+        consumers.guarded(installation, lambda: (targets, ()), overrides=["sample@shared"])
+
+
+@pytest.mark.parametrize("executable, expected", [("outside/rg.exe", False), ("tools/rg/rg.exe", True), (None, True)])
+def test_writer_probes_executable_and_refuses_incomplete_identity(installation, monkeypatch, executable, expected):
+    from types import SimpleNamespace
+
+    import psutil
+
+    path = str(installation / executable) if executable else None
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [SimpleNamespace(info={"name": "rg.exe", "exe": path})])
+    assert provisioner._is_component_in_use(installation, "ripgrep", paths=(installation / "tools/rg",),
+                                            names=("rg.exe",)) is expected
+
+
 def test_view_resolves_alias_without_overwriting_another_package(installation, capsys):
     modules = provisioner.npm_global_dir(installation) / "node_modules"
     for name, version in [("@openai/codex", "1.2.3"), ("codex", "9.8.7")]:

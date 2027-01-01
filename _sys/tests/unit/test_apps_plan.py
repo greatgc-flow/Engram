@@ -1,10 +1,27 @@
 from pathlib import Path
+import json
+import shutil
+import subprocess
 
 import pytest
 from core import apps_catalog as catalog
 from core import apps_plan as plan
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_retry_command_replays_powershell_arguments():
+    import os
+
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if os.name != "nt" or shell is None:
+        pytest.skip("Windows PowerShell command rendering")
+    path = "cash$variable and 'quote'.json"
+    command = plan.retry_command("update", ["--add", "demo@shared=2"], output=path)
+    result = subprocess.run([shell, "-NoProfile", "-Command",
+                             "$variable = 'expanded'; function engram { ConvertTo-Json -Compress -InputObject $args }; "
+                             + command.removeprefix("Run ")], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout)[-1] == path
 
 
 @pytest.fixture
@@ -89,6 +106,11 @@ def test_contract(c):
     schema = catalog.read(ROOT.parent / "docs/design/app-manager/plan.schema.json")
     for f in c["features"]:
         jsonschema.validate(resolve(c, features=[f]), schema)
+    variant = c["items"]["pandoc"]["variants"][0]
+    body = resolve(c, operation="update", exact={"pandoc@shared": variant["pin"]},
+                   allow_in_use=["pandoc@shared"])
+    body["writer_review"] = {"targets": {"file:pandoc@shared": [None, variant["pin"]]}, "consumers": []}
+    jsonschema.validate(body, schema)
 
 
 def test_T014_no_runtime_extractor(c):
