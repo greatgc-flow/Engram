@@ -59,6 +59,8 @@ def run(root, args):
     preview.add_argument("--direct", action="append", metavar="INSTALLED_PACKAGE")
     preview.add_argument("--runtime", metavar="REVIEWED_PYTHON_HOME")
     preview.add_argument("--write-plan")
+    preview.add_argument("--json", action="store_true", help="Show the npm inventory as JSON. "
+                         "The preview checks launcher and target file presence. Whether they work is untested.")
     listing = commands.add_parser("list")
     listing.add_argument("scope")
     clean = commands.add_parser("clean-leftovers", description="Remove unreferenced generation, input and build folders.")
@@ -85,6 +87,15 @@ def run(root, args):
     retire.add_argument("generation")
     retire.add_argument("--apply", action="store_true")
     selected = parser.parse_args(args)
+    if selected.action == "preview" and selected.scope.casefold() == "npm":
+        from core import apps_npm_preview
+
+        if any(value is not None and value is not False and value != [] for key, value in vars(selected).items()
+               if key not in {"action", "scope", "json"}):
+            preview.error("The npm preview only accepts --json.")
+        return apps_npm_preview.run(root, selected.json)
+    if selected.action == "preview" and selected.json:
+        preview.error("--json is available for the npm preview.")
     if selected.action in ("preview", "rebuild") and selected.index_url is not None:
         preview.error("Custom, credentialed and extra indexes are blocked. Use the default HTTPS index or --index.")
     if selected.action == "list":

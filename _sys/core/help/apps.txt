@@ -7,6 +7,7 @@ Usage: engram apps [--update]
        engram apps list [--category NAME] [--json]
        engram apps inventory [--root DIR ...] [--json | --details]
                              [--write-report FILE]
+       engram apps environment preview npm [--json]
        engram apps why ID
        engram apps review-portakit FILE [--json]
        engram apps verify-model ROLE --overlay STACK --from MODELS [--json]
@@ -33,6 +34,8 @@ Usage: engram apps [--update]
        engram apps review-system ID
 
 Description:
+  The npm preview checks launcher and target file presence.
+  Whether they work is untested.
   Inventory reads local component and environment metadata. Repeat --root
   to compare installations. --write-report requires a new file.
   On Windows, init prepares pinned Python for apps only after confirmation.

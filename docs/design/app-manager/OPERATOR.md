@@ -12,6 +12,8 @@ Run inventory from your own Engram installation in the normal case. The offline 
 
 The [filesystem scan](../../../_sys/core/apps_inventory_scan.py) supplies observed paths and bounded reads. The [environment inventory](../../../_sys/core/apps_environments.py) uses package-root evidence, interpreter records, and owner records to assess candidates.
 
+Run `engram apps environment preview npm` to inspect the global npm prefix, or append `--json` for structured output. The preview shows installed and catalog versions, dependency bindings, residue including standalone programs, and obstructions. It checks launcher and declared target file presence and reports launcher names claimed by multiple packages. Whether launchers work is untested. The preview gives the manual update command for supported catalog tools and names catalog entries without an updater. For packages outside the catalog, use `npm update --global --prefix "PREFIX" PACKAGE`, with the prefix shown by the preview.
+
 ## Manage a Python environment
 
 1. Open PowerShell or Command Prompt in your project folder with `engram` on `PATH`. These examples use the independently owned `ExampleVenv`, the `example-main` package with a `hello` entry point, and the `reviewed-wheels` directory. Engram resolves relative paths from this folder. It accepts an exact full Python distribution with bundled pip or its own provisioned embedded Python and virtualenv. The scope name `main` belongs to the installation's `_sys/env/venv`.
