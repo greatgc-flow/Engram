@@ -53,6 +53,8 @@ def run(root, args):
     mode.add_argument("--remove", action="append", metavar="PACKAGE", help="Remove named packages from main.")
     mode.add_argument("--rollback", metavar="GENERATION")
     mode.add_argument("--undo", action="store_true", help="Exchange main with its previous revision.")
+    mode.add_argument("--repair", action="store_true", help="Restore damaged owned Main files from retained bytes.")
+    mode.add_argument("--reinstall", metavar="PACKAGE", help="Reinstall a recorded Main package from a retained or supplied wheel.")
     mode.add_argument("--restore-previous", action="store_true",
                       help="Resolve the previous main package set for the current Python.")
     mode.add_argument("--adopt", action="store_true", help="Review packages installed or updated with pip by hand.")
@@ -119,11 +121,13 @@ def run(root, args):
             preview.error("--runtime and --direct require takeover")
         if (selected.rollback or selected.undo) and (selected.index or selected.wheel):
             preview.error("Rollback uses retained inputs. Omit --index and --wheel.")
-        if not main and (selected.takeover == "" or selected.remove or selected.undo or selected.restore_previous):
+        if not main and (selected.takeover == "" or selected.remove or selected.undo or selected.restore_previous
+                         or selected.repair or selected.reinstall):
             preview.error("Independent scopes require a takeover path and use generation rollback.")
         if main and selected.rollback and selected.rollback != "previous":
             preview.error("Main only retains its previous revision. Use --undo.")
-        operation = next((name for name in ("add", "update", "remove", "adopt", "rollback", "restore_previous")
+        operation = next((name for name in ("add", "update", "remove", "adopt", "rollback", "restore_previous",
+                                           "repair", "reinstall")
                           if getattr(selected, name)), None)
         if selected.takeover is not None:
             operation = "takeover"
@@ -143,7 +147,7 @@ def run(root, args):
         "kind": "apps-environment", "adapter": "pip", "scope": selected.scope, "operation": operation,
         **paths, "wheels": [caller_path(wheel) for wheel in selected.wheel],
         "requirements": (getattr(selected, "add", None) or getattr(selected, "update", None)
-                         or getattr(selected, "remove", None) or []),
+                         or getattr(selected, "remove", None) or ([selected.reinstall] if operation == "reinstall" else [])),
         "generation": getattr(selected, "rollback", None), "direct": getattr(selected, "direct", None),
     }, {"sys_dir": root})
     output = apps_environment_ops.absolute_plain(caller_path(
@@ -156,7 +160,7 @@ def run(root, args):
         print(apps_environment_ops.preview_advice(operation))
         return 3
     digest = apps_environment_ops.write_plan(output, body)
-    if operation != "rebuild":
+    if operation not in {"rebuild", "repair", "reinstall"}:
         _print_review(body, body.get("target", {}))
     for number, review in body.get("reviews", {}).items():
         print(f"Generation {number}")
@@ -166,7 +170,7 @@ def run(root, args):
         if body["main_previous"] is not None:
             print("After applying, preview an offline return with",
                   apps_environment_ops.preview_command(body["scope"], "--undo"))
-    elif operation not in ("rollback", "rebuild"):
+    elif operation not in ("rollback", "rebuild", "repair", "reinstall"):
         print("After applying, preview an offline return with",
               apps_environment_ops.preview_command(selected.scope, "--rollback", "1"))
     print("Review the plan and its evidence before applying.")

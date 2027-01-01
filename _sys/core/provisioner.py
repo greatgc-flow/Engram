@@ -1859,6 +1859,8 @@ def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
 
 
 def _exit_code(res: dict) -> int:
+    if "exit_code" in res:
+        return int(res["exit_code"])
     status = res.get("status")
     if status in ("success", "already_current", "deferred"):
         return 0
@@ -1867,6 +1869,13 @@ def _exit_code(res: dict) -> int:
     if "Checksum mismatch" in res.get("detail", ""):
         return 2
     return 1
+
+
+def _standalone_deploy(ctx):
+    result = deploy(ctx)
+    if result.get("detail"):
+        print(result["detail"], file=sys.stderr)
+    return _exit_code(result)
 
 
 def _cli_ensure_tool(argv: list[str]) -> int:
@@ -1941,7 +1950,7 @@ if __name__ == "__main__":
 
     # standalone run: build minimal ctx
     _sys = Path(__file__).parent.parent.resolve()
-    sys.path.insert(0, str(_sys / "core"))
+    sys.path.insert(0, str(_sys))
     from root import bootstrap_root_package  # noqa: E402
     bootstrap_root_package(_sys)
     ctx = {
@@ -1952,8 +1961,7 @@ if __name__ == "__main__":
         "state":    {},
     }
     try:
-        result = deploy(ctx)
-        sys.exit(_exit_code(result))
+        sys.exit(_standalone_deploy(ctx))
     except Exception as e:
         print(f"\n[FATAL] {e}")
         traceback.print_exc()

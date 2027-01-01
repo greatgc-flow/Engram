@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from time import monotonic, perf_counter, sleep
 
 import pytest
@@ -148,6 +149,34 @@ def test_adopted_deploy_refuses_before_writes(tmp_path, monkeypatch, flags):
     assert snapshot(tmp_path) == before
 
 
+@pytest.mark.parametrize("entry", ["setup.py", "provisioner.py"])
+@pytest.mark.parametrize("busy", [False, True])
+def test_standalone_deploy_reports_refusal(tmp_path, entry, busy):
+    root = tmp_path / "_sys"
+    source = Path(provisioner.__file__).parents[1]
+    shutil.copytree(source / "core", root / "core", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(source / "defaults", root / "defaults")
+    record = root / "data/state/main-venv.json"
+    record.parent.mkdir(parents=True)
+    record.write_text('{"schema":1,"current":{}}', encoding="utf-8")
+    before = snapshot(root)
+
+    def run():
+        return subprocess.run([sys.executable, "-B", str(root / "core" / entry), "--force"],
+                              cwd=tmp_path, capture_output=True, text=True, timeout=30)
+
+    if busy:
+        with env_lock.guard(root, "standalone-test"):
+            result = run()
+        assert result.returncode == 11
+        assert "finish or close" in (result.stdout + result.stderr).lower()
+    else:
+        result = run()
+        assert result.returncode == 1
+        assert "apps environment preview main" in result.stdout + result.stderr
+    assert snapshot(root) == before
+
+
 @pytest.mark.parametrize("scope", ["packages", "venv", "python"])
 def test_adopted_maintenance_refuses_before_diagnostics(tmp_path, monkeypatch, scope):
     root = tmp_path / "_sys"
@@ -166,6 +195,8 @@ def test_adopted_maintenance_refuses_before_diagnostics(tmp_path, monkeypatch, s
 
 @pytest.mark.timeout(150)
 def test_main_reconciles_changed_declarations_and_undoes(installation, tmp_path, monkeypatch):
+    from core import main_venv
+
     root, live, index = installation
     subprocess.run([str(provisioner.venv_python_exe(root)), "-I", "-B", "-m", "pip", "uninstall", "--yes", "pywinpty"],
                    check=True, capture_output=True)
@@ -183,7 +214,17 @@ def test_main_reconciles_changed_declarations_and_undoes(installation, tmp_path,
     wheel(index, "pywinpty", "88.0")
     plan = tmp_path / "reconcile.json"
     before = snapshot(live)
-    assert preview(root, plan, "--index", index) == 0
+    filtered = []
+    declared_roots = main_venv._declared_roots
+
+    def track_roots(requirements, direct):
+        filtered.append(dict(requirements))
+        return declared_roots(requirements, direct)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(main_venv, "_declared_roots", track_roots)
+        assert preview(root, plan, "--index", index) == 0
+    assert len(filtered) == 1
     body = json.loads(plan.read_bytes())["body"]
     assert body["target"]["packages"]["psutil"]["version"] == "88.0"
     assert body["target"]["packages"]["pywinpty"]["version"] == "88.0"
@@ -310,6 +351,194 @@ def test_main_reports_damaged_distributions(installation, tmp_path, capsys):
     receipt = json.loads((root / "data/state/main-venv.json").read_bytes())["current"]
     assert "missing" not in receipt["packages"]
     assert "Lib/site-packages/missing.py" in receipt["scaffold"]
+
+
+@pytest.mark.timeout(150)
+def test_main_repairs_only_recorded_damage(installation, tmp_path, monkeypatch, capsys):
+    from core import apps_environment_ops, main_venv
+
+    root, live, index = installation
+    site = live / "Lib/site-packages"
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    capsys.readouterr()
+    record = root / main_venv.RECORD
+    original_record = record.read_bytes()
+    original_mtime = record.stat().st_mtime_ns
+    missing = site / "known-1.0.dist-info/RECORD"
+    source = site / "known.py"
+    launcher = live / "Scripts/hello.exe"
+    repaired = {path: path.read_bytes() for path in (missing, source, launcher)}
+    missing.unlink()
+    source.write_bytes(b"changed")
+    launcher.write_bytes(b"damaged")
+    cache = site / "__pycache__"
+    cache.mkdir(exist_ok=True)
+    stale = cache / "known.cpython-315.pyc"
+    source_less = cache / "private.cpython-315.pyc"
+    neighbour = missing.with_name("private.txt")
+    for path in (stale, source_less, neighbour):
+        path.write_bytes(b"keep or discard by ownership")
+
+    untouched = site / "missing.py"
+    untouched.write_bytes(b"leave until reinstall")
+    skipped = site / "missing-1.0.dist-info/RECORD"
+    retained = main_venv._blob(root, file_exchange.digest(skipped))
+    retained.unlink()
+    metadata = skipped.with_name("METADATA")
+    corrupt = main_venv._blob(root, file_exchange.digest(metadata))
+    skipped_checksum = corrupt.name
+    corrupt.write_bytes(b"corrupt retained RECORD")
+    skipped.unlink()
+    plan = tmp_path / "repair.json"
+    assert preview(root, plan, "--repair") == 0
+    output = capsys.readouterr().out
+    for path in (*repaired, source_less, neighbour, untouched, skipped):
+        assert path.relative_to(live).as_posix() in output
+    assert "Missing" in output and "Damaged" in output
+    assert "--reinstall missing" in output
+
+    capsys.readouterr()
+    digest = file_exchange.digest
+    with monkeypatch.context() as patch:
+        def unreadable(path):
+            if path == neighbour:
+                raise PermissionError(f"test unreadable: {path}")
+            return digest(path)
+
+        patch.setattr(file_exchange, "digest", unreadable)
+        assert preview(root, tmp_path / "unreadable.json", "--repair") == 3
+    assert neighbour.name in capsys.readouterr().out
+
+    before = snapshot(live)
+    stale.write_bytes(b"cache changed after approval")
+    assert apply(root, plan) != 0
+    stale.write_bytes(b"keep or discard by ownership")
+    # Public rollback restores damaged bytes and the absence of RECORD after interruption.
+    body = apps_environment_ops.read_plan_evidence(plan, json.loads(plan.read_bytes())["body"])
+    with pytest.raises(env_ops.SimulatedCrash):
+        apps_environment_ops.apply_environment(root, body, crash_after="exchange")
+    assert apply(root, plan) != 0
+    result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--rollback", "--json"]})
+    assert result["phase"] == "ROLLED_BACK"
+    assert snapshot(live).keys() == before.keys()
+    assert {path: value[0] for path, value in snapshot(live).items()} == {
+        path: value[0] for path, value in before.items()
+    }
+    assert apply(root, plan) == 0
+    for path, content in repaired.items():
+        assert path.read_bytes() == content
+    assert not stale.exists() and not skipped.exists()
+    after = snapshot(live)
+    for path in (source_less, neighbour, untouched):
+        relative = path.relative_to(live).as_posix()
+        assert after[relative] == before[relative]
+    assert record.read_bytes() == original_record
+    assert record.stat().st_mtime_ns == original_mtime
+
+    missing.write_bytes(b"known.py,,\n\xff\n")
+    corrupt_record = tmp_path / "corrupt-record.json"
+    assert preview(root, corrupt_record, "--repair") == 0
+    assert apply(root, corrupt_record) == 0
+    assert missing.read_bytes() == repaired[missing]
+
+    wheel(index, "missing", "1.0")
+    reinstall = tmp_path / "reinstall.json"
+    assert preview(root, reinstall, "--reinstall", "missing", "--wheel",
+                   index / "missing-1.0-py3-none-any.whl") == 0
+    assert apply(root, reinstall) == 0
+    new_checksum = file_exchange.digest(skipped)
+    new_retained = main_venv._blob(root, new_checksum)
+    assert file_exchange.digest(new_retained) == new_checksum
+    assert file_exchange.digest(corrupt) == skipped_checksum
+    assert untouched.read_bytes() != b"leave until reinstall"
+
+    skipped.unlink()
+    new_retained.unlink()
+    capsys.readouterr()
+    assert preview(root, tmp_path / "blocked.json", "--repair") == 3
+    guidance = capsys.readouterr().out
+    assert "Use the retained wheel with" in guidance and "--reinstall missing" in guidance
+    saved_wheel = tmp_path / "saved-wheel.json"
+    assert preview(root, saved_wheel, "--reinstall", "missing") == 0
+    assert apply(root, saved_wheel) == 0
+    assert skipped.is_file()
+    assert preview(root, tmp_path / "healthy.json", "--repair") == 3
+
+
+@pytest.mark.timeout(150)
+def test_main_refuses_competing_live_record_claims(installation, tmp_path, capsys):
+    root, live, index = installation
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    site = live / "Lib/site-packages"
+    wheel(index, "known", "2.0", entry=True)
+    modes = {
+        "update": ("--update", "known==2.0", "--index", index),
+        "remove": ("--remove", "known", "--index", index),
+        "reinstall": ("--reinstall", "known"),
+        "repair": ("--repair",),
+    }
+    for name, options in modes.items():
+        if name == "repair":
+            (site / "known.py").write_bytes(b"damaged")
+        assert preview(root, tmp_path / f"approved-{name}.json", *options) == 0
+    (site / "known-1.0.dist-info/RECORD").unlink()
+    wheel(index, "claimant", "1.0", payload={"known.py": "value = 'claimant'\n"})
+    install(live, index, "claimant")
+    before = snapshot(live)
+
+    capsys.readouterr()
+    for name, options in modes.items():
+        assert apply(root, tmp_path / f"approved-{name}.json") != 0
+        captured = capsys.readouterr()
+        assert "Lib/site-packages/known.py is claimed by both known and claimant" in captured.out + captured.err
+        assert preview(root, tmp_path / f"blocked-{name}.json", *options) == 3
+        assert "Lib/site-packages/known.py is claimed by both known and claimant" in capsys.readouterr().out
+    assert snapshot(live) == before
+
+
+def test_main_same_version_wheel_preserves_sourceless_cache_and_lists_exchange(installation, tmp_path, capsys):
+    root, live, index = installation
+    takeover = tmp_path / "takeover.json"
+    assert preview(root, takeover, "--takeover", "--index", index) == 0
+    assert apply(root, takeover) == 0
+    cache = live / "Lib/site-packages/__pycache__/new_module.cpython-315.pyc"
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_bytes(b"private sourceless bytecode")
+    stale = cache.with_name("known.cpython-315.pyc")
+    stale.write_bytes(b"stale owned cache")
+    replacement = tmp_path / "replacement"
+    replacement.mkdir()
+    artifact = wheel(replacement, "known", "1.0", payload={"new_module.py": "value = 42\n"})
+    (live / "Lib/site-packages/known.py").write_bytes(b"damaged")
+    (live / "Lib/site-packages/known-1.0.dist-info/WHEEL").unlink()
+    before = snapshot(live)
+    capsys.readouterr()
+    plan = tmp_path / "replace.json"
+    assert preview(root, plan, "--reinstall", "known", "--wheel", artifact) == 0
+    output = capsys.readouterr().out
+    assert "Removed: none" not in output
+    assert "Removed paths:" in output and "Scripts/hello.exe" in output
+    assert "Removed entry points: hello" in output
+    assert "Added paths:" in output and "Lib/site-packages/new_module.py" in output
+    body = json.loads(plan.read_bytes())["body"]
+    paths = body["main_paths"]
+    assert {path: paths[path]["action"] for path in (
+        "Lib/site-packages/new_module.py", "Lib/site-packages/known.py", "Lib/site-packages/known-1.0.dist-info/WHEEL",
+        cache.relative_to(live).as_posix(), stale.relative_to(live).as_posix(), "Scripts/hello.exe",
+    )} == {
+        "Lib/site-packages/new_module.py": "added", "Lib/site-packages/known.py": "replaced",
+        "Lib/site-packages/known-1.0.dist-info/WHEEL": "restored", cache.relative_to(live).as_posix(): "kept",
+        stale.relative_to(live).as_posix(): "removed", "Scripts/hello.exe": "removed",
+    }
+    assert apply(root, plan) == 0
+    after = snapshot(live)
+    assert {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {
+        path for path, row in paths.items() if row["action"] != "kept"
+    }
 
 
 @pytest.mark.timeout(150)

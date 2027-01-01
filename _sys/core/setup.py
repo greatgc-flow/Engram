@@ -18,7 +18,7 @@ from core.provisioner import deploy  # noqa: F401
 
 if __name__ == "__main__":
     import traceback
-    from core.provisioner import deploy
+    from core.provisioner import _standalone_deploy
 
     _base = _SYS_DIR.parent
     ctx = {
@@ -32,9 +32,7 @@ if __name__ == "__main__":
         "state": {},
     }
     try:
-        from core.provisioner import _exit_code
-        result = deploy(ctx)
-        sys.exit(_exit_code(result))
+        sys.exit(_standalone_deploy(ctx))
     except Exception as e:
         print(f"\n[FATAL] {e}")
         traceback.print_exc()

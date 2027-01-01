@@ -124,15 +124,53 @@ def _launcher(path, target, *, gui=False):
     return str(expected)
 
 
-def _record_rows(record, name):
+def _record_rows(record, name, *, errors="strict"):
     try:
-        with record.open(encoding="utf-8", newline="") as stream:
+        with record.open(encoding="utf-8", errors=errors, newline="") as stream:
             yield from csv.reader(stream, strict=True)
     except (OSError, UnicodeError, csv.Error) as error:
         raise ValueError(f"{name} has an unreadable ownership RECORD at {record}.") from error
 
 
-def _inventory(stage, target, version, *, base=None, damaged=None):
+def _claim(owners, path, name):
+    prior = owners.setdefault(path.casefold(), name)
+    if prior != name:
+        raise ValueError(f"{path} is claimed by both {prior} and {name}.")
+
+
+def _claim_packages(owners, revision):
+    for name, package in revision.get("packages", {}).items():
+        for path in package["files"]:
+            _claim(owners, path, name)
+
+
+def _check_claims(root, site, files, revision):
+    owners, records = {}, {}
+    _claim_packages(owners, revision)
+    for relative in sorted(files):
+        if not relative.casefold().endswith(".dist-info/record"):
+            continue
+        record = root / relative
+        if record.parent.parent != site:
+            continue
+        name = apps_pip._name(record.parent.stem.rpartition("-")[0])
+        for row in _record_rows(record, name, errors="replace"):
+            if not row:
+                continue
+            try:
+                path = _relative_record_path(root, site, row[0])
+            except ValueError:
+                continue  # An invalid path cannot identify a file inside Main.
+            if Path(path).name == "__pycache__" and not any(row[1:]):
+                continue
+            prior = records.setdefault(path.casefold(), record.parent.name)
+            if prior != record.parent.name and owners.get(path.casefold()) == name:
+                raise ValueError(f"{path} is claimed by both {prior} and {record.parent.name}.")
+            _claim(owners, path, name)
+    return owners
+
+
+def _inventory(stage, target, version, *, base=None, damaged=None, recorded=None, claims=None):
     site = pip_runtime._site(stage, version)
     executable = pip_runtime._env_python(target)
     entries = {}
@@ -152,6 +190,10 @@ def _inventory(stage, target, version, *, base=None, damaged=None):
                 if path.is_relative_to(site) and path.suffix != ".pyc":
                     first = path.relative_to(site).parts[0]
                     metadata_members[site / first].add(relative)
+    if recorded is not None:
+        live_claims = _check_claims(stage, site, files, recorded)
+        if claims is not None:
+            claims.update(live_claims)
     scripts = pip_runtime._env_python(stage).parent.relative_to(stage)
     reserved = {"pyvenv.cfg", (scripts / executable.name).as_posix().casefold(),
                 (scripts / "pythonw.exe").as_posix().casefold()}
@@ -217,10 +259,10 @@ def _inventory(stage, target, version, *, base=None, damaged=None):
     return {"packages": packages, "bindings": bindings, "scaffold": scaffold, "links": links}, cache
 
 
-def _observe(root, identity, damaged=None):
+def _observe(root, identity, damaged=None, *, recorded=None, claims=None):
     return _inventory(folder(root), folder(root), identity["version"],
                       base=provisioner.portable_python_exe(root).parent,
-                      damaged=set() if damaged is None else damaged)
+                      damaged=set() if damaged is None else damaged, recorded=recorded, claims=claims)
 
 
 def _blob(root, checksum):
@@ -353,15 +395,21 @@ def _files(revision):
             for path, checksum in package["files"].items()}
 
 
-def _affected_cache(before, after, cache):
-    return {path: checksum for path, checksum in cache.items()
-            if (source := _cached_source(Path(path))) in before and before[source] != after.get(source)}
+def _affected_cache(before, after, cache, claims=None):
+    affected = {}
+    for path, checksum in cache.items():
+        source = _cached_source(Path(path))
+        if source in before and before[source] != after.get(source):
+            if claims is not None:
+                _claim(claims, path, claims[source.casefold()])
+            affected[path] = checksum
+    return affected
 
 
-def _paths(live, current, target, cache, prepared):
+def _paths(live, current, target, cache, claims, prepared):
     before, after = _files(current), _files(target)
     unchanged = {path for path in before.keys() & after.keys() if before[path] == after[path]}
-    before.update(_affected_cache(before, after, cache))
+    before.update(_affected_cache(before, after, cache, claims))
     blocked = current["scaffold"].keys() | current["links"].keys()
     by_case = {path.casefold(): path for path in blocked}
     proposed = {path.casefold(): path for path in after}
@@ -494,7 +542,7 @@ def _resolver_metadata(live, stage, observed, candidates, wheelhouse, removed):
 def _resolve(root, stage, observed, direct, declarations, request, exe, manager, wheelhouse, candidates, rejected,
              *, edited, removed, older, changed):
     installed = observed["packages"]
-    declared = _declared_roots(declarations["requirements"] if changed is None else changed, direct)
+    declared = _declared_roots(declarations["requirements"], direct) if changed is None else changed
     if changed is not None:
         edited.update(declared)
     restore = {}
@@ -674,6 +722,10 @@ def preview(root, request, body):
     raw, record = _read(root)
     previous = record["current"] if record else {}
     action = request["operation"]
+    if action in {"repair", "reinstall"}:
+        if not previous:
+            raise ValueError("Take over Main before repairing owned package files.")
+        return _preview_repair(root, request, body, raw, previous)
     if action == "auto" and not previous:
         action = body["operation"] = "takeover"
     if action == "takeover" and previous:
@@ -692,7 +744,8 @@ def preview(root, request, body):
     if action == "auto":
         action = body["operation"] = "reconcile" if changed else "adopt"
     damaged = set()
-    observed, cache = _observe(root, identity, damaged)
+    claims = {}
+    observed, cache = _observe(root, identity, damaged, recorded=previous, claims=claims)
     notes = body["notes"]
     if damaged:
         notes.append("Damaged distributions, keep unowned bytes: " + ", ".join(sorted(damaged)) + ".")
@@ -748,7 +801,8 @@ def preview(root, request, body):
             staged = _stage_packages(stage / "staged", folder(root), identity, exe, manager, wheelhouse, install)
             target = current | _project(preserved, staged, bindings, packages, install) | {"direct": target_pins}
     _verify_closure(target)
-    _paths(folder(root), current, target, cache, lambda path, checksum: None)
+    _claim_packages(claims, target)
+    _paths(folder(root), current, target, cache, claims, lambda path, checksum: None)
     _check_pending(root)
     if _read(root)[0] != raw:
         raise apps_store.Stale("The main record changed during preview. Create a fresh preview.")
@@ -786,7 +840,7 @@ def apply(root, body, *, crash_after=None):
 
 
 def _check_approval(root, body):
-    raw, _ = _read(root)
+    raw, record = _read(root)
     if file_exchange._hash(raw) != body["before"]:
         raise apps_store.Stale("The main record changed. Create a fresh preview.")
     current = body["main_before"]
@@ -795,18 +849,22 @@ def _check_approval(root, body):
     identity = current["python"]
     if _runtime(root)[0] != identity:
         raise apps_store.Stale("Main Python runtime changed. Create a fresh preview.")
-    observed, cache = _observe(root, identity)
+    claims = {}
+    observed, cache = _observe(root, identity, recorded=record["current"] if record else {}, claims=claims)
+    _claim_packages(claims, body["target"])
     _check_drift(observed, body["observations"][SCOPE], current, adopted=raw is not None)
     if _installed_image(current) != observed:
         raise ValueError("Main before-image does not match the approved live inventory.")
-    return raw, cache
+    return raw, cache, claims
 
 
 def _apply_locked(root, body, held, *, crash_after=None):
     from core import env_lock
 
     _check_pending(root)
-    raw, cache = _check_approval(root, body)
+    if body["operation"] in {"repair", "reinstall"}:
+        return _apply_repair(root, body, held, crash_after)
+    raw, cache, claims = _check_approval(root, body)
     live = folder(root)
     current, prior = body["main_before"], body["main_previous"]
     target = {key: value for key, value in body["target"].items() if key != "found_by_hand"}
@@ -823,7 +881,7 @@ def _apply_locked(root, body, held, *, crash_after=None):
             return staged
         return _verified(_blob(root, checksum), checksum)
 
-    changes = _paths(live, current, target, cache, prepared)
+    changes = _paths(live, current, target, cache, claims, prepared)
     record_path = python_registry._plain(root, RECORD)
     after = json.dumps({"schema": 1, "current": target, "previous": prior},
                        ensure_ascii=True, sort_keys=True).encode("ascii") + b"\n"
@@ -859,12 +917,279 @@ def _apply_locked(root, body, held, *, crash_after=None):
         _verify_removals(live, identity["version"], current, target, changes)
 
     env_lock.settle_writer(root)
-    _, actual_cache = _check_approval(root, body)
-    if _affected_cache(live_files, target_files, actual_cache) != _affected_cache(live_files, target_files, cache):
+    _, actual_cache, actual_claims = _check_approval(root, body)
+    if _affected_cache(live_files, target_files, actual_cache, actual_claims) != _affected_cache(live_files, target_files, cache):
         raise apps_store.Stale("Affected bytecode changed since apply started. Close users of main and retry.")
     record_path.parent.mkdir(parents=True, exist_ok=True)
     return file_exchange.execute(root, changes, record_path, raw, after, verify=verify, recheck=recheck,
                                  crash_after=crash_after, environment_lock=held)
+
+
+def _repair_inventory(root):
+    live = folder(root)
+    files, links, directories = {}, {}, []
+    for relative, path, size in environments._tree_members(
+        live, runtime_links=provisioner.portable_python_exe(root).parent, include_bytecode=True,
+    ):
+        if size is None:
+            directories.append(relative)
+        elif path.is_symlink():
+            links[relative] = os.readlink(path)
+        else:
+            checksum = file_exchange.digest(path)
+            if checksum is None:
+                raise ValueError(f"File disappeared during Main inventory: {path}")
+            files[relative] = checksum
+    return {"files": files, "links": links, "directories": sorted(directories)}
+
+
+def _repair_paths(root, revision, image, desired, allowed, owners, prepared):
+    live, files = folder(root), image["files"]
+    owned = _files(revision)
+    protected = {path.casefold(): path for path in files.keys() | owned.keys() if path not in allowed}
+    new_paths = {path.casefold(): path for path in desired.keys() - allowed}
+    if new_paths:
+        for path in protected.values():
+            for parent in Path(path).parents:
+                if claimed := new_paths.get(parent.as_posix().casefold()):
+                    raise ValueError(f"{claimed} conflicts with a user, unknown or other package path: {path}")
+    for path in desired:
+        apps_artifact.parts(path)
+        for member in (Path(path), *Path(path).parents):
+            if obstruction := protected.get(member.as_posix().casefold()):
+                raise ValueError(f"{path} conflicts with a user, unknown or other package path: {obstruction}")
+    edits = {path: checksum for path, checksum in desired.items() if files.get(path) != checksum}
+    changed = {path.casefold() for path in edits.keys() & owned.keys()}
+    caches = {path: _cached_source(Path(path)) for path in files.keys() - revision["scaffold"].keys() - owned.keys()}
+    for path, source in caches.items():
+        if source and source.casefold() in changed:
+            _claim(owners, path, owners[source.casefold()])
+            edits[path] = None
+    changes = [file_exchange.Change(live / path, files.get(path),
+                                    prepared(path, checksum) if checksum is not None else None, checksum)
+               for path, checksum in sorted(edits.items())]
+    file_exchange.validate_paths(live, [item.path for item in changes])
+    accounted = files.keys() | image["links"].keys() | set(image["directories"])
+    parents = {Path(path).parent.as_posix() for path in accounted}
+    unknown = accounted - owned.keys() - edits.keys() - (set(image["directories"]) & parents)
+    paths = {path: {"action": "kept"} for path in unknown if caches.get(path) not in owned}
+    for path, after in edits.items():
+        action = ("removed" if after is None else "added" if path not in owned
+                  else "replaced" if path in files else "restored")
+        paths[path] = {"action": action, "after": after}
+    return changes, dict(sorted(paths.items()))
+
+
+def _repair_inputs(root, package):
+    for checksum in sorted(set(package["files"].values())):
+        _verified(_blob(root, checksum), checksum)
+
+
+def _preview_reinstall(root, request, revision, identity, exe, manager):
+    names, wheels = request["requirements"], request["wheels"]
+    if len(names) != 1 or len(wheels) > 1 or request.get("index"):
+        raise ValueError("Reinstall needs one package name and at most one local --wheel.")
+    name = apps_pip._name(names[0])
+    package = revision["packages"].get(name)
+    if not package:
+        raise ValueError(f"Main has no recorded package named {name}.")
+    if not wheels:
+        artifact = package["artifact"]
+        if "file" not in artifact:
+            raise ValueError(f"Supply a reviewed wheel for {name}=={package['version']} with --wheel.")
+        wheels = [_verified(_wheel_input(root, artifact), artifact["sha256"])]
+    parent = python_registry._plain(root, environments.PREVIEW_HOME)
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix="preview-", dir=parent))
+    (stage / "scope").write_text(SCOPE, encoding="utf-8")
+    wheelhouse, candidates, rejected = apps_pip._stage_index(None, stage, manager, wheels, raw_scripts=True)
+    filename = wheels[0].name
+    candidate = candidates.get(filename)
+    if not candidate:
+        raise ValueError(f"Cannot stage {filename}: {rejected}")
+    if (candidate["name"] != name or candidate["version"] != package["version"]
+            or not _compatible(filename, set(identity["tags"]))):
+        raise ValueError(f"Supply a compatible wheel for {name}=={package['version']}.")
+    artifact = {"file": filename, "sha256": candidate["sha256"]}
+    staged = _stage_packages(stage / "staged", folder(root), identity, exe, manager, wheelhouse, {name: artifact})
+    bindings = {key: value for key, value in revision["bindings"].items() if value["package"] != name}
+    if bindings.keys() & candidate["bindings"].keys():
+        raise ValueError(f"Entry points for {name} overlap those of another package.")
+    replacement = staged[name] | {"artifact": artifact}
+    return {"name": name, "package": replacement, "bindings": bindings | candidate["bindings"], "stage": stage.name}
+
+
+def _reinstall_revision(revision, reinstall):
+    target = revision | {"packages": revision["packages"] | {reinstall["name"]: reinstall["package"]},
+                         "bindings": reinstall["bindings"]}
+    _verify_closure(target)
+    old = revision["packages"][reinstall["name"]]["files"]
+    desired = dict.fromkeys(old) | reinstall["package"]["files"]
+    return target, desired, old.keys()
+
+
+def _reinstall_inputs(root, selection):
+    stage = python_registry._plain(root, f"{environments.PREVIEW_HOME}/{selection['stage']}")
+    package = selection["package"]
+    artifact = package["artifact"]
+    inputs = {_blob(root, checksum): (f"staged/{path}", checksum) for path, checksum in package["files"].items()}
+    inputs[_wheel_input(root, artifact)] = ("wheels/" + artifact["file"], artifact["sha256"])
+    return [file_exchange.Change(path, before, _verified(python_registry._plain(stage, source), checksum), checksum)
+            for path, (source, checksum) in sorted(inputs.items()) if (before := file_exchange.digest(path)) != checksum]
+
+
+def _preview_repair(root, request, body, raw, revision):
+    if request["operation"] == "repair" and (request.get("wheels") or request.get("index")):
+        raise ValueError("Repair uses retained files. Omit --index and --wheel.")
+    identity, exe, manager = _runtime(root)
+    if identity != revision["python"]:
+        raise ValueError("Main Python changed since adoption. Run engram doctor for interpreter findings.")
+    image = _repair_inventory(root)
+    notes = body["notes"]
+    nonfiles = image["links"].keys() | set(image["directories"])
+    live = folder(root)
+    site = pip_runtime._site(live, identity["version"])
+    owners = _check_claims(live, site, image["files"], revision)
+    target = revision
+    desired = {}
+    for name, package in sorted(revision["packages"].items()):
+        damage = {path: checksum for path, checksum in package["files"].items()
+                  if image["files"].get(path) != checksum}
+        for path in sorted(damage):
+            condition = "Obstructed" if path in nonfiles else "Damaged" if path in image["files"] else "Missing"
+            notes.append(f"{condition} {name}: {path}.")
+        if not damage or request["operation"] == "reinstall":
+            continue
+        try:
+            _repair_inputs(root, package)
+        except (OSError, ValueError) as error:
+            spec = f"{name}=={package['version']}"
+            options = ["--wheel", "REVIEWED_WHEEL.whl"]
+            artifact = package["artifact"]
+            if "file" in artifact:
+                try:
+                    _verified(_wheel_input(root, artifact), artifact["sha256"])
+                except (OSError, ValueError):
+                    pass
+                else:
+                    options = []
+            command = environments.preview_command(SCOPE, "--reinstall", name, *options)
+            guidance = f"With a compatible {spec} wheel, run" if options else "Use the retained wheel with"
+            notes.append(f"Skip {name}. {error}. {guidance} {command}")
+        else:
+            desired.update(damage)
+    if request["operation"] == "reinstall":
+        selection = _preview_reinstall(root, request, revision, identity, exe, manager)
+        target, desired, allowed = _reinstall_revision(revision, selection)
+        _claim_packages(owners, target)
+        body["main_reinstall"] = selection
+        notes.append(f"Reinstall {selection['name']} from {selection['package']['artifact']['file']}.")
+        retained = _reinstall_inputs(root, selection)
+        body["main_inputs"] = {item.path.relative_to(root).as_posix(): item.before for item in retained}
+        before, after = revision["bindings"], target["bindings"]
+        for action, keys in (("Added", after.keys() - before.keys()), ("Removed", before.keys() - after.keys()),
+                             ("Replaced", {key for key in before.keys() & after.keys() if before[key] != after[key]})):
+            if keys:
+                notes.append(f"{action} entry points: " + ", ".join(sorted(keys)) + ".")
+    else:
+        if not notes:
+            raise ValueError("Recorded Main package files match their hashes.")
+        if not desired:
+            raise ValueError("No damaged owned files can be restored from retained bytes.")
+        allowed = desired.keys()
+    _, paths = _repair_paths(root, revision, image, desired, allowed, owners, lambda *_: None)
+    for action in ("added", "restored", "replaced", "removed", "kept"):
+        if names := [path for path, row in paths.items() if row["action"] == action]:
+            label = "Keep user or unknown paths" if action == "kept" else f"{action.title()} paths"
+            notes.append(f"{label}: " + ", ".join(names) + ".")
+    if target != revision:
+        notes.append(f"Replace Main record: {RECORD}.")
+    for path, checksum in body.get("main_inputs", {}).items():
+        notes.append(f"{'Replace' if checksum else 'Add'} retained input: {path}.")
+    _check_pending(root)
+    if _read(root)[0] != raw:
+        raise apps_store.Stale("The main record changed during preview. Create a fresh preview.")
+    body.update(before=file_exchange._hash(raw), observations={SCOPE: apps_plan.digest(image)},
+                main_declarations=_declarations(root), main_paths=paths,
+                changes={}, removed={}, direct=revision["direct"])
+
+
+def _apply_repair(root, body, held, crash_after):
+    from core import env_lock
+
+    if "main_paths" not in body:
+        raise apps_store.Stale("The Main repair plan needs a fresh preview.")
+
+    def approved():
+        raw, record = _read(root)
+        if not record or file_exchange._hash(raw) != body["before"]:
+            raise apps_store.Stale("The main record changed. Create a fresh preview.")
+        if _runtime(root)[0] != record["current"]["python"] or _declarations(root) != body["main_declarations"]:
+            raise apps_store.Stale("Main Python or declarations changed. Create a fresh preview.")
+        image = _repair_inventory(root)
+        revision = record["current"]
+        target = _reinstall_revision(revision, body["main_reinstall"])[0] if body["operation"] == "reinstall" else revision
+        live = folder(root)
+        owners = _check_claims(live, pip_runtime._site(live, revision["python"]["version"]), image["files"], revision)
+        _claim_packages(owners, target)
+        if apps_plan.digest(image) != body["observations"][SCOPE]:
+            raise apps_store.Stale("Main files changed since preview. Create a fresh preview.")
+        return raw, record, image, owners
+
+    approved()
+    env_lock.settle_writer(root)
+    raw, record, image, owners = approved()
+    revision = record["current"]
+    after = raw
+    live = folder(root)
+    retained = []
+    if body["operation"] == "reinstall":
+        selection = body["main_reinstall"]
+        target, desired, allowed = _reinstall_revision(revision, selection)
+        if not re.fullmatch(r"preview-[a-z0-9_]{8}", selection["stage"]):
+            raise ValueError("Invalid Main reinstall plan.")
+        stage = python_registry._plain(root, f"{environments.PREVIEW_HOME}/{selection['stage']}")
+
+        def prepared(path, checksum):
+            return _verified(python_registry._plain(stage, f"staged/{path}"), checksum)
+
+        retained = _reinstall_inputs(root, selection)
+        if {item.path.relative_to(root).as_posix(): item.before for item in retained} != body.get("main_inputs"):
+            raise apps_store.Stale("Retained inputs changed since preview. Create a fresh preview.")
+        if target != revision:
+            after = json.dumps(record | {"current": target}, sort_keys=True).encode("ascii") + b"\n"
+    else:
+        desired = {path: row["after"] for path, row in body["main_paths"].items()
+                   if row["action"] in {"restored", "replaced"}}
+        allowed = desired.keys()
+        owned = _files(revision)
+        if not desired or any(not checksum or owned.get(path) != checksum for path, checksum in desired.items()):
+            raise ValueError("Repair may only restore recorded owned files.")
+        for package in revision["packages"].values():
+            if desired.keys() & package["files"].keys():
+                _repair_inputs(root, package)
+
+        def prepared(path, checksum):
+            return _verified(_blob(root, checksum), checksum)
+
+    changes, paths = _repair_paths(root, revision, image, desired, allowed, owners, prepared)
+    if paths != body["main_paths"]:
+        raise apps_store.Stale("Main path changes differ from the preview. Create a fresh preview.")
+    expected_files = image["files"].copy()
+    for item in changes:
+        path = item.path.relative_to(live).as_posix()
+        if item.after is None:
+            del expected_files[path]
+        else:
+            expected_files[path] = item.after
+
+    def verify():
+        actual = _repair_inventory(root)
+        if actual["files"] != expected_files or actual["links"] != image["links"]:
+            raise ValueError("Main files changed during repair. Close users of Main and retry.")
+
+    return file_exchange.execute(root, changes + retained, python_registry._plain(root, RECORD),
+                                 raw, after, verify=verify, crash_after=crash_after, environment_lock=held)
 
 
 def managed_inventory(root):
