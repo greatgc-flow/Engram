@@ -1,6 +1,10 @@
 import hashlib
 import io
+import json
+import os
 import shutil
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -68,6 +72,227 @@ def plan(root, operation="install"):
 def install(root, operation="install", **kw):
     p = plan(root, operation)
     return store.apply(root, p, p["digest"], **kw)
+
+
+@pytest.mark.parametrize("exact,allowed", [((), False), (("file:pandoc@shared=2",), True),
+                                          (("file:pandoc@shared=1",), False)])
+def test_approved_file_rechecks_pin_after_preview(pilot, exact, allowed):
+    local(pilot)
+    install(pilot)
+    local(pilot, content=b"second", pin="2")
+    prepared = plan(pilot, "update")
+    policy = pilot / "data/state/tool-consumers.json"
+    policy.write_text(json.dumps({"Example": {"pandoc@shared": {"pin": "1"}}}))
+    if allowed:
+        store.apply(pilot, prepared, prepared["digest"], exact=exact)
+    else:
+        with pytest.raises(ValueError, match="Example.*pin"):
+            store.apply(pilot, prepared, prepared["digest"], exact=exact)
+    assert store._state(pilot)["pandoc"]["pin"] == ("2" if allowed else "1")
+
+
+def test_settings_rechecks_hold_at_switch(pilot, tmp_path, monkeypatch, capsys):
+    live = editor(pilot, "1")
+    source = tmp_path / "settings"
+    source.mkdir()
+    (source / "config.xml").write_bytes(b"user")
+    policy = pilot / "data/state/tool-consumers.json"
+    key = "file:notepad++@shared"
+    policy.write_text(json.dumps({"Example": {key: {"tell_first": True}}}))
+    preview = store.import_settings(pilot, "notepad++", source, None)
+    assert capsys.readouterr().err.splitlines() == [f"{key}: Example (tell first)"]
+    copy = store._copy_generation
+
+    def stage(*args, **kwargs):
+        row = copy(*args, **kwargs)
+        policy.write_text(json.dumps({"Example": {key: {"hold": "freeze"}}}))
+        return row
+
+    monkeypatch.setattr(store, "_copy_generation", stage)
+    with pytest.raises(ValueError, match="Example.*hold"):
+        store.import_settings(pilot, "notepad++", source, preview["digest"])
+    assert store.location(pilot, "notepad++").parent == live
+    assert (live / "config.xml").read_bytes() == b"factory"
+    store.import_settings(pilot, "notepad++", source, preview["digest"], exact=(f"{key}=1",))
+    assert (store.location(pilot, "notepad++").parent / "config.xml").read_bytes() == b"user"
+
+
+def test_canonical_settings_preview_without_app_catalog(pilot, tmp_path, capsys):
+    from core import apps_cli
+
+    editor(pilot, "1")
+    source = tmp_path / "settings"
+    source.mkdir()
+    (source / "config.xml").write_bytes(b"user")
+    preview = store.import_settings(pilot, "notepad++", source, None)
+    (pilot / "defaults/apps.json").unlink()
+    assert apps_cli._main(pilot, ["import-settings", "notepad++", "--from", str(source)]) == 0
+    assert json.loads(capsys.readouterr().out) == preview
+
+
+@pytest.mark.parametrize("entry", ["approved", "settings", "picker"])
+@pytest.mark.parametrize("shell", ["cmd", "PowerShell"])
+@pytest.mark.skipif(os.name != "nt", reason="The printed retry uses dispatch.bat")
+def test_app_retry_runs_with_named_paths_from_another_folder(pilot, tmp_path, entry, shell):
+    spaced_root = tmp_path / "install copy" / "_sys"
+    spaced_root.parent.mkdir()
+    pilot.rename(spaced_root)
+    pilot = spaced_root
+    core = pilot / "core"
+    shutil.copytree(ROOT / "core", core, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(ROOT / "dispatch.json", pilot)
+    entry_script = core / "dispatcher.py"
+    if entry == "picker":
+        # A pipe supplies the same selections as an interactive terminal.
+        entry_script = core / "picker_fixture.py"
+        entry_script.write_text('import runpy, sys\nfrom pathlib import Path\n'
+                                'sys.stdin.isatty = lambda: True\n'
+                                'runpy.run_path(str(Path(__file__).with_name("dispatcher.py")), run_name="__main__")\n')
+    (core / "dispatch.bat").write_text(f'@echo off\n"{sys.executable}" "%~dp0{entry_script.name}" %*\n')
+    caller = tmp_path / "original caller"
+    caller.mkdir()
+    outside = tmp_path / "other caller"
+    outside.mkdir()
+    env = {name: value for name, value in os.environ.items()
+           if name not in {"ENGRAM_CALLER_CWD", "PYTHONPATH"}}
+
+    def apps(*args):
+        return subprocess.run([sys.executable, str(entry_script), "apps", *args],
+                              cwd=caller, env=env, capture_output=True, text=True,
+                              input="\n" if entry == "picker" else None)
+
+    if entry == "settings":
+        key = "notepad++"
+        editor(pilot, "1")
+        source = caller / "my settings"
+        source.mkdir()
+        (source / "config.xml").write_bytes(b"new")
+        args = ["import-settings", key, "--from=" + source.name]
+        preview = apps(*args)
+        assert preview.returncode == 0, preview.stderr
+        args += ["--approve", json.loads(preview.stdout)["digest"]]
+        named = [source]
+    else:
+        key = "pandoc"
+        local(pilot)
+        install(pilot)
+        local(pilot, b"second", pin="2")
+        if entry == "approved":
+            prepared = plan(pilot, "update")
+            reviewed = caller / "reviewed plan.json"
+            reviewed.write_text(json.dumps(prepared))
+            args = ["apply", "--plan", reviewed.name, "--approve", prepared["digest"]]
+            named = [reviewed]
+        else:
+            profile = caller / "my profile.json"
+            profile.write_text(json.dumps({k: v for k, v in apps_plan.intent([key], offline=True).items()
+                                           if k in {"requested", "features", "choices", "portable_only", "offline"}}))
+            output = caller / "new plan.json"
+            args = ["--update", "--profile=" + profile.name, "--write-plan", output.name]
+            named = [profile, output]
+
+    policy = pilot / "data/state/tool-consumers.json"
+    policy.write_text(json.dumps({"Example": {f"file:{key}@shared": {"hold": "review"}}}))
+    first = apps(*args)
+    assert first.returncode and "Example (hold review)" in first.stderr
+    retry = next(line.removeprefix(f"{shell}: ") for line in first.stderr.splitlines()
+                 if line.startswith(f"{shell}: "))
+    if shell == "PowerShell":
+        command = ["powershell.exe", "-NoProfile", "-Command", retry]
+    else:
+        command = retry
+    assert all(str(path) in retry for path in named)
+    second = subprocess.run(command, cwd=outside, env=env, shell=shell == "cmd", capture_output=True, text=True,
+                            input="\nAPPLY\n" if entry == "picker" else None)
+    assert second.returncode == 0, (second.stdout, second.stderr)
+    if entry == "picker":
+        assert json.loads(output.read_text())["body"]["actions"][0]["id"] == key
+    binary = store.location(pilot, key)
+    assert ((binary.parent / "config.xml").read_bytes() == b"new" if entry == "settings"
+            else binary.read_bytes() == b"second")
+
+
+@pytest.mark.parametrize("entry", ["picker", "approved", "settings"])
+@pytest.mark.parametrize("case", ["pin", "hold", "alias", "other-owner", "exact", "wrong", "damage", "free", "late", "absent"])
+def test_app_selection_consumer_policy(pilot, tmp_path, monkeypatch, capsys, entry, case):
+    from core import apps_cli
+
+    key = "notepad++" if entry == "settings" else "pandoc"
+    policy = pilot / "data/state/tool-consumers.json"
+    policy.parent.mkdir(parents=True, exist_ok=True)
+    catalog_path = pilot / "defaults/apps.json"
+    if entry == "settings" and case != "absent":
+        editor(pilot, "1")
+    elif entry != "settings" and case != "absent":
+        local(pilot)
+        install(pilot)
+    if entry != "settings":
+        local(pilot, content=b"second", pin="2")
+    catalog = apps_catalog.read(catalog_path)
+    next(row for row in catalog["records"] if row["id"] == key).setdefault("aliases", []).append("fixture-alias")
+    catalog_path.write_text(json.dumps(catalog))
+    identity = {"other-owner": f"provisioner:{key}@shared", "alias": "fixture-alias@shared"}.get(case, f"file:{key}@shared")
+    version = "1" if entry == "settings" else "2"
+    def declare():
+        rule = {"hold": "review"} if case == "hold" else {"pin": "3"}
+        policy.write_text("{" if case == "damage" else json.dumps({"Example": {identity: rule}}))
+
+    exact = [f"file:{key}@shared={version if case == 'exact' else '3'}"] if case in {"exact", "wrong"} else []
+    exact_options = [arg for value in exact for arg in ("--exact", value)]
+    if case not in {"free", "late"}:
+        declare()
+    if entry == "settings":
+        source = tmp_path / "settings"
+        source.mkdir()
+        (source / "config.xml").write_bytes(b"new")
+        copy = store._copy_generation
+        def late_copy(*args, **kwargs):
+            declare()
+            return copy(*args, **kwargs)
+        if case == "late":
+            monkeypatch.setattr(store, "_copy_generation", late_copy)
+        def run():
+            args = ["import-settings", key, "--from", str(source), *exact_options]
+            assert apps_cli._main(pilot, args) == 0
+            review = json.loads(capsys.readouterr().out)
+            assert apps_cli._main(pilot, [*args, "--approve", review["digest"]]) == 0
+    elif entry == "picker":
+        monkeypatch.setattr(apps_cli.sys.stdin, "isatty", lambda: True)
+        monkeypatch.setattr(apps_cli, "select", lambda *a, **kw: [key])
+        def confirm(_):
+            if case == "late":
+                declare()
+            return "APPLY"
+        monkeypatch.setattr("builtins.input", confirm)
+        options = ["--offline", "--update"] if case != "absent" else ["--offline"]
+        def run():
+            assert apps_cli._main(pilot, options + exact_options) == 0
+    else:
+        prepared = plan(pilot, "install" if case == "absent" else "update")
+        reviewed = tmp_path / "reviewed plan.json"
+        reviewed.write_text(json.dumps(prepared))
+        staged = store._stage
+        def late_stage(*args, **kwargs):
+            declare()
+            return staged(*args, **kwargs)
+        if case == "late":
+            monkeypatch.setattr(store, "_stage", late_stage)
+        def run():
+            assert apps_cli._main(pilot, ["apply", "--plan", str(reviewed), "--approve", prepared["digest"],
+                                          *exact_options]) == 0
+
+    if case in {"free", "exact", "other-owner"}:
+        run()
+        active = store.location(pilot, key)
+        assert (active.parent / "config.xml").read_bytes() == b"new" if entry == "settings" else active.read_bytes() == b"second"
+    else:
+        with pytest.raises(ValueError, match="Example|Damaged|installed app"):
+            run()
+        if case != "absent":
+            active = store.location(pilot, key)
+            assert (active.parent / "config.xml").read_bytes() == b"factory" if entry == "settings" else active.read_bytes() == b"first"
+        else:
+            assert key not in store._state(pilot)
 
 
 def test_T047_lifecycle(pilot):

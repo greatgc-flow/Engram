@@ -102,6 +102,7 @@ def _parse_args(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--without-pack", action="store_true")
     parser.add_argument("--without-python-versions", action="store_true")
     parser.add_argument("--allow-major-runtime-upgrade", action="store_true")
+    parser.add_argument("--exact", action="append", default=[], metavar="COPY=VERSION")
     # python/venv/packages only (forwarded to the repair engine by _env_update_args)
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--to", dest="to_version")
@@ -649,6 +650,25 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
                     "command": " ".join([tid, *update_argv]),
                 })
 
+    from core.consumers import CONSUMERS
+    pin_options = {"exact": args.exact} if args.exact else {}
+    deploy_ctx = {**ctx, "sys_dir": sys_dir, **pin_options}
+    if only_set is not None:
+        deploy_ctx["only"] = only_set
+    else:
+        deploy_ctx["exclude"] = manual_update.TOOLS
+    if (sys_dir / CONSUMERS).exists():
+        _, review = check_tool_updates.apply_proposal(artifact_dir, **pin_options)
+        refusals = list(review.get("errors", []))
+        changed = {row["tool"] for row in (*runtimes_updates, *tools_updates, *ai_clis_updates)}
+        refusals.extend(provisioner.review_deploy(deploy_ctx, live_runtimes, catalog, changed))
+        for tool in self_update_tools:
+            result = provisioner.self_update_peer(tool["tool"], sys_dir, preview=True)
+            if result["status"] == "consumer_refused":
+                refusals.append(result["detail"])
+        if refusals:
+            return {"status": "failed", "detail": "\n".join(refusals)}
+
     notices = [n for n in payload.get("notices", [])
                if n.get("component") != "python"]
     has_actionable = bool(
@@ -875,7 +895,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     print("\nApplying declarations...")
     exit_code, apply_result = check_tool_updates.apply_proposal(
-        artifact_dir, yes=True
+        artifact_dir, yes=True, **pin_options
     )
 
     if exit_code in (1, 2):
@@ -893,12 +913,7 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
 
     print("\nReconciling via provisioner (in-process)...")
     try:
-        deploy_ctx = dict(ctx)
         deploy_ctx["environment_lock"] = environment_lock
-        if only_set is not None:
-            deploy_ctx["only"] = only_set
-        else:
-            deploy_ctx["exclude"] = manual_update.TOOLS
         deploy_result = provisioner.deploy(deploy_ctx)
         if deploy_result.get("status") == "error":
             print(f"Provisioner deploy error: {deploy_result.get('detail')}")
@@ -922,6 +937,8 @@ def _run_update(ctx: dict[str, Any], lifecycle: ExitStack) -> dict[str, Any]:
             if st == "success":
                 print(f"  [OK] {tool_id} updated: {det}")
                 deploy_result.setdefault("installed", []).append(tool_id)
+            elif st == "consumer_refused":
+                failed.append({"component": tool_id, "status": st, "detail": det})
             elif st == "already_current":
                 print(f"  [OK] {tool_id} (already_current: {det})")
             elif st == "in_use_deferred":

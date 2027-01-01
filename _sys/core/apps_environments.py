@@ -17,7 +17,7 @@ from core import (
 )
 from core.apps_inventory_scan import (
     MODELS, NODE_LOCKS, PACKAGE_DIRS, PYTHON, SERVICES, InventoryScan, join, parent, path_key, plain_absolute,
-    bounded_entries, bounded_metadata, metadata_json, owned_path,
+    bounded_entries, bounded_metadata, metadata_json, native, owned_path,
 )
 
 MANAGERS = {
@@ -143,7 +143,10 @@ def npm_copies(root, emit):
     npm = Copy("bundled-npm", "npm", "npm-root", "npm root", state="bundled", lookup=("npm", "npm", None))
     bundled = prefix.parent / "node_modules/npm"
     emit(copy_version(npm, lambda: npm_manifest(bundled, "npm"), absent=True))
+    npm_packages(prefix, emit)
 
+
+def npm_packages(prefix, emit):
     def packages(folder, namespace=""):
         for path in bounded_entries(folder):
             name = namespace + path.name
@@ -229,62 +232,228 @@ def require_file(path):
         raise FileNotFoundError(path)
 
 
-def catalogue_tools(root, emit, lookup):
+def catalogue_entries(root, emit=None, *, include_live=False, overrides=None):
     for filename in ("runtimes.json", provisioner.TOOL_CATALOG_FILENAME):
-        shipped = metadata_json(root / "defaults" / filename)
         try:
-            live = metadata_json(root / filename)
+            shipped = metadata_json(root / "defaults" / filename)
+        except FileNotFoundError:
+            if not include_live:
+                raise
+            shipped = {}
+        try:
+            live = overrides[filename] if overrides and filename in overrides else metadata_json(root / filename)
         except FileNotFoundError:
             live = shipped
         except READ_ERRORS:
+            if emit is None:
+                raise
             emit(Copy("catalogue", "shared", filename, "inspection", reason="malformed"))
             live = shipped
         if filename == "runtimes.json":
             for section, kind in (("runtimes", "runtime"), ("tools", "tool")):
-                table = live.get(section)
+                table = live.get(section) if not include_live else live.get(section, {})
+                public = shipped.get(section, {}) if include_live else shipped[section]
                 if not isinstance(table, dict):
-                    emit(Copy("catalogue", "shared", section, "inspection", reason="malformed"))
-                    table = shipped[section]
-                for key, public in shipped[section].items():
-                    provisioned_copy(root, key, kind, table.get(key, public), public, emit, lookup)
+                    if emit is not None:
+                        emit(Copy("catalogue", "shared", section, "inspection", reason="malformed"))
+                    table = public
+                keys = public.keys() | table.keys() if include_live else public
+                for key in keys:
+                    row = table[key] if key in table else public[key]
+                    yield key, kind, row, public.get(key, row)
         else:
-            entries = live.get("tools")
-            by_id = {row.get("tool_id"): row for row in entries if isinstance(row, dict)
-                     and isinstance(row.get("tool_id"), str)} if isinstance(entries, list) else {}
-            for public in shipped["tools"]:
-                key = public["tool_id"]
-                provisioned_copy(root, key, "peer", by_id.get(key, public), public, emit, lookup)
-            invalid = (len(entries) - len(by_id)) if isinstance(entries, list) else 1
-            for _ in range(invalid):
-                emit(Copy("catalogue", "shared", filename, "inspection", reason="malformed"))
+            entries = live.get("tools", [] if include_live else None)
+            valid = [row for row in entries if isinstance(row, dict)
+                     and isinstance(row.get("tool_id"), str)] if isinstance(entries, list) else []
+            by_id = {row["tool_id"]: row for row in valid}
+            public = {row["tool_id"]: row for row in shipped.get("tools", [])}
+            if include_live:
+                for row in valid:
+                    key = row["tool_id"]
+                    yield key, "peer", row, public.get(key, row)
+            for key, row in public.items():
+                if not include_live or key not in by_id:
+                    yield key, "peer", by_id.get(key, row), row
+            invalid = len(entries) - len(valid if include_live else by_id) if isinstance(entries, list) else 1
+            if emit is not None:
+                for _ in range(invalid):
+                    emit(Copy("catalogue", "shared", filename, "inspection", reason="malformed"))
 
 
-def provisioned_copy(root, key, kind, config, public, emit, lookup):
+def catalogue_tools(root, emit, lookup, *, policy=False):
+    for key, kind, config, public in catalogue_entries(root, emit, include_live=policy):
+        provisioned_copy(root, key, kind, config, public, emit, lookup, policy=policy)
+
+
+def provision_locations(root, key, kind, config):
+    """Find potential destinations without inspecting unrelated paths on disk."""
+    install = config.get("install", {}) if kind == "peer" and isinstance(config, dict) else config
+    if not isinstance(install, dict):
+        install = {}
+    if kind == "peer" and install.get("mechanism") == "npm_peer":
+        source = config.get("source")
+        package = source.get("discovery_id") if isinstance(source, dict) else None
+        if token(PACKAGE, package):
+            yield provisioner.npm_global_dir(root) / "node_modules" / package, None
+        return
+    relative = provisioner.native_install_dir(Path(), key, kind)
+    folder = root / relative
+    yield folder, relative
+    if isinstance(relative := install.get("install_subdir"), str) and root / relative != folder:
+        yield root / relative, relative
+
+
+def provision_identity(key, kind, config, public):
     key = apps_catalog.valid_id(key)
-    aliases = tuple(public.get("aliases", ()))
+    aliases = tuple(dict.fromkeys((*public.get("aliases", ()), *config.get("aliases", ()))))
+    install = config.get("install", {}) if kind == "peer" else config
+    if kind == "peer" and install.get("mechanism") == "npm_peer":
+        package = provisioner.npm_peer_package(config)
+        if not token(PACKAGE, package) or package != package.lower():
+            raise ValueError("Invalid npm peer")
+        return Copy("npm", "npm", package, "npm package", aliases=(key, *aliases))
+    return Copy("provisioner", "shared", key, "catalogue", state="receipt", aliases=aliases)
+
+
+def native_launcher(root, folder, key, kind, config, *, previous=None):
+    for candidate in (previous, config):
+        if not isinstance(candidate, dict) or kind == "peer" and candidate.get("mechanism") == "npm_peer":
+            continue
+        try:
+            if kind == "runtime":
+                base = root
+                launchers = [path.relative_to(base) for path in provisioner.runtime_programs(root, key, candidate)]
+            else:
+                base = folder
+                launchers = [candidate.get("bin") or f"{key}.exe"]
+            for launcher in launchers:
+                if Path(launcher).name != ".install_manifest.json" and owned_path(base, launcher).is_file():
+                    return base / launcher
+        except READ_ERRORS:
+            continue
+    return None
+
+
+def shim_package(prefix, shim):
+    raw = bounded_metadata(shim, 32_000).decode("utf-8-sig")
+    paths = set(re.findall(r'^(?:@?ENDLOCAL & GOTO #_undefined_# 2>NUL \|\| TITLE %COMSPEC% & )?'
+                           r'\s*"%_prog%"\s+"%dp0%[\\/]node_modules[\\/]([^"\r\n]+)"\s+%\*\s*$', raw, re.I | re.M))
+    target, = (Path(value.replace("\\", "/")) for value in paths)
+    if not target.parts:
+        raise ValueError("Missing npm shim target")
+    size = 2 if target.parts[0].startswith("@") else 1
+    name = "/".join(target.parts[:size])
+    package = owned_path(prefix, Path("node_modules") / name)
+    manifest = metadata_json(package / "package.json")
+    if not token(PACKAGE, name) or npm_identity(manifest, name)[2] != "valid":
+        raise ValueError("Invalid npm shim owner")
+    bins = manifest["bin"]
+    entry = bins.get(shim.stem) if isinstance(bins, dict) else bins if shim.stem == name.split("/")[-1] else None
+    if not entry or Path(entry) != Path(*target.parts[size:]):
+        raise ValueError("Unrecognized npm shim target")
+    require_file(owned_path(package, entry))
+    return package
+
+
+def populated_directory(path):
+    try:
+        with os.scandir(path) as entries:
+            return next(entries, None) is not None
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def write_targets(root, path, version, installed, *, overrides=None, app=None):
+    """Identify the copies reached by an actual tree, package, launcher or app selection."""
+    from core.consumers import ConflictingClaims, Target
+
+    root = root.absolute()
+    path = plain_absolute(path)
+    if app is not None:
+        if path != plain_absolute(root / apps_store.STATE):
+            raise ValueError("Unrecognized app selection")
+        copy = app_identity(*app)
+        return {f"{copy.owner}:{copy.id}@{copy.scope}": Target(version, copy.aliases, installed)}
+    prefix = provisioner.npm_global_dir(root)
+    if path.parent == native(prefix) and path.suffix.lower() == ".cmd":
+        path = shim_package(prefix, path)
+    claims = []
+    modules = native(prefix / "node_modules")
+
+    for key, kind, config, public in catalogue_entries(root, include_live=True, overrides=overrides):
+        for candidate, relative in provision_locations(root, key, kind, config):
+            folder = native(os.path.abspath(candidate))
+            contains_launcher = (kind == "peer" and relative is not None and path.suffix.lower() == ".exe"
+                                 and path.is_relative_to(folder))
+            if path == folder or contains_launcher:
+                claims.append((key, kind, config, public, folder, relative))
+                break
+    if len(claims) > 1:
+        first, second = sorted(claim[0] for claim in claims)[:2]
+        raise ConflictingClaims(f"two entries claim {path.relative_to(native(root)).as_posix()}: {first} and {second}")
+
+    if claims:
+        key, kind, config, public, folder, relative = claims[0]
+        if relative is not None:
+            owned_path(root, relative)
+        copy = provision_identity(key, kind, config, public)
+        if copy.owner != "npm" and path.is_relative_to(modules):
+            raise ValueError("Overlapping npm and native destinations")
+        install = config.get("install", {}) if kind == "peer" else config
+        if path != folder:
+            launcher = config.get("update", {}).get("bin", install.get("bin", f"{key}.exe"))
+            if path != owned_path(folder, launcher):
+                raise ValueError("Unrecognized native launcher")
+    elif path.is_relative_to(modules):
+        name = path.relative_to(modules).as_posix()
+        if not token(PACKAGE, name) or name != name.lower():
+            raise ValueError("Invalid npm package")
+        copy = Copy("npm", "npm", name, "npm package")
+    else:
+        raise ValueError("Unresolved tool binding")
+    if installed is None:
+        installed = populated_directory(folder if claims else path)
+    targets = {f"{copy.owner}:{copy.id}@{copy.scope}": Target(version, copy.aliases, installed)}
+    if path == native(prefix.parent):
+        targets["bundled-npm:npm-root@npm"] = Target(None, installed=installed)
+    return targets
+
+
+def provisioned_copy(root, key, kind, config, public, emit, lookup, *, policy=False):
     package = provisioner.npm_peer_package(public) if kind == "peer" else None
-    if package:
+    if not policy and package:
         try:
             installed_as = provisioner.npm_peer_package(config)
             if installed_as is None or not token(PACKAGE, installed_as) or installed_as != installed_as.lower():
                 raise ValueError("Invalid npm peer")
-            owned_path(root, config["install"].get("install_subdir", f"tools/{key}"))
+            default = provisioner.native_install_dir(root, key, kind).relative_to(root)
+            owned_path(root, config["install"].get("install_subdir", default))
         except READ_ERRORS:
             emit(Copy("catalogue", "npm", key, "inspection", reason="malformed"))
             installed_as = package
         emit(Copy("npm", "npm", installed_as, "npm package", reason="not installed",
-                  aliases=(key, *aliases), lookup=("npm", package, None) if package == installed_as else None))
+                  aliases=(key, *public.get("aliases", ())), lookup=("npm", package, None) if package == installed_as else None))
         return
-    public_source = public["source"] if kind == "peer" else public
-    copy = Copy("provisioner", "shared", key, "catalogue", state="receipt", aliases=aliases,
-                lookup=lookup(public_source))
+    if policy:
+        try:
+            copy = provision_identity(key, kind, config, public)
+        except READ_ERRORS:
+            emit(Copy("catalogue", "shared", key, "inspection", reason="malformed"))
+            return
+        if copy.owner == "npm":
+            emit(copy._replace(reason="not installed", lookup=("npm", copy.id, None)))
+            return
+    else:
+        key = apps_catalog.valid_id(key)
+        copy = Copy("provisioner", "shared", key, "catalogue", state="receipt", aliases=tuple(public.get("aliases", ())))
+    copy = copy._replace(lookup=lookup(public["source"] if kind == "peer" else public))
     present = False
 
     def version():
         nonlocal present
         install = config["install"] if kind == "peer" else config
-        parent_dir = "env" if kind == "runtime" else "tools"
-        folder = owned_path(root, install.get("install_subdir", f"{parent_dir}/{key}"))
+        default = provisioner.native_install_dir(root, key, kind).relative_to(root)
+        folder = owned_path(root, default if policy else install.get("install_subdir", default))
         folder.stat()
         if not folder.is_dir():
             raise ValueError("Invalid installation directory")
@@ -315,6 +484,11 @@ def provisioned_copy(root, key, kind, config, public, emit, lookup):
     emit(observed._replace(reason="not installed") if observed.reason == "metadata-missing" and not present else observed)
 
 
+def app_identity(owner, key, variant):
+    return Copy(owner, "shared", apps_catalog.valid_id(key), "catalogue", aliases=tuple(variant.get("aliases", ())),
+                candidate=token(VERSION, variant.get("pin")))
+
+
 def file_copies(root, emit):
     catalogue = apps_catalog.shipped_apps(root, read=metadata_json)
     known = apps_catalog.normalize(catalogue["records"])
@@ -337,8 +511,7 @@ def file_copies(root, emit):
         host = apps_store.EDITOR if owner == "addon" else key
         rows = addons if owner == "addon" else active
         variants = known[key]
-        copy = Copy(owner, "shared", key, "catalogue", aliases=tuple(variants[0].get("aliases", ())),
-                    candidate=token(VERSION, variants[0].get("pin")))
+        copy = app_identity(owner, key, variants[0])
         if key not in rows:
             emit(copy._replace(reason="not installed"))
             continue

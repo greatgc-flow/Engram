@@ -5,6 +5,9 @@ Only the network boundary (_secure_download) and npm subprocess calls are
 mocked; extraction, flattening, checksum, and manifest logic run for real.
 """
 import json
+import os
+import shutil
+import subprocess
 import sys
 import zipfile
 import pytest
@@ -69,6 +72,492 @@ def _make_fixture_zip(dest: Path, exe_name: str, nested: bool = True) -> None:
     with zipfile.ZipFile(dest, "w") as zf:
         arcname = f"{exe_name}-1.0.0/{exe_name}" if nested else exe_name
         zf.writestr(arcname, b"fake binary contents")
+
+
+@pytest.mark.parametrize("kept", [None, [], ["npm-global/node_modules/@openai"], ["npm-global"],
+                                  ["npm-global/node_modules/@openai", "npm-global", "other", "extra"]])
+def test_node_swap_checks_the_paths_it_preserves(tmp_path, monkeypatch, kept):
+    root = tmp_path / "_sys"
+    shutil.copytree(SYS_DIR / "defaults", root / "defaults")
+    runtimes = json.loads((root / "defaults/runtimes.json").read_text(encoding="utf-8"))
+    cfg = runtimes["runtimes"]["nodejs"]
+    cfg.pop("sha256")
+    cfg["preserve_paths"].append("other")
+    (root / "defaults/runtimes.json").write_text(json.dumps(runtimes))
+    if kept is not None:
+        cfg["preserve_paths"] = kept
+    (root / "runtimes.json").write_text(json.dumps(runtimes))
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir(parents=True)
+    policy.write_text(json.dumps({"Example": {"npm:@openai/codex@npm": {"hold": "review"}}}))
+
+    prefix = pv.npm_global_dir(root)
+    package = prefix / "node_modules/@openai/codex"
+    package.mkdir(parents=True)
+    (prefix / "unrelated").mkdir()
+    (prefix / "codex.cmd").write_bytes(b"original launcher")
+    (package / "cli.js").write_bytes(b"original peer")
+    node = prefix.parent / "node.exe"
+    (prefix.parent / "other").write_bytes(b"other retained content")
+    node.write_bytes(b"original node")
+    monkeypatch.setattr(pv, "_secure_download", lambda _, path: _make_fixture_zip(path, "node.exe"))
+    monkeypatch.setattr(pv, "_is_component_in_use", lambda *_: False)
+    monkeypatch.setattr(pv, "_run_canary", lambda *_, **__: (True, "fixture"))
+
+    result = pv.ensure_runtime("nodejs", sys_dir=root, automatic=False)
+    assert (package / "cli.js").read_bytes() == b"original peer"
+    assert (prefix / "codex.cmd").read_bytes() == b"original launcher"
+    if kept is None or "other" in kept:
+        assert result["status"] == "success" and node.read_bytes() == b"fake binary contents"
+    else:
+        assert result["status"] == "error" and "npm:@openai/codex@npm" in result["detail"]
+        assert "other" in result["detail"]
+        if "npm-global" not in kept:
+            assert "keeping npm-global" in result["detail"]
+        assert node.read_bytes() == b"original node"
+    assert (prefix.parent / "other").read_bytes() == b"other retained content"
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_policy_checks_and_keeps_the_verified_launcher_after_rename(tmp_path, monkeypatch, automatic):
+    root = tmp_path / "_sys"
+    shutil.copytree(SYS_DIR / "defaults", root / "defaults")
+    runtimes = json.loads((root / "defaults/runtimes.json").read_text(encoding="utf-8"))
+    runtimes["tools"]["jq"].update(version="2.0.0", bin="jq-new.exe")
+    (root / "runtimes.json").write_text(json.dumps(runtimes))
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir(parents=True)
+    policy.write_text(json.dumps({"Example": {"provisioner:jq@shared":
+                                             {"hold": "review"} if automatic else {"pin": "2.0.0"}}}))
+    binary = root / "tools/jq/jq.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"original jq")
+    monkeypatch.setattr(pv, "_secure_download", lambda *_: pytest.fail("Protected launcher would be replaced"))
+
+    result = pv.ensure_tool("jq", sys_dir=root, isolated=True, automatic=automatic)
+    assert result["status"] == ("kept" if automatic else "error")
+    if automatic:
+        assert Path(result["launcher"]) == binary
+        installed, deferred, failed = [], [], []
+        pv._record_deploy_outcome("jq", result, lambda: pytest.fail("Kept tool checked against new declaration"),
+                                  installed, deferred, failed)
+        assert installed == ["jq"] and not failed and pv._exit_code(result) == 0
+    assert binary.read_bytes() == b"original jq"
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_crossed_native_claims_refuse_or_keep(tmp_path, monkeypatch, capsys, automatic):
+    spec = {"version": "2", "url": "https://example.test/first.exe", "install_mechanism": "exe_tool"}
+    root = _make_sys_dir(tmp_path, {"first": dict(spec, install_subdir="tools/second"),
+                                    "second": dict(spec, install_subdir="tools/first")})
+    binary = root / "tools/first/first.exe"
+    binary.parent.mkdir()
+    binary.write_bytes(b"old")
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    policy.write_text(json.dumps({"Example": {"provisioner:first@shared": {"hold": "review"}}}))
+    monkeypatch.setattr(pv, "_secure_download", lambda url, path: path.write_bytes(b"new"))
+
+    result = pv.ensure_tool("first", sys_dir=root, isolated=True, automatic=automatic)
+
+    assert (result["status"], binary.read_bytes()) == ("kept" if automatic else "error", b"old")
+    assert "two entries claim tools/first: first and second" in result["detail"]
+    assert len(capsys.readouterr().err.splitlines()) == int(automatic)
+
+
+def test_unrelated_invalid_binding_does_not_block_native_install(tmp_path, monkeypatch):
+    spec = {"version": "2", "url": "https://example.test/first.exe", "install_mechanism": "exe_tool"}
+    root = _make_sys_dir(tmp_path, {"first": spec, "other": dict(spec, install_subdir="C:/other")})
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    policy.write_text(json.dumps({"Example": {"other@shared": {"hold": "review"}}}))
+    monkeypatch.setattr(pv, "_secure_download", lambda url, path: path.write_bytes(b"new"))
+
+    assert pv.ensure_tool("first", sys_dir=root, isolated=True, automatic=False)["status"] == "success"
+    assert (root / "tools/first/first.exe").read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("populated,exact,expected", [(False, (), "success"), (True, (), "kept"),
+                                                     (True, ("provisioner:sample@shared=2",), "success")])
+def test_native_pin_uses_nonempty_folder(tmp_path, monkeypatch, capsys, populated, exact, expected):
+    spec = {"version": "2", "url": "https://example.test/sample.exe", "install_mechanism": "exe_tool"}
+    root = _make_sys_dir(tmp_path, {"sample": spec})
+    tree = root / "tools/sample"
+    tree.mkdir()
+    if populated:
+        (tree / "custom.exe").write_bytes(b"old")
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    policy.write_text(json.dumps({"Example": {"sample@shared": {"pin": "2"}}}))
+    monkeypatch.setattr(pv, "_secure_download", lambda url, path: path.write_bytes(b"new"))
+
+    result = pv.ensure_tool("sample", sys_dir=root, isolated=True, exact=exact)
+    assert result["status"] == expected
+    assert (tree / "sample.exe").is_file() == (expected == "success")
+    message = capsys.readouterr().err
+    if expected == "kept":
+        assert "launcher" not in result
+        assert (tree / "custom.exe").read_bytes() == b"old"
+        assert "The declared launcher 'sample.exe' is unavailable" in message
+    else:
+        assert not message
+
+
+@pytest.mark.parametrize("pin,expected", [(None, "already_current"), ("1", "error"), ("2", "error")])
+def test_runtime_current_receipt_requires_launcher_with_policy(tmp_path, pin, expected):
+    root = _make_sys_dir(tmp_path)
+    git = {"version": "2", "url": "https://example.test/git.exe", "install_mechanism": "sfx_exe"}
+    (root / "runtimes.json").write_text(json.dumps({"runtimes": {"git": git}, "tools": {}}))
+    tree = root / "env/git"
+    tree.mkdir(parents=True)
+    (tree / ".install_manifest.json").write_text(json.dumps({
+        "runtime": "git", "declared_version": "2", "source_config_hash": pv._canon_hash(git),
+    }))
+    if pin:
+        policy = root / "data/state/tool-consumers.json"
+        policy.parent.mkdir()
+        policy.write_text(json.dumps({"Example": {"git@shared": {"pin": pin}}}))
+
+    assert pv.ensure_runtime("git", sys_dir=root, review=True)["status"] == expected
+
+
+@pytest.mark.parametrize("package_present,expected", [(False, "success"), (True, "kept")])
+def test_npm_pin_uses_nonempty_package_and_never_selects_foreign_shim(tmp_path, monkeypatch, capsys,
+                                                                   package_present, expected):
+    root = _make_sys_dir(tmp_path, {"sample": {"version": "2", "install_mechanism": "npm_peer"}},
+                         {"sample": {"npm_package": "sample-pkg"}})
+    prefix = pv.npm_global_dir(root)
+    foreign = prefix / "node_modules/elsewhere"
+    foreign.mkdir(parents=True)
+    (foreign / "package.json").write_text(json.dumps({"name": "elsewhere", "version": "1",
+                                                      "bin": {"sample": "cli.js"}}))
+    (foreign / "cli.js").touch()
+    (prefix / "sample.cmd").write_text('"%_prog%" "%dp0%\\node_modules\\elsewhere\\cli.js" %*\n')
+    (prefix.parent / "node.exe").touch()
+    if package_present:
+        package = prefix / "node_modules/sample-pkg"
+        package.mkdir()
+        (package / "custom.js").write_bytes(b"old")
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    policy.write_text(json.dumps({"Example": {"sample@npm": {"pin": "2"}}}))
+    calls = []
+
+    def npm(argv, **kwargs):
+        calls.append(argv[2])
+        return subprocess.CompletedProcess(argv, 0, stdout='"integrity"')
+
+    monkeypatch.setattr(pv.subprocess, "run", npm)
+    result = pv.ensure_peer_cli("sample", sys_dir=root, isolated=True)
+    assert result["status"] == expected and "launcher" not in result
+    assert calls == ([] if package_present else ["view", "install"])
+    assert ("The declared launcher 'sample.cmd' is unavailable" in capsys.readouterr().err) == package_present
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_launch_vscode_preserves_pinned_settings_and_still_starts(tmp_path, monkeypatch, capsys, held):
+    from core import launcher
+
+    root = _make_sys_dir(tmp_path)
+    (root / "runtimes.json").write_text(json.dumps({"runtimes": {"vscode": {"version": "1"}}, "tools": {}}))
+    binary = pv.vscode_exe(root)
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    settings = binary.parent / "data/user-data/User/settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"editor.fontSize": 12}')
+    if held:
+        policy = root / "data/state/tool-consumers.json"
+        policy.parent.mkdir()
+        policy.write_text(json.dumps({"Example": {"provisioner:vscode@shared": {"hold": "review"}}}))
+    calls = []
+    monkeypatch.setattr(launcher, "build_env", lambda *a: {})
+    monkeypatch.setattr(launcher.os, "chdir", lambda *a: None)
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda argv, **kwargs: calls.append(argv))
+
+    launcher._launch({"base_dir": tmp_path, "sys_dir": root, "args": [str(tmp_path)]}, {},
+                     hidden=True, log_dir=tmp_path, log=lambda _: None)
+
+    assert calls == [[str(binary), "."]]
+    assert json.loads(settings.read_text()) == ({"editor.fontSize": 12} if held else
+                                               {"editor.fontSize": 12, "update.mode": "none"})
+    assert ("Example (hold review)" in capsys.readouterr().err) == held
+
+
+@pytest.mark.parametrize("policy,installed,late,expected", [
+    ({"pin": "1", "tell_first": True}, True, False, "kept"),
+    ({"hold": "release"}, True, True, "kept"),
+    (None, True, False, "kept"),
+    ({"pin": "1"}, False, False, "error"),
+    ({"pin": "2"}, False, False, "success"),
+])
+def test_consumer_safe_automatic_native_start(tmp_path, monkeypatch, capsys, policy, installed, late, expected):
+    cfg = {"version": "2", "url": "https://example.com/sample.exe", "install_mechanism": "exe_tool"}
+    root = _make_sys_dir(tmp_path, {"sample": cfg})
+    binary = root / "tools/sample/sample.exe"
+    if installed:
+        binary.parent.mkdir()
+        binary.write_bytes(b"old")
+    consumers = root / "data/state/tool-consumers.json"
+    consumers.parent.mkdir()
+
+    def declare():
+        consumers.write_text(json.dumps({"Example": {"sample@shared": policy}}) if policy else "{")
+
+    def download(url, path):
+        if late:
+            declare()
+        path.write_bytes(b"new")
+
+    if not late:
+        declare()
+    monkeypatch.setattr(pv, "_secure_download", download)
+    assert pv.ensure_tool("sample", sys_dir=root, isolated=True)["status"] == expected
+    assert (binary.read_bytes() if binary.exists() else None) == (
+        b"old" if installed else b"new" if expected == "success" else None
+    )
+    if installed:
+        lines = capsys.readouterr().err.splitlines()
+        assert " | " not in "\n".join(lines)
+        if policy and os.name == "nt":
+            assert [line.split(": ", 1)[0] for line in lines[1:]] == ["cmd", "PowerShell"]
+        else:
+            assert len(lines) == 1
+
+
+@pytest.mark.parametrize("exact,allowed", [("npm:sample-pkg@npm=2", True), ("npm:sample-pkg@npm=3", False),
+                                          ("sample@npm=2", False), (None, False)])
+def test_consumer_npm_alias_and_exact_version(tmp_path, monkeypatch, exact, allowed):
+    root = _make_sys_dir(tmp_path, {"sample": {"version": "2", "install_mechanism": "npm_peer"}},
+                         {"sample": {"npm_package": "sample-pkg", "node_ids": ["alias"]}})
+    node = root / "env/nodejs/node.exe"
+    node.parent.mkdir(parents=True)
+    node.touch()
+    prefix = pv.npm_global_dir(root)
+    prefix.mkdir()
+    (prefix / "sample.cmd").touch()
+    consumers = root / "data/state/tool-consumers.json"
+    consumers.parent.mkdir()
+    consumers.write_text(json.dumps({"Example": {"alias@npm": {"hold": "release"}}}))
+    calls = []
+
+    def npm(argv, **kwargs):
+        calls.append(argv[2])
+        return pv.subprocess.CompletedProcess(argv, 0, stdout='"integrity"')
+
+    monkeypatch.setattr(pv.subprocess, "run", npm)
+    monkeypatch.setattr(pv, "_run_canary", lambda *a, **kw: (True, ""))
+    result = pv.ensure_peer_cli("alias", sys_dir=root, isolated=True, automatic=False,
+                                exact=[exact] if exact else ())
+    assert result["status"] == ("success" if allowed else "error")
+    assert calls == (["view", "install"] if allowed else [])
+
+
+def test_consumer_blocks_delegated_update_after_version_probe(tmp_path, monkeypatch):
+    root = _make_sys_dir(tmp_path, catalog_tools=[{
+        "tool_id": "sample", "aliases": ["alias"], "version": "2",
+        "install": {"mechanism": "exe_tool"}, "update": {"mechanism": "self_update"},
+    }])
+    binary = root / "tools/sample/sample.exe"
+    binary.parent.mkdir()
+    binary.touch()
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+
+    def runner(argv, **kwargs):
+        assert argv[1:] == ["--version"]
+        policy.write_text(json.dumps({"Example": {"alias@shared": {"pin": "1"}}}))
+        return pv.subprocess.CompletedProcess(argv, 0, stdout="1", stderr="")
+
+    monkeypatch.setattr(pv, "_is_component_in_use", lambda *a: False)
+    monkeypatch.setattr(pv.subprocess, "run", runner)
+    assert pv.self_update_peer("alias", root, preview=True)["status"] == "success"
+    result = pv.self_update_peer("alias", root)
+    assert result["status"] == "consumer_refused"
+    assert "Example (pin 1). No command" in result["detail"]
+
+
+@pytest.mark.parametrize("case", ["shipped-alias", "retry-limit", "foreign-shim", "unknown-shim"])
+def test_installed_peer_binding_controls_consumer_policy(tmp_path, monkeypatch, case):
+    npm = {"tool_id": "sample", "aliases": [], "version": "2", "source": {"discovery_id": "sample-pkg"},
+           "install": {"mechanism": "npm_peer"}}
+    delegated = {"tool_id": "delegate", "version": "2", "install": {"mechanism": "exe_tool"},
+                 "update": {"mechanism": "self_update"}}
+    root = _make_sys_dir(tmp_path, catalog_tools=[npm, delegated])
+    shipped = root / "defaults/tool-catalog.v1.json"
+    shipped.parent.mkdir()
+    shipped.write_text(json.dumps({"tools": [dict(npm, aliases=["shipped"]), delegated]}))
+    prefix = pv.npm_global_dir(root)
+    package = prefix / "node_modules/sample-pkg"
+    (package / "bin").mkdir(parents=True)
+    (package / "package.json").write_text(json.dumps({"name": "sample-pkg", "version": "1", "bin": {
+        "delegate": "bin/sample.js", "sample": "bin/sample.js"}}))
+    (package / "bin/sample.js").touch()
+    for name in ("delegate", "sample"):
+        shim = prefix / f"{name}.cmd"
+        shim.write_text('@echo off\nENDLOCAL & GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & '
+                        '"%_prog%" "%dp0%\\node_modules\\sample-pkg\\bin\\sample.js" %*\n'
+                        if case != "unknown-shim" else "@exit /b 0\n")
+    (prefix.parent / "node.exe").touch()
+    if case == "retry-limit":
+        pv._save_deferred(root, {"peer:sample": {"version": "2", "attempts": pv.MAX_NPM_INSTALL_RETRIES}})
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir(exist_ok=True)
+    key = "shipped@npm" if case == "shipped-alias" else "npm:sample-pkg@npm"
+    policy.write_text(json.dumps({"Example": {key: {"pin": "1"}}}))
+    monkeypatch.setattr(pv, "_is_component_in_use", lambda *a: False)
+    calls = []
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return pv.subprocess.CompletedProcess(argv, 0, stdout='"integrity"', stderr="")
+    monkeypatch.setattr(pv.subprocess, "run", run)
+    if case.endswith("shim"):
+        result = pv.self_update_peer("delegate", root)
+        assert result["status"] == "consumer_refused"
+        assert ("Example (pin 1)" if case == "foreign-shim" else "Unresolved") in result["detail"]
+    else:
+        result = pv.ensure_peer_cli("sample", sys_dir=root, isolated=True)
+        assert result["status"] == "kept"
+    assert not calls
+
+
+def test_policy_retry_command_runs_from_another_folder(tmp_path):
+    root = _make_sys_dir(tmp_path, {"sample": {"version": "2", "url": "https://example.test/sample.exe",
+                                              "install_mechanism": "exe_tool"}})
+    shutil.copytree(SYS_DIR / "core", root / "core", ignore=shutil.ignore_patterns("__pycache__"))
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    policy.write_text(json.dumps({"Example": {"sample@shared": {"hold": "freeze"}}}))
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    argv = [sys.executable, str(root / "core/provisioner.py"), "ensure-tool", "sample", "--force"]
+    first = subprocess.run(argv, cwd=outside, env=env, capture_output=True, text=True)
+    assert first.returncode == 1 and not first.stderr
+    detail = json.loads(first.stdout)["detail"]
+    command = (next(line.removeprefix("cmd: ") for line in detail.splitlines() if line.startswith("cmd: "))
+               if os.name == "nt" else detail.split("). ", 1)[1])
+    # Refuse again after replacing the hold with a different exact target. The retry must
+    # parse from this directory, preserve --force, and reach policy without downloading.
+    policy.write_text(json.dumps({"Example": {"sample@shared": {"pin": "3"}}}))
+    assert "--force" in command
+    retry = subprocess.run(command, cwd=outside, env=env, shell=True, capture_output=True, text=True)
+    assert retry.returncode == 1 and "Example (pin 3)" in retry.stdout and not retry.stderr
+
+
+@pytest.mark.parametrize("kind", ["runtime", "tool", "peer"])
+@pytest.mark.parametrize("case", ["pin", "hold", "live", "shipped", "other-owner", "exact", "wrong", "damage",
+                                  "free", "late", "absent", "absent-at-pin"])
+def test_native_install_write_set(tmp_path, monkeypatch, kind, case):
+    cfg = {"version": "2", "url": "https://example.test/sample.exe", "install_mechanism": "exe_tool",
+           "bin": "sample.exe", "aliases": ["live"]}
+    peer = {"tool_id": "sample", "version": "2", "source": {"url": cfg["url"]},
+            "install": {"mechanism": "exe_tool", "bin": "sample.exe"}, "aliases": ["live"]}
+    root = _make_sys_dir(tmp_path, {"sample": cfg} if kind == "tool" else {},
+                         catalog_tools=[peer] if kind == "peer" else [])
+    if kind == "runtime":
+        (root / "runtimes.json").write_text(json.dumps({"runtimes": {"sample": cfg}, "tools": {}}))
+    filename = "tool-catalog.v1.json" if kind == "peer" else "runtimes.json"
+    shipped = root / "defaults" / filename
+    shipped.parent.mkdir()
+    doc = json.loads((root / filename).read_text())
+    entry = (doc["tools"][0] if kind == "peer" else
+             doc["runtimes" if kind == "runtime" else "tools"]["sample"])
+    entry["aliases"] = ["shipped"]
+    shipped.write_text(json.dumps(doc))
+    binary = root / ("env" if kind == "runtime" else "tools") / "sample/sample.exe"
+    if not case.startswith("absent"):
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"old")
+    consumers = root / "data/state/tool-consumers.json"
+    consumers.parent.mkdir()
+    key = {"live": "live@shared", "shipped": "shipped@shared", "other-owner": "file:sample@shared"}.get(
+        case, "provisioner:sample@shared")
+    policy = {"hold": "review"} if case == "hold" else {"pin": "2" if case == "absent-at-pin" else "1"}
+
+    def declare():
+        consumers.write_text("{" if case == "damage" else json.dumps({"Example": {key: policy}}))
+
+    def download(url, path):
+        if case == "late":
+            declare()
+        path.write_bytes(b"new")
+
+    if case not in {"free", "late"}:
+        declare()
+    monkeypatch.setattr(pv, "_is_component_in_use", lambda *a: False)
+    monkeypatch.setattr(pv, "_secure_download", download)
+    ensure = {"runtime": pv.ensure_runtime, "tool": pv.ensure_tool, "peer": pv.ensure_peer_cli}[kind]
+    exact = [f"provisioner:sample@shared={'2' if case == 'exact' else '1'}"] if case in {"exact", "wrong"} else []
+    allowed = case in {"free", "exact", "other-owner", "absent-at-pin"}
+    options = {} if case == "free" else {"exact": exact, "automatic": False}
+    assert ensure("sample", sys_dir=root, **options)["status"] == ("success" if allowed else "error")
+    assert (binary.read_bytes() if binary.exists() else None) == (b"new" if allowed else None if case == "absent" else b"old")
+
+
+@pytest.mark.parametrize("case", ["pin", "hold", "live", "foreign-prefix", "damage", "free", "late", "absent", "absent-at-pin"])
+def test_npm_install_checks_actual_package_at_manager_launch(tmp_path, monkeypatch, case):
+    root = _make_sys_dir(tmp_path, {"sample": {"version": "2", "install_mechanism": "npm_peer"}},
+                         {"sample": {"npm_package": "sample-pkg", "node_ids": ["live"]}})
+    prefix = pv.npm_global_dir(root)
+    prefix.parent.mkdir(parents=True)
+    (prefix.parent / "node.exe").touch()
+    if not case.startswith("absent"):
+        prefix.mkdir()
+        (prefix / "sample.cmd").touch()
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    key = {"live": "live@npm", "foreign-prefix": "provisioner:sample@shared"}.get(case, "npm:sample-pkg@npm")
+
+    def declare():
+        rule = {"hold": "release"} if case == "hold" else {"pin": "2" if case == "absent-at-pin" else "1"}
+        policy.write_text("{" if case == "damage" else json.dumps({"Example": {key: rule}}))
+
+    calls = []
+    def run(argv, **kwargs):
+        calls.append(argv[2:])
+        if case == "late" and argv[2] == "view":
+            declare()
+        return pv.subprocess.CompletedProcess(argv, 0, stdout='"integrity"', stderr="")
+
+    if case not in {"free", "late"}:
+        declare()
+    monkeypatch.setattr(pv.subprocess, "run", run)
+    allowed = case in {"free", "foreign-prefix", "absent-at-pin"}
+    options = {} if case == "free" else {"automatic": False}
+    assert pv.ensure_peer_cli("sample", sys_dir=root, isolated=True, **options)["status"] == ("success" if allowed else "error")
+    assert [call[0] for call in calls] == (["view", "install"] if allowed else ["view"] if case == "late" else [])
+    assert (root / "tools/sample/.install_manifest.json").exists() == allowed
+
+
+@pytest.mark.parametrize("case", ["pin", "hold", "live", "shipped", "damage", "free", "absent"])
+def test_delegated_write_checks_native_binding(tmp_path, monkeypatch, case):
+    peer = {"tool_id": "sample", "version": "2", "install": {"mechanism": "exe_tool"},
+            "update": {"mechanism": "self_update"}, "aliases": ["live"]}
+    root = _make_sys_dir(tmp_path, catalog_tools=[peer])
+    shipped = root / "defaults/tool-catalog.v1.json"
+    shipped.parent.mkdir()
+    shipped.write_text(json.dumps({"tools": [dict(peer, aliases=["shipped"])]}))
+    binary = root / "tools/sample/sample.exe"
+    if case != "absent":
+        binary.parent.mkdir()
+        binary.touch()
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir()
+    key = {"live": "live@shared", "shipped": "shipped@shared"}.get(case, "provisioner:sample@shared")
+    if case != "free":
+        rule = {"hold": "review"} if case == "hold" else {"pin": "1"}
+        policy.write_text("{" if case == "damage" else json.dumps({"Example": {key: rule}}))
+    calls = []
+    def run(argv, **kwargs):
+        calls.append(argv[1:])
+        return pv.subprocess.CompletedProcess(argv, 0, stdout="1", stderr="")
+    monkeypatch.setattr(pv.subprocess, "run", run)
+    monkeypatch.setattr(pv, "_is_component_in_use", lambda *a: False)
+    result = pv.self_update_peer("sample", root)
+    assert result["status"] == {"free": "already_current", "absent": "error"}.get(case, "consumer_refused")
+    assert calls == ([["--version"], ["update"], ["--version"]] if case == "free" else [])
+    assert (binary.parent / ".install_manifest.json").exists() == (case == "free")
 
 
 def _make_deploy_ctx(tmp_path: Path, runtimes: dict) -> tuple[Path, dict]:

@@ -267,6 +267,36 @@ def test_update_keeps_preview_available_and_refuses_apply_with_live_lease(bare_u
         assert "runtime-install" in result["detail"]
 
 
+@pytest.mark.parametrize("policy", [{"pin": "1"}, {"tell_first": True}])
+def test_update_reviews_stale_unchanged_native_declaration(tmp_path, monkeypatch, capsys, policy):
+    from core import layout_migration
+    root = tmp_path
+    runtimes = {"runtimes": {}, "tools": {"sample": {
+        "version": "2", "url": "https://example.test/sample.exe", "install_mechanism": "exe_tool"}}}
+    (root / "runtimes.json").write_text(json.dumps(runtimes))
+    (root / "tool-catalog.v1.json").write_text('{"tools": []}')
+    binary = root / "tools/sample/sample.exe"
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    consumers = root / "data/state/tool-consumers.json"
+    consumers.parent.mkdir(parents=True)
+    consumers.write_text(json.dumps({"Example": {"sample@shared": policy}}))
+    monkeypatch.setattr(updater, "_SYS_DIR", root)
+    monkeypatch.setattr(updater, "_PORTABLE_ROOT", root)
+    monkeypatch.setattr(check_tool_updates, "RUNTIMES_PATH", root / "runtimes.json")
+    monkeypatch.setattr(check_tool_updates, "CATALOG_PATH", root / "tool-catalog.v1.json")
+    monkeypatch.setattr(check_tool_updates, "ARCHIVE_ROOT", root / "archive")
+    monkeypatch.setattr(layout_migration, "supported_layout", lambda *a, **k: True)
+    monkeypatch.setattr(updater, "check_components", lambda *a: {})
+    monkeypatch.setattr(check_tool_updates, "run", lambda **kw: {"artifact_dir": "proposal"})
+    monkeypatch.setattr(check_tool_updates, "apply_proposal", lambda *a, **kw: (3, {}))
+    result = updater.run({"args": ["--only", "sample", "--dry-run"]})
+    if "pin" in policy:
+        assert result["status"] == "failed" and "Example (pin 1)" in result["detail"]
+    else:
+        assert result["status"] == "success" and "Example (tell first)" in capsys.readouterr().err
+
+
 def test_bare_update_preserves_a_pending_runtime_journal(bare_update, monkeypatch):
     def unexpected_apply(*args, **kwargs):
         pytest.fail("a pending journal must prevent declaration writes")

@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -24,7 +25,7 @@ _CORE_DIR = Path(__file__).resolve().parent
 if str(_CORE_DIR) not in sys.path:
     sys.path.insert(0, str(_CORE_DIR))
 
-from root import find_root  # noqa: E402
+from root import bootstrap_root_package, find_root  # noqa: E402
 
 try:  # Support both ``core.provisioner`` and ``_sys.core.provisioner`` imports.
     from .baseline_packages import BASELINE_PACKAGES, runtime_pins
@@ -56,6 +57,10 @@ def vscode_exe(sys_dir: Path) -> Path:
 def npm_global_dir(sys_dir: Path) -> Path:
     """Path to the shared npm global-install directory under env/nodejs/."""
     return sys_dir / "env" / "nodejs" / "npm-global"
+
+
+def native_install_dir(sys_dir: Path, name: str, kind: str) -> Path:
+    return sys_dir / ("env" if kind == "runtime" else "tools") / name
 
 
 def load_json_with_fallback(
@@ -786,8 +791,52 @@ def _safe_rename(src: Path, dst: Path, max_retries: int = 5, initial_delay: floa
             time.sleep(initial_delay * (2 ** attempt))
 
 
-def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path, sys_dir: Path, force: bool = False) -> dict:
+def _check_write(root, path, version, installed=None, *, kept_launcher=None, exact=(), automatic=False,
+                 preview=False, command=None, node_preserve_paths=None):
+    from core.consumers import refuse
+
+    def is_installed():
+        from core.apps_environments import populated_directory
+
+        return installed() if installed else populated_directory(path)
+
+    def targets():
+        from core.apps_environments import write_targets
+
+        return write_targets(root, path, version, is_installed())
+
+    automatic = automatic and not exact
+    refusals = refuse(root, targets, exact=exact, preview=preview, command=command, automatic=automatic,
+                      node_preserve_paths=node_preserve_paths)
+    if refusals:
+        detail = "\n".join(refusals)
+        try:
+            keep = automatic and is_installed()
+        except OSError:
+            keep = False
+        if keep:
+            selected, declared = kept_launcher() if kept_launcher else (None, None)
+            if not selected and declared:
+                detail = (f"The declared launcher {declared!r} is unavailable, so run the existing launcher "
+                          f"directly or correct the declaration before retrying.\n{detail}")
+            print(f"Keeping installed tool. {detail}", file=sys.stderr)
+            result = {"status": "kept", "detail": detail}
+            if selected:
+                result["launcher"] = str(selected)
+            return result
+        return {"status": "error", "detail": detail}
+    return None
+
+
+def _ensure_command(root, action, name, force):
+    return (sys.executable, str(root.absolute() / "core/provisioner.py"), action, name,
+            *(("--force",) if force else ()))
+
+
+def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path, sys_dir: Path, force: bool = False,
+                    *, exact=(), automatic=True, command=None, review=False, kind="tool") -> dict:
     from core import backups
+    from core.consumers import CONSUMERS
 
     url = cfg.get("url")
     declared_version = cfg.get("version")
@@ -802,9 +851,33 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             declared_hash = cfg[algo]
             break
 
-    active_dir = target_root / name
+    active_dir = manifest_path.parent
     tmp_dir = target_root / f"{name}_v{declared_version}_tmp"
     preserve_paths = cfg.get("preserve_paths") or []
+    node_preserve_paths = preserve_paths if (kind, name) == ("runtime", "nodejs") else None
+
+    def kept_launcher():
+        from core.apps_environments import READ_ERRORS, catalogue_entries, native_launcher
+
+        declared = (" or ".join(path.name for path in runtime_programs(sys_dir, name, cfg)) if kind == "runtime"
+                    else cfg.get("bin") or f"{name}.exe")
+        try:
+            shipped = next((public for key, entry_kind, _, public in catalogue_entries(sys_dir, include_live=True)
+                            if (key, entry_kind) == (name, kind)), None)
+            previous = shipped.get("install") if shipped and kind == "peer" else shipped
+        except READ_ERRORS:
+            previous = None
+        return native_launcher(sys_dir, active_dir, name, kind, cfg, previous=previous), declared
+
+    def check(preview=False):
+        return _check_write(sys_dir, active_dir, declared_version, kept_launcher=kept_launcher, exact=exact,
+                            automatic=automatic and not (force or review), preview=preview, command=command,
+                            node_preserve_paths=node_preserve_paths)
+
+    if blocked := check(preview=True):
+        return blocked
+    if review:
+        return {"status": "pending"}
     if retained := _retained_settings_error(name, cfg, active_dir, sys_dir):
         return retained
 
@@ -895,7 +968,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             shutil.rmtree(tmp_dir, ignore_errors=True)
             return {"status": "error", "detail": f"Canary failed: {canary_output}"}
 
-        kind = "runtime" if target_root.name == "env" else "tool"
+        install_kind = "runtime" if target_root.name == "env" else "tool"
         old_ref = None
         prepared: list[backups.BackupRef] = []
         moved = False
@@ -910,6 +983,13 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
             _safe_rename(Path(src), Path(dst))
             moved = True
 
+        if blocked := check():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return blocked
+        if node_preserve_paths and (sys_dir / CONSUMERS).exists():
+            # A retained parent carries its children in the same move.
+            paths = dict.fromkeys(map(Path, preserve_paths))
+            preserve_paths = [path for path in paths if not any(parent in paths for parent in path.parents)]
         if active_dir.exists():
             try:
                 # design section 8.2: the replaced dir moves into the backup registry (never deleted here);
@@ -944,7 +1024,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                     raise
                 if old_ref is None:
                     shutil.rmtree(tmp_dir, ignore_errors=True)
-                    _add_deferred(sys_dir, name, kind)
+                    _add_deferred(sys_dir, name, install_kind)
                     return {"status": "in_use_retry_at_session_boundary", "detail": detail}
 
         settings = [rel for rel in preserve_paths if old_ref is not None and os.path.lexists(old_dir / rel)]
@@ -967,7 +1047,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                 except (OSError, ValueError, backups.BackupVerificationError) as recovery:
                     detail += f"; backup recovery failed for {old_dir}: {recovery}"
             shutil.rmtree(tmp_dir, ignore_errors=True)
-            _add_deferred(sys_dir, name, kind)
+            _add_deferred(sys_dir, name, install_kind)
             return {"status": "in_use_retry_at_session_boundary", "detail": detail}
 
         # Existing settings move straight from the pinned backup into the live
@@ -986,7 +1066,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
                 backups.unpin(old_ref)
 
         manifest = {
-            "tool" if kind == "tool" else "runtime": name,
+            install_kind: name,
             "declared_version": declared_version,
             "url": url,
             "checksum_algo": hash_algo,
@@ -1000,7 +1080,7 @@ def _install_atomic(name: str, cfg: dict, manifest_path: Path, target_root: Path
         }
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        _remove_deferred(sys_dir, name, kind)
+        _remove_deferred(sys_dir, name, install_kind)
         if old_ref is not None:
             backups.commit(old_ref)
 
@@ -1039,11 +1119,22 @@ def _already_current(dest_dir: Path, manifest_path: Path, cfg: dict, declared_ve
     return True
 
 
-def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *, isolated: bool = False) -> dict:
+def _confirmed_current(root, folder, name, kind, cfg):
+    from core.consumers import CONSUMERS
+
+    if not (root / CONSUMERS).exists():
+        return True
+    from core.apps_environments import native_launcher
+
+    return native_launcher(root, folder, name, kind, cfg) is not None
+
+
+def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *,
+                isolated: bool = False, exact=(), automatic=True, review=False) -> dict:
     """Install `name` (a runtimes.json `tools` entry) if missing or stale.
     Read-only no-op if the manifest already matches the declared version."""
     sys_dir = sys_dir or _default_sys_dir()
-    if not isolated:
+    if not isolated and not review:
         _drain_deferred_lazy(orch, sys_dir, skip_kind="tool", skip_name=name)
 
     _, _, TOOLS = _load_runtimes(sys_dir)
@@ -1051,25 +1142,27 @@ def ensure_tool(name: str, orch: dict | None = None, sys_dir: Path | None = None
     if not cfg:
         return {"status": "error", "detail": f"Tool {name!r} not found in runtimes.json tools"}
 
-    tools_dir = sys_dir / "tools"
-    dest_dir = tools_dir / name
+    dest_dir = native_install_dir(sys_dir, name, "tool")
     manifest_path = dest_dir / ".install_manifest.json"
 
     declared_version = cfg.get("version")
     bin_name = cfg.get("bin", f"{name}.exe")
-    if not force and _already_current(dest_dir, manifest_path, cfg, declared_version, bin_name):
+    if (not force and _already_current(dest_dir, manifest_path, cfg, declared_version, bin_name)
+            and _confirmed_current(sys_dir, dest_dir, name, "tool", cfg)):
         return (_retained_settings_error(name, cfg, dest_dir, sys_dir)
                 or {"status": "already_current", "detail": "Version matches manifest"})
 
     mechanism = cfg.get("install_mechanism", "zip_tool")
     if mechanism in ("zip_tool", "exe_tool", "sfx_exe"):
-        return _install_atomic(name, cfg, manifest_path, tools_dir, sys_dir, force=force)
+        return _install_atomic(name, cfg, manifest_path, dest_dir.parent, sys_dir, force=force, exact=exact,
+                               automatic=automatic, review=review,
+                               command=_ensure_command(sys_dir, "ensure-tool", name, force))
     if mechanism == "npm_peer":
         return {"status": "error", "detail": f"{name!r} is install_mechanism=npm_peer; use ensure_peer_cli instead"}
     return {"status": "error", "detail": f"Unknown install_mechanism {mechanism!r}"}
 
 
-def seed_vscode_default_settings(vscode_dir: Path) -> None:
+def seed_vscode_default_settings(vscode_dir: Path, *, launch_root: Path | None = None) -> None:
     """Ensure portable VS Code has a safe built-in update setting.
 
     Engram's own updater is the manifest-tracked owner of this binary's
@@ -1081,7 +1174,9 @@ def seed_vscode_default_settings(vscode_dir: Path) -> None:
     absent, and an unreadable or non-object settings file is left untouched.
     """
     settings_path = vscode_dir / "data" / "user-data" / "User" / "settings.json"
-    if settings_path.exists():
+    settings = {}
+    exists = settings_path.exists()
+    if exists:
         try:
             settings = json.loads(settings_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -1098,30 +1193,31 @@ def seed_vscode_default_settings(vscode_dir: Path) -> None:
             return
         if "update.mode" in settings:
             return
-        settings["update.mode"] = "none"
-        settings_path.write_text(
-            json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+    if launch_root is not None and _check_write(launch_root, vscode_dir, None, lambda: True,
+                                                automatic=True, preview=True):
         return
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings["update.mode"] = "none"
+    if not exists:
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
     settings_path.write_text(
-        json.dumps({"update.mode": "none"}, indent=2, ensure_ascii=False) + "\n",
+        json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
 
 
-def ensure_runtime(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False) -> dict:
+def ensure_runtime(name: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False,
+                   *, exact=(), automatic=True, review=False) -> dict:
     """Install or update a base runtime (nodejs/git/vscode/pwsh) from
     runtimes.json's `runtimes` dict. Python is a special bootstrap-only case:
     it cannot swap the interpreter it's currently running under."""
     sys_dir = sys_dir or _default_sys_dir()
 
-    if not force and _is_component_in_use(sys_dir, name):
+    if not review and not force and _is_component_in_use(sys_dir, name):
         _add_deferred(sys_dir, name, "runtime")
         return {"status": "in_use_deferred", "detail": f"Runtime {name} is currently in use by an active process."}
 
-    _drain_deferred_lazy(orch, sys_dir, skip_kind="runtime", skip_name=name)
+    if not review:
+        _drain_deferred_lazy(orch, sys_dir, skip_kind="runtime", skip_name=name)
 
     path = resolve_declared_config(sys_dir, "runtimes.json")
     if not path.exists():
@@ -1136,8 +1232,7 @@ def ensure_runtime(name: str, orch: dict | None = None, sys_dir: Path | None = N
     if not cfg:
         return {"status": "error", "detail": f"Runtime {name!r} not found in runtimes.json runtimes"}
 
-    env_dir = sys_dir / "env"
-    dest_dir = env_dir / name
+    dest_dir = native_install_dir(sys_dir, name, "runtime")
     manifest_path = dest_dir / ".install_manifest.json"
     declared_version = cfg.get("version")
 
@@ -1184,7 +1279,8 @@ def ensure_runtime(name: str, orch: dict | None = None, sys_dir: Path | None = N
     else:
         bin_name = cfg.get("bin")
 
-    if not force and _already_current(dest_dir, manifest_path, cfg, declared_version, bin_name):
+    if (not force and _already_current(dest_dir, manifest_path, cfg, declared_version, bin_name)
+            and _confirmed_current(sys_dir, dest_dir, name, "runtime", cfg)):
         return (_retained_settings_error(name, cfg, dest_dir, sys_dir)
                 or {"status": "already_current", "detail": "Version matches manifest"})
     if not force and name == "git" and manifest_path.exists():
@@ -1194,14 +1290,17 @@ def ensure_runtime(name: str, orch: dict | None = None, sys_dir: Path | None = N
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if (manifest.get("declared_version") == declared_version
                     and manifest.get("source_config_hash") == _canon_hash(cfg)
-                    and ((dest_dir / "cmd" / "git.exe").exists() or (dest_dir / "bin" / "git.exe").exists())):
+                    and ((dest_dir / "cmd" / "git.exe").exists() or (dest_dir / "bin" / "git.exe").exists())
+                    and _confirmed_current(sys_dir, dest_dir, name, "runtime", cfg)):
                 return {"status": "already_current", "detail": "Version matches manifest"}
         except (OSError, json.JSONDecodeError):
             pass
 
     mechanism = cfg.get("install_mechanism", "zip_tool")
     if mechanism in ("zip_tool", "exe_tool", "sfx_exe"):
-        res = _install_atomic(name, cfg, manifest_path, env_dir, sys_dir, force=force)
+        res = _install_atomic(name, cfg, manifest_path, dest_dir.parent, sys_dir, force=force, exact=exact,
+                              automatic=automatic, review=review, kind="runtime",
+                              command=_ensure_command(sys_dir, "ensure-runtime", name, force))
         if name == "vscode" and res.get("status") == "success":
             (dest_dir / "data").mkdir(parents=True, exist_ok=True)
             seed_vscode_default_settings(dest_dir)
@@ -1290,7 +1389,8 @@ def _resolve_tool_from_catalog(catalog: dict, tool_or_alias: str) -> dict | None
     return None
 
 
-def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *, isolated: bool = False) -> dict:
+def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = None, force: bool = False, *,
+                    isolated: bool = False, exact=(), automatic=True, review=False) -> dict:
     """Install a peer CLI if missing, or update it if tool-catalog.v1.json's pinned
     version changed. `peer` may be a tool_id (claude/codex/agy) or an alias (cc/cx/ag/...)."""
     sys_dir = sys_dir or _default_sys_dir()
@@ -1301,7 +1401,8 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         return {"status": "error", "detail": f"Peer {peer!r} not found in tool-catalog.v1.json"}
 
     tool_id = tool_entry.get("tool_id", peer)
-    if not isolated:
+    command = _ensure_command(sys_dir, "ensure-peer-cli", tool_id, force)
+    if not isolated and not review:
         _drain_deferred_lazy(orch, sys_dir, skip_kind="peer", skip_name=tool_id)
 
     install = tool_entry.get("install", {})
@@ -1323,35 +1424,51 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         }
         if digest and digest.get("algorithm") and digest.get("value"):
             tool_cfg[digest["algorithm"]] = digest["value"]
-        tools_dir = sys_dir / "tools"
-        dest_dir = tools_dir / tool_id
+        dest_dir = native_install_dir(sys_dir, tool_id, "peer")
         manifest_path = dest_dir / ".install_manifest.json"
         bin_name = install.get("bin", f"{tool_id}.exe")
-        if not force and _already_current(dest_dir, manifest_path, tool_cfg, declared_version, bin_name):
+        if (not force and _already_current(dest_dir, manifest_path, tool_cfg, declared_version, bin_name)
+                and _confirmed_current(sys_dir, dest_dir, tool_id, "peer", tool_cfg)):
             return {"status": "already_current", "detail": "Version matches manifest"}
-        return _install_atomic(tool_id, tool_cfg, manifest_path, tools_dir, sys_dir, force=force)
+        return _install_atomic(tool_id, tool_cfg, manifest_path, dest_dir.parent, sys_dir, force=force,
+                               exact=exact, automatic=automatic, command=command, review=review, kind="peer")
 
     if mechanism == "npm_peer":
+        from core.consumers import CONSUMERS
+
         pkg = npm_peer_package(tool_entry)
         if not pkg:
             return {"status": "error", "detail": f"Tool {tool_id!r} has mechanism=npm_peer but no discovery_id in source"}
 
         deferred_data = _load_deferred(sys_dir)
         retry_entry = deferred_data.get(f"peer:{tool_id}", {})
-        if (not force and retry_entry.get("version") == declared_version
-                and retry_entry.get("attempts", 0) >= MAX_NPM_INSTALL_RETRIES):
-            return {"status": "error", "detail": f"npm_install_failed: exceeded {MAX_NPM_INSTALL_RETRIES} attempts for {declared_version}"}
-
         env_dir = sys_dir / "env"
         node_exe = env_dir / "nodejs" / "node.exe"
-        if not node_exe.exists():
-            return {"status": "error", "detail": "Node.js not installed; run provisioner deploy for nodejs first"}
-
         npm_global = npm_global_dir(sys_dir)
         bin_name = install.get("bin", f"{tool_id}.cmd")
         peer_cmd = npm_global / bin_name
 
         manifest_path = sys_dir / "tools" / tool_id / ".install_manifest.json"
+        package_dir = npm_global / "node_modules" / pkg
+
+        def usable():
+            from core.apps_environments import READ_ERRORS, plain_absolute, shim_package
+
+            try:
+                return shim_package(npm_global, peer_cmd) == plain_absolute(package_dir)
+            except READ_ERRORS:
+                return False
+
+        def check(preview=False):
+            return _check_write(sys_dir, package_dir, declared_version, exact=exact,
+                                kept_launcher=lambda: (peer_cmd if usable() else None, bin_name),
+                                automatic=automatic and not (force or review), preview=preview, command=command)
+
+        if (not review and not force and retry_entry.get("version") == declared_version
+                and retry_entry.get("attempts", 0) >= MAX_NPM_INSTALL_RETRIES):
+            return check(preview=True) or {"status": "error", "detail": f"npm_install_failed: exceeded {MAX_NPM_INSTALL_RETRIES} attempts for {declared_version}"}
+        if not review and not node_exe.exists():
+            return check(preview=True) or {"status": "error", "detail": "Node.js not installed; run provisioner deploy for nodejs first"}
         old_version = None
         is_update = manifest_path.exists()
         if is_update:
@@ -1360,14 +1477,18 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
                 old_version = manifest.get("declared_version")
                 if (not force and old_version == declared_version
                         and manifest.get("source_config_hash") == _canon_hash(tool_entry)
-                        and peer_cmd.exists()):
+                        and peer_cmd.exists() and (not (sys_dir / CONSUMERS).exists() or usable())):
                     return {"status": "already_current", "detail": "Version matches manifest"}
             except (OSError, ValueError):
                 pass
 
-            if not force and _is_peer_leased(sys_dir, tool_id):
-                _add_deferred(sys_dir, tool_id, "peer")
-                return {"status": "in_use_deferred", "detail": f"Peer {tool_id} is currently leased."}
+        if blocked := check(preview=True):
+            return blocked
+        if review:
+            return {"status": "pending"}
+        if is_update and not force and _is_peer_leased(sys_dir, tool_id):
+            _add_deferred(sys_dir, tool_id, "peer")
+            return {"status": "in_use_deferred", "detail": f"Peer {tool_id} is currently leased."}
 
         # Invoke npm via "node.exe npm-cli.js" directly rather than npm.cmd.
         # npm.cmd (auto-generated by npm itself, not ours to edit) does its own
@@ -1391,6 +1512,8 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
         except Exception as e:
             return {"status": "error", "detail": f"Failed to fetch registry integrity: {e}"}
 
+        if blocked := check():
+            return blocked
         npm_global.mkdir(parents=True, exist_ok=True)
         npm_env = os.environ.copy()
         npm_env["NPM_CONFIG_PREFIX"] = str(npm_global)
@@ -1457,7 +1580,7 @@ def ensure_peer_cli(peer: str, orch: dict | None = None, sys_dir: Path | None = 
     return {"status": "error", "detail": f"Unknown install mechanism {mechanism!r} for {tool_id}"}
 
 
-def self_update_peer(tool_id: str, sys_dir: Path | None = None) -> dict:
+def self_update_peer(tool_id: str, sys_dir: Path | None = None, *, preview=False) -> dict:
     """Run declarative self-update command for a tool (e.g. 'agy update') without
     mutating tool-catalog.v1.json. Records observed version in .install_manifest.json."""
     sys_dir = sys_dir or _default_sys_dir()
@@ -1470,12 +1593,12 @@ def self_update_peer(tool_id: str, sys_dir: Path | None = None) -> dict:
     if update_cfg.get("mechanism") != "self_update":
         return {"status": "skipped", "detail": f"{tool_id} does not use self_update mechanism"}
 
-    if _is_component_in_use(sys_dir, tool_id):
+    tool_id = tool_entry.get("tool_id", tool_id)
+    if not preview and _is_component_in_use(sys_dir, tool_id):
         _add_deferred(sys_dir, tool_id, "tool")
         return {"status": "in_use_deferred", "detail": f"{tool_id} is currently running in this Engram environment"}
 
-    tools_dir = sys_dir / "tools"
-    dest_dir = tools_dir / tool_id
+    dest_dir = native_install_dir(sys_dir, tool_id, "peer")
     manifest_path = dest_dir / ".install_manifest.json"
     bin_name = update_cfg.get("bin", tool_entry.get("install", {}).get("bin", f"{tool_id}.exe"))
     exe_path = dest_dir / bin_name
@@ -1485,6 +1608,11 @@ def self_update_peer(tool_id: str, sys_dir: Path | None = None) -> dict:
             exe_path = npm_cmd
         else:
             return {"status": "error", "detail": f"Executable not found: {dest_dir / bin_name}"}
+
+    if blocked := _check_write(sys_dir, exe_path, None, lambda: True, preview=True):
+        return dict(blocked, status="consumer_refused")
+    if preview:
+        return {"status": "success"}
 
     # Query before-version
     version_argv = update_cfg.get("version_argv", ["--version"])
@@ -1500,6 +1628,8 @@ def self_update_peer(tool_id: str, sys_dir: Path | None = None) -> dict:
     update_argv = update_cfg.get("argv", ["update"])
     u_args = update_argv[1:] if len(update_argv) > 0 and update_argv[0] in (bin_name, tool_id) else update_argv
     timeout_sec = update_cfg.get("timeout_sec", 60)
+    if blocked := _check_write(sys_dir, exe_path, None, lambda: True):
+        return dict(blocked, status="consumer_refused")
     try:
         res = subprocess.run(
             [str(exe_path)] + list(u_args),
@@ -1549,7 +1679,7 @@ def self_update_peer(tool_id: str, sys_dir: Path | None = None) -> dict:
 
 
 
-_DEPLOY_SUCCESS_STATUSES = {"success", "already_current"}
+_DEPLOY_SUCCESS_STATUSES = {"success", "already_current", "kept"}
 _DEPLOY_DEFERRED_STATUSES = {
     "in_use_retry_at_session_boundary",
     "in_use_deferred",
@@ -1558,7 +1688,7 @@ _DEPLOY_DEFERRED_STATUSES = {
 
 
 def runtime_programs(sys_dir: Path, name: str, cfg: dict) -> list[Path]:
-    runtime_dir = sys_dir / "env" / name
+    runtime_dir = native_install_dir(sys_dir, name, "runtime")
     expected = {
         "python": [portable_python_exe(sys_dir)],
         "nodejs": [runtime_dir / "node.exe"],
@@ -1596,13 +1726,14 @@ def _peer_postcondition(sys_dir: Path, peer_id: str, cfg: dict) -> bool:
 def _record_deploy_outcome(
     component: str,
     result: dict,
-    postcondition_ok: bool,
+    postcondition: Callable[[], bool],
     installed: list[str],
     deferred: list[dict],
     failed: list[dict],
 ) -> None:
     status = result.get("status", "error") if isinstance(result, dict) else "error"
     detail = result.get("detail", "missing result") if isinstance(result, dict) else "invalid result"
+    postcondition_ok = status == "kept" or postcondition()
     if status in _DEPLOY_SUCCESS_STATUSES:
         if postcondition_ok:
             installed.append(component)
@@ -1641,7 +1772,12 @@ def deploy(ctx: dict) -> dict:
     """Install all runtimes, tools, and AI peer CLIs via ensure_runtime/
     ensure_tool/ensure_peer_cli - every entry in runtimes.json/tool-catalog.v1.json is
     manifest-tracked and update-aware (D11), not just install-if-missing."""
+    from argparse import ArgumentParser
+
     args       = ctx["args"]
+    parser = ArgumentParser(add_help=False)
+    parser.add_argument("--exact", action="append", default=[])
+    ctx.setdefault("exact", parser.parse_known_args(args)[0].exact)
     force      = "--force" in args
     sys_dir    = ctx["sys_dir"]
 
@@ -1687,15 +1823,44 @@ def deploy(ctx: dict) -> dict:
         return _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv)
 
 
+def deploy_selected(args, only, name, cfg, kind):
+    if kind == "peer":
+        if not cfg.get("enabled", True) or "--skip-ai" in args or "--skip-claude" in args:
+            return False
+        names = [name, *cfg.get("aliases", ())]
+    else:
+        if (kind == "runtime" and name == "vscode" and "--skip-vscode" in args
+                or kind == "tool" and cfg.get("install_mechanism") == "npm_peer"):
+            return False
+        names = [name]
+    return only is None or any(value.lower() in only for value in names)
+
+
+def review_deploy(ctx, runtimes, catalog, changed):
+    errors = []
+    for kind, rows, ensure in (("runtime", runtimes.get("runtimes", {}), ensure_runtime),
+                              ("tool", runtimes.get("tools", {}), ensure_tool),
+                              ("peer", {row["tool_id"]: row for row in catalog.get("tools", [])}, ensure_peer_cli)):
+        for name, cfg in rows.items():
+            if name in changed or name in ctx.get("exclude", ()) or (kind, name) == ("runtime", "python"):
+                continue
+            if deploy_selected(ctx["args"], ctx.get("only"), name, cfg, kind):
+                result = ensure(name, sys_dir=ctx["sys_dir"], force="--force" in ctx["args"],
+                                automatic=False, exact=ctx.get("exact", ()), review=True)
+                if result["status"] == "error":
+                    errors.append(result["detail"])
+    return errors
+
+
 def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
     global _ACTIVE_ONLY_FILTER
     args = ctx["args"]
     force = "--force" in args
-    skip_vsc = "--skip-vscode" in args
     skip_ai = "--skip-ai" in args or "--skip-claude" in args
     sys_dir = ctx["sys_dir"]
     base_dir = ctx["base_dir"]
     env_dir = sys_dir / "env"
+    pin_options = {"exact": ctx.get("exact", ()), "automatic": False}
 
     # Full setup prepares the portable layout. Scoped installers create their own paths.
     if only_filter is None:
@@ -1729,15 +1894,13 @@ def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
     except json.JSONDecodeError as exc:
         raise ValueError(f"[Error] runtimes.json is not valid JSON: {exc}") from exc
     for rt_name in raw.get("runtimes", {}).keys():
-        if only_filter is not None and rt_name.lower() not in only_filter:
+        if not deploy_selected(args, only_filter, rt_name, raw["runtimes"][rt_name], "runtime"):
             continue
-        if skip_vsc and rt_name == "vscode":
-            continue
-        res = ensure_runtime(rt_name, sys_dir=sys_dir, force=force)
+        res = ensure_runtime(rt_name, sys_dir=sys_dir, force=force, **pin_options)
         _record_deploy_outcome(
             rt_name,
             res,
-            _runtime_postcondition(sys_dir, rt_name, raw["runtimes"][rt_name]),
+            lambda: _runtime_postcondition(sys_dir, rt_name, raw["runtimes"][rt_name]),
             installed,
             deferred,
             failed,
@@ -1802,15 +1965,13 @@ def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
     # ── CLI Tools ────────────────────────────────────────────────
     print("\n>>> CLI Tools")
     for tool_name, tool_cfg in TOOLS.items():
-        if tool_cfg.get("install_mechanism") == "npm_peer":
+        if not deploy_selected(args, only_filter, tool_name, tool_cfg, "tool"):
             continue
-        if only_filter is not None and tool_name.lower() not in only_filter:
-            continue
-        res = ensure_tool(tool_name, sys_dir=sys_dir, force=force)
+        res = ensure_tool(tool_name, sys_dir=sys_dir, force=force, **pin_options)
         _record_deploy_outcome(
             tool_name,
             res,
-            _tool_postcondition(sys_dir, tool_name, tool_cfg),
+            lambda: _tool_postcondition(sys_dir, tool_name, tool_cfg),
             installed,
             deferred,
             failed,
@@ -1820,18 +1981,14 @@ def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
     if not skip_ai:
         print("\n>>> AI Peer CLIs")
         for tool in catalog.get("tools", []):
-            if not tool.get("enabled", True):
-                continue
             tool_id = tool.get("tool_id")
-            if only_filter is not None:
-                aliases = [a.lower() for a in tool.get("aliases", [])]
-                if tool_id.lower() not in only_filter and not any(a in only_filter for a in aliases):
-                    continue
-            res = ensure_peer_cli(tool_id, sys_dir=sys_dir, force=force)
+            if not deploy_selected(args, only_filter, tool_id, tool, "peer"):
+                continue
+            res = ensure_peer_cli(tool_id, sys_dir=sys_dir, force=force, **pin_options)
             _record_deploy_outcome(
                 tool_id,
                 res,
-                _peer_postcondition(sys_dir, tool_id, tool),
+                lambda: _peer_postcondition(sys_dir, tool_id, tool),
                 installed,
                 deferred,
                 failed,
@@ -1860,7 +2017,7 @@ def _deploy(ctx, V, TOOLS, catalog, only_filter, want_venv):
 
 def _exit_code(res: dict) -> int:
     status = res.get("status")
-    if status in ("success", "already_current", "deferred"):
+    if status in _DEPLOY_SUCCESS_STATUSES or status == "deferred":
         return 0
     if status in ("in_use_retry_at_session_boundary", "in_use_deferred", "npm_install_retry_deferred"):
         return 3
@@ -1876,6 +2033,7 @@ def _cli_ensure_tool(argv: list[str]) -> int:
     parser.add_argument("name", nargs="?", help="Name of the runtimes.json tools entry to ensure")
     parser.add_argument("--force", action="store_true", help="Bypass the already-current fast path")
     parser.add_argument("--retry-deferred", action="store_true", help="Drain the deferred-retry queue and exit")
+    parser.add_argument("--exact", action="append", default=[], metavar="COPY=VERSION")
     args = parser.parse_args(argv)
 
     sys_dir = _default_sys_dir()
@@ -1889,7 +2047,7 @@ def _cli_ensure_tool(argv: list[str]) -> int:
     if not args.name:
         parser.error("name is required unless --retry-deferred is given")
 
-    res = ensure_tool(args.name, sys_dir=sys_dir, force=args.force)
+    res = ensure_tool(args.name, sys_dir=sys_dir, force=args.force, exact=args.exact)
     print(json.dumps(res, indent=2))
     return _exit_code(res)
 
@@ -1899,11 +2057,12 @@ def _cli_ensure_runtime(argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(prog="provisioner.py ensure-runtime")
     parser.add_argument("name", help="Name of the runtimes.json runtimes entry to ensure")
+    parser.add_argument("--exact", action="append", default=[], metavar="COPY=VERSION")
     parser.add_argument("--force", action="store_true", help="Bypass the already-current fast path")
     args = parser.parse_args(argv)
 
     sys_dir = _default_sys_dir()
-    res = ensure_runtime(args.name, sys_dir=sys_dir, force=args.force)
+    res = ensure_runtime(args.name, sys_dir=sys_dir, force=args.force, exact=args.exact)
     print(json.dumps(res, indent=2))
     return _exit_code(res)
 
@@ -1913,11 +2072,12 @@ def _cli_ensure_peer_cli(argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(prog="provisioner.py ensure-peer-cli")
     parser.add_argument("peer", help="tool_id or alias of the peer CLI to ensure")
+    parser.add_argument("--exact", action="append", default=[], metavar="COPY=VERSION")
     parser.add_argument("--force", action="store_true", help="Bypass the already-current fast path")
     args = parser.parse_args(argv)
 
     sys_dir = _default_sys_dir()
-    res = ensure_peer_cli(args.peer, sys_dir=sys_dir, force=args.force)
+    res = ensure_peer_cli(args.peer, sys_dir=sys_dir, force=args.force, exact=args.exact)
     print(json.dumps(res, indent=2))
     return _exit_code(res)
 
@@ -1925,6 +2085,10 @@ def _cli_ensure_peer_cli(argv: list[str]) -> int:
 if __name__ == "__main__":
     import argparse
     import traceback
+
+    _sys = _default_sys_dir()
+    sys.path.insert(0, str(_sys))
+    bootstrap_root_package(_sys)
 
     if len(sys.argv) > 1 and sys.argv[1] == "ensure-tool":
         sys.exit(_cli_ensure_tool(sys.argv[2:]))
@@ -1940,10 +2104,6 @@ if __name__ == "__main__":
     args, _ = parser.parse_known_args()
 
     # standalone run: build minimal ctx
-    _sys = Path(__file__).parent.parent.resolve()
-    sys.path.insert(0, str(_sys / "core"))
-    from root import bootstrap_root_package  # noqa: E402
-    bootstrap_root_package(_sys)
     ctx = {
         "base_dir": _sys.parent,
         "sys_dir":  _sys,

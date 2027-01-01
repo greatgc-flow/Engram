@@ -32,6 +32,22 @@ def run(*args):
     return updater.run({"args": list(args)})["status"]
 
 
+@pytest.mark.parametrize("args,allowed", [([], False), (["--exact", "npm:@openai/codex@npm=0.180.0"], True),
+                                         (["--exact", "npm:@openai/codex@npm=0.180.1"], False)])
+def test_manual_consumer_added_at_confirmation(sandbox, monkeypatch, args, allowed):
+    root, state = sandbox
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir(parents=True)
+
+    def confirmation(prompt):
+        policy.write_text(json.dumps({"Example": {"cx@npm": {"hold": "freeze"}}}))
+        return "y"
+
+    monkeypatch.setattr("builtins.input", confirmation)
+    assert run("--manual", "--only", "codex", "--to", "0.180.0", *args) == ("success" if allowed else "failed")
+    assert state["codex"] == ("0.180.0" if allowed else "0.179.0")
+
+
 def test_read_only_and_decline(sandbox, monkeypatch, capsys):
     root, state = sandbox
     assert run("--manual", "--check") == "success"
@@ -40,6 +56,39 @@ def test_read_only_and_decline(sandbox, monkeypatch, capsys):
     assert run("--manual", "--only", "codex") == "success"
     assert not (root / "tool-catalog.v1.json").exists()
     assert state["codex"] == "0.179.0"
+
+
+def test_manual_shipped_alias_keeps_existing_copy(sandbox):
+    root, state = sandbox
+    catalog = manual.provisioner._load_tool_catalog(root)
+    manual.entry(catalog, "codex")["aliases"] = []
+    (root / "tool-catalog.v1.json").write_text(json.dumps(catalog))
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir(parents=True)
+    policy.write_text(json.dumps({"Example": {"cx@npm": {"hold": "freeze"}}}))
+    assert run("--manual", "--only", "codex", "--to", "0.180.0", "-y") == "failed"
+    assert state["codex"] == "0.179.0"
+
+
+@pytest.mark.parametrize("case", ["pin", "hold", "live", "other-owner", "damage", "absent"])
+def test_manual_write_uses_npm_package_binding(sandbox, case):
+    root, state = sandbox
+    catalog = manual.provisioner._load_tool_catalog(root)
+    manual.entry(catalog, "codex")["aliases"].append("live")
+    live_catalog = root / "tool-catalog.v1.json"
+    live_catalog.write_text(json.dumps(catalog))
+    policy = root / "data/state/tool-consumers.json"
+    policy.parent.mkdir(parents=True)
+    key = {"live": "live@npm", "other-owner": "provisioner:codex@shared"}.get(case, "npm:@openai/codex@npm")
+    rule = {"hold": "review"} if case == "hold" else {"pin": "0.179.0"}
+    policy.write_text("{" if case == "damage" else json.dumps({"Example": {key: rule}}))
+    if case == "absent":
+        state.pop("codex")
+    allowed = case == "other-owner"
+    assert run("--manual", "--only", "codex", "--to", "0.180.0", "-y") == ("success" if allowed else "failed")
+    assert (root / "data/state/manual-codex.json").is_file() == allowed
+    assert manual.entry(json.loads(live_catalog.read_text()), "codex")["version"] == (
+        "0.180.0" if allowed else manual.entry(catalog, "codex")["version"])
 
 
 @pytest.mark.parametrize("args", [("--manual",), ("--only", "codex", "--manual"),

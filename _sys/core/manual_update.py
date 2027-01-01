@@ -68,7 +68,15 @@ def pin(row, name, target):
         row.pop("update", None)
 
 
-def apply(root, name, before, target, undo, history):
+def check_consumers(root, name, target, exact, undo, *, preview=False):
+    path = provisioner.npm_global_dir(root) / "node_modules" / PACKAGES[name] if name in PACKAGES else root / "tools" / name
+    operation = ("--rollback",) if undo else ("--manual", "--to", target)
+    command = (str(root.absolute() / "core/dispatch.bat"), "update", *operation, "--only", name)
+    if blocked := provisioner._check_write(root, path, target, lambda: True, exact=exact, preview=preview, command=command):
+        raise ValueError(blocked["detail"])
+
+
+def apply(root, name, before, target, undo, history, *, exact=()):
     filename = "runtimes.json" if name == "exiftool" else provisioner.TOOL_CATALOG_FILENAME
     path = root / filename
     data = json.loads(provisioner.resolve_declared_config(root, filename).read_text(encoding="utf-8"))
@@ -86,6 +94,7 @@ def apply(root, name, before, target, undo, history):
         candidate = deepcopy(row)
     pin(candidate, name, target)
     ensure = provisioner.ensure_tool if name == "exiftool" else provisioner.ensure_peer_cli
+    check_consumers(root, name, target, exact, undo)
     history.parent.mkdir(parents=True, exist_ok=True)
     previous_record = history.read_bytes() if history.exists() else None
     write(history, {"after": target, "previous": old})
@@ -93,7 +102,7 @@ def apply(root, name, before, target, undo, history):
     row.update(candidate)
     try:
         write(path, data)
-        result = ensure(name, sys_dir=root, isolated=True)
+        result = ensure(name, sys_dir=root, isolated=True, exact=exact, automatic=False)
         if result["status"] not in ("success", "already_current") or installed(root, name) != target:
             raise ValueError(f"{name} installation could not be verified")
     except Exception:
@@ -165,6 +174,7 @@ def run(root, args, only):
                     target = latest(name)
                 print(f"{name}: installed {current or 'missing'}, target {target}")
                 if current and current != target:
+                    check_consumers(root, name, target, args.exact, undo, preview=True)
                     plans[name] = current, target, history
                 if not current and only:
                     raise ValueError("Install the portable component first")
@@ -183,7 +193,7 @@ def run(root, args, only):
                         raise ValueError("Environment recovery pending or tool in use")
                     if installed(root, name) != before:
                         raise ValueError("Installed version changed during selection")
-                    apply(root, name, before, target, undo, history)
+                    apply(root, name, before, target, undo, history, exact=args.exact)
         return {"status": "failed" if failed else "success", "detail": "Manual check completed"}
     except (OSError, ValueError, KeyError, EOFError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
         return {"status": "failed", "detail": str(exc)}

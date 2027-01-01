@@ -337,6 +337,7 @@ Options:
   --without-python-versions
                    Exclude extra Python series from an unscoped update
                    (default: off). Cannot be combined with --only.
+  --exact COPY=VERSION  Select a protected change (repeatable, default none).
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)
@@ -577,8 +578,13 @@ Description:
   For example, main:python@main selects the interpreter and
   pip-package:main:python@main selects the pip package. The shorthand
   ID@SCOPE or ALIAS@SCOPE works when unique, such as codex@npm. Unmatched or
-  ambiguous declarations confer no protection. Pin records an exact version,
-  tell_first requests notice, and hold explains why to defer a change.
+  ambiguous declarations need review. A change to a protected copy requires
+  --exact "OWNER:ID@SCOPE=VERSION" and the usual approval. First installs
+  must match the pin. An automatic start keeps a copy when blocked.
+  An invalid file or competing catalogue claims block changes. Tell-first
+  prints a notice. Check names routes that are "not enforced yet", including
+  apps enable-packs and portable bootstrap for the shared Python.
+  See "What a pin does not cover yet" in docs/cli_reference.md.
   Check with --add or --feature still previews the selected apps or features.
   For a saved profile, --choose GROUP prompts for a replacement in a TTY.
   Cache verifies original files for offline plans. Run starts a managed EXE
@@ -612,6 +618,7 @@ Options:
   --write-report FILE  Save inventory to a new file (default stdout only).
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).
+  --exact COPY=VERSION  Select a protected change (repeatable, default none).
   -h, --help, /?     Show this help (default: off).
   --from PATH        Input file, legacy root or model folder (default none).
   --lock FILE        Reviewed npm lock for local peer check (default none).
@@ -642,6 +649,24 @@ Exit codes:
 See also:
   engram pack, engram python, engram repair
 ```
+
+An example `_sys/data/state/tool-consumers.json` pins jq for one project.
+
+```json
+{"Example project": {"provisioner:jq@shared": {"pin": "1.8.1", "tell_first": true}}}
+```
+
+##### What a pin does not cover yet
+
+- Setting up or updating the main Python environment and its packages, and applying or retiring separate pip environments.
+- Installing or updating extra Python versions, changing the Python manager's runtime pin, restoring Python runtimes or environments, changing or rolling back the Python version used by an app, and repairing virtual environments.
+- Installing, updating, removing, moving or recovering packs.
+- Repairing or resuming an interrupted change, recovering an app, editor add-on or pip environment, and restoring a backup.
+- Installing embedded Python and its starting packages during portable or apps-only setup, replacing the built-in Python with `engram update --only python`, and enabling packs with `engram apps enable-packs`.
+- Merging local and shipped declarations during a layout migration, restoring declarations after a failed or deferred update, and installing a core update.
+- Running npm maintenance directly and fully uninstalling Engram.
+- A program's own updater can replace it at any start. VS Code can do this when its updater is enabled.
+- A path containing a `%NAME%` reference can expand in a cmd retry command. Use the PowerShell retry for that path.
 
 #### engram pack
 

@@ -103,7 +103,7 @@ def test_explicit_folder_open_fails_if_editor_cannot_launch(tmp_path, monkeypatc
     if failure == "spawn":
         editor.touch()
     monkeypatch.setattr(launcher.provisioner, "vscode_exe", lambda *a: editor)
-    monkeypatch.setattr(launcher.provisioner, "seed_vscode_default_settings", lambda *a: None)
+    monkeypatch.setattr(launcher.provisioner, "seed_vscode_default_settings", lambda *a, **kw: None)
     spawn = Mock(side_effect=OSError("cannot start editor"))
     monkeypatch.setattr(launcher.subprocess, "Popen", spawn)
     with pytest.raises(SystemExit) as exc:

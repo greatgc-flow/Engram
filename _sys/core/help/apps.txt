@@ -69,8 +69,13 @@ Description:
   For example, main:python@main selects the interpreter and
   pip-package:main:python@main selects the pip package. The shorthand
   ID@SCOPE or ALIAS@SCOPE works when unique, such as codex@npm. Unmatched or
-  ambiguous declarations confer no protection. Pin records an exact version,
-  tell_first requests notice, and hold explains why to defer a change.
+  ambiguous declarations need review. A change to a protected copy requires
+  --exact "OWNER:ID@SCOPE=VERSION" and the usual approval. First installs
+  must match the pin. An automatic start keeps a copy when blocked.
+  An invalid file or competing catalogue claims block changes. Tell-first
+  prints a notice. Check names routes that are "not enforced yet", including
+  apps enable-packs and portable bootstrap for the shared Python.
+  See "What a pin does not cover yet" in docs/cli_reference.md.
   Check with --add or --feature still previews the selected apps or features.
   For a saved profile, --choose GROUP prompts for a replacement in a TTY.
   Cache verifies original files for offline plans. Run starts a managed EXE
@@ -104,6 +109,7 @@ Options:
   --write-report FILE  Save inventory to a new file (default stdout only).
   --plan FILE        Input for apply (default none).
   --approve DIGEST   Exact plan approval for apply (default none).
+  --exact COPY=VERSION  Select a protected change (repeatable, default none).
   -h, --help, /?     Show this help (default: off).
   --from PATH        Input file, legacy root or model folder (default none).
   --lock FILE        Reviewed npm lock for local peer check (default none).

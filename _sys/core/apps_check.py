@@ -13,8 +13,8 @@ from core.apps_environments import (
     pip_copies, python_copies, token,
 )
 from core.apps_inventory_scan import bounded_metadata, metadata_json
+from core.consumers import CONSUMERS
 
-CONSUMERS = "data/state/tool-consumers.json"
 INCOMPLETE = 4
 TIME_LIMIT = 4.0
 UNMATCHED = "not found: matches nothing"
@@ -137,7 +137,7 @@ def inspect(root, *, offline, show_all=False, timeout=TIME_LIMIT):
         pip_copies(main_venv.folder(root), "main", "main", "active", emit, optional=True, pins=pins)
 
     for key, read in {
-        "catalogue": lambda emit: catalogue_tools(root, emit, lookup_key),
+        "catalogue": lambda emit: catalogue_tools(root, emit, lookup_key, policy=(root / CONSUMERS).exists()),
         "apps": lambda emit: file_copies(root, emit),
         "pack": lambda emit: pack_copies(root, emit),
         "python": lambda emit: python_copies(root, emit),
@@ -183,16 +183,20 @@ def failure(source: str, reason: str) -> Copy:
     return Copy(source, "shared", identity, kind, reason=reason)
 
 
+def consumer_keys(owner, identity, scope, aliases):
+    return {f"{owner}:{identity}@{scope}", f"{identity}@{scope}",
+            *(alias if "@" in alias[1:] else f"{alias}@{scope}" for alias in aliases)}
+
+
 def resolve_consumer_targets(rows, targets):
     """Index verified copies and mark duplicate canonical keys."""
     matches = defaultdict(list)
     for row in rows:
-        if row["reason"] is None and row["installed"] is not None:
+        if (row["reason"] is None and row["installed"] is not None
+                or targets and row["reason"] == "not installed" and (row["owner"] != "npm" or row["aliases"])):
             scope = row["scope"]
             row["key"] = f'{row["owner"]}:{row["id"]}@{scope}'
-            keys = {row["key"], f'{row["id"]}@{scope}'}
-            keys.update(alias if "@" in alias[1:] else f"{alias}@{scope}" for alias in row["aliases"])
-            for key in keys:
+            for key in consumer_keys(row["owner"], row["id"], scope, row["aliases"]):
                 matches[key].append(row)
     for row in rows:
         if len(matches.get(row["key"], ())) > 1:
@@ -200,10 +204,28 @@ def resolve_consumer_targets(rows, targets):
     return {target: matches.get(target, ()) for target in targets}
 
 
+def uncovered_routes(row):
+    owner = row["owner"]
+    if owner in {"provisioner", "bundled-npm"} or owner == "npm" and row["aliases"]:
+        routes = ["repair/resume", "backup restore", "core overlay", "layout merge", "update revert"]
+        if owner == "provisioner" and row["id"] == "python":
+            routes.extend(("apps enable-packs", "portable bootstrap"))
+        return routes
+    return {"file": ["apps recovery"], "addon": ["apps recovery"], "npm": ["npm maintenance", "backup restore"],
+            "pack": ["pack apply", "pack recovery"], "python-registry": ["Python install/update", "Python rebind/rollback"],
+            "running-python": ["Python bootstrap", "core overlay"]}.get(owner, ["environment apply", "repair/resume", "backup restore"])
+
+
 def join(copies, declarations, versions, *, offline, show_all):
     # A catalogue-only placeholder describes the same copy as a matching npm manifest.
-    hints = {c[:3]: c for c in copies if c.owner == "npm" and c.aliases}
+    hints = {}
+    for copy in copies:
+        if copy.owner == "npm" and copy.aliases:
+            if declarations and (previous := hints.get(copy[:3])):
+                copy = copy._replace(aliases=tuple(dict.fromkeys((*previous.aliases, *copy.aliases))))
+            hints[copy[:3]] = copy
     observed = {c[:3] for c in copies if c.kind not in {"inspection", "consumers"} and c.reason != "not installed"}
+    absent_hints = set()
     rows = []
     changes_blocked = False
     for copy in sorted(copies, key=lambda c: (c.id, c.scope, c.owner, c.installed or "", c.reason or "")):
@@ -212,6 +234,10 @@ def join(copies, declarations, versions, *, offline, show_all):
         absent = copy.reason == "not installed" and copy.state != "data_retained"
         if absent and key in observed:
             continue
+        if absent and declarations and key in hints:
+            if key in absent_hints:
+                continue
+            absent_hints.add(key)
         changes_blocked |= copy.owner == "journal"
         row = dict(copy._asdict(), key=None,
                    available="unknown" if offline else versions.get(hint.lookup) or copy.candidate or "unknown",
@@ -240,7 +266,8 @@ def join(copies, declarations, versions, *, offline, show_all):
         if previous != policy:
             row.setdefault("additional_policies", []).append({project: policy})
         if (policy.get("pin") or policy.get("hold")) and not row["blocked"]:
-            row["blocked"].append("explicit-selection-required")
+            row["blocked"].append("not enforced yet")
+            row["uncovered_routes"] = uncovered_routes(row)
     consumer_error = any(row["kind"] == "consumers" for row in rows)
     status = "incomplete" if any(row["reason"] not in BENIGN for row in rows) else "complete"
     return {"rows": [row for row in rows if show_all or row["reason"] != "not installed" or row["consumers"]],
@@ -262,6 +289,8 @@ def lines(report):
                   row["state"] or "", str(len(row["consumers"]))]
         yield " ".join(f"{clip(value, width):<{width}}" for value, width in zip(fields, widths)).rstrip()
         reason = row["reason"] if row["reason"] not in {None, "not installed", "editable-marker"} else None
+        if "not enforced yet" in row["blocked"]:
+            yield "  not enforced yet (" + ", ".join(row["uncovered_routes"]) + ")"
         details = [reason] if reason else []
         kinds = set()
         for project, policy in (*row["consumers"].items(), *row.get("declaration", {}).items(),

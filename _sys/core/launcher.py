@@ -301,7 +301,7 @@ def _launch(
         vscode_exe = provisioner.vscode_exe(sys_dir)
         if vscode_exe.exists():
             (vscode_exe.parent / "data").mkdir(parents=True, exist_ok=True)
-            provisioner.seed_vscode_default_settings(vscode_exe.parent)
+            provisioner.seed_vscode_default_settings(vscode_exe.parent, launch_root=sys_dir)
             try:
                 vscode_log = open(log_dir / "vscode.log", "ab")
             except OSError:

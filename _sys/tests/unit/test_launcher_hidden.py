@@ -58,7 +58,7 @@ def test_hidden_launch_is_silent_and_consumes_marker_before_build_env(
         assert "ENGRAM_HIDDEN_LAUNCH" not in os.environ
         return original_build_env(*args)
 
-    def seed_warning(*args):
+    def seed_warning(*args, **kwargs):
         print("settings warning")
         print("settings stderr", file=sys.stderr)
 

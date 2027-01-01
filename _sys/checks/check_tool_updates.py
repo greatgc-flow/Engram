@@ -24,6 +24,7 @@ _SYS_DIR = _CHECKS_DIR.parent
 _PORTABLE_ROOT = _SYS_DIR.parent
 
 sys.path.insert(0, str(_SYS_DIR / "core"))
+sys.path.insert(0, str(_SYS_DIR))
 from root import bootstrap_root_package  # noqa: E402
 bootstrap_root_package(_SYS_DIR)
 
@@ -31,6 +32,7 @@ import version_resolver  # noqa: E402
 
 RUNTIMES_PATH = _SYS_DIR / "runtimes.json"
 from _sys.core import provisioner, state_paths
+from core.consumers import CONSUMERS, exact_args, refuse
 ARCHIVE_ROOT = state_paths.proposals_dir(_SYS_DIR)
 DISCOVERY_CACHE_PATH = state_paths.discovery_cache(_SYS_DIR)
 RETENTION_KEEP = 20
@@ -484,13 +486,63 @@ def _planned_changes(proposal: dict[str, Any]) -> list[str]:
     return changes
 
 
-def _run_install_step() -> subprocess.CompletedProcess:
+def _run_install_step(exact=()) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [rf".\{_SYS_DIR.name}\core\bootstrap.bat", "--skip-update"],
+        [rf".\{_SYS_DIR.name}\core\bootstrap.bat", "--skip-update",
+         *(arg for selection in exact_args(exact) for arg in ("--exact", selection))],
         cwd=str(_PORTABLE_ROOT),
         capture_output=True,
         text=True,
     )
+
+
+def _declaration_targets(root, before, after, old_catalog, new_catalog):
+    from collections import defaultdict
+
+    from core.apps_environments import provision_locations, write_targets
+
+    def entries(runtimes, catalog):
+        rows = defaultdict(list)
+        for section, kind in (("runtimes", "runtime"), ("tools", "tool")):
+            for key, row in runtimes.get(section, {}).items():
+                if (kind, key) != ("runtime", "python"):
+                    rows[kind, key].append(row)
+        for row in catalog.get("tools", []):
+            rows["peer", row["tool_id"]].append(row)
+        return rows
+
+    def destinations(rows):
+        paths = defaultdict(set)
+        for kind, key in changed:
+            for row in rows.get((kind, key), ()):
+                locations = tuple(provision_locations(root, key, kind, row))
+                if not locations:
+                    raise ValueError("Unresolved declaration location")
+                for location, _ in locations:
+                    paths[Path(os.path.abspath(location))].add(row.get("version"))
+        return paths
+
+    old, new = entries(before, old_catalog), entries(after, new_catalog)
+    changed = [key for key in old.keys() | new.keys() if old.get(key) != new.get(key)]
+    previous, proposed = destinations(old), destinations(new)
+    targets = {}
+    for path in sorted(previous.keys() | proposed.keys()):
+        versions = proposed.get(path, {None})
+        version = next(iter(versions)) if len(versions) == 1 else None
+        for rows, runtimes, catalog in ((previous, before, old_catalog), (proposed, after, new_catalog)):
+            if path in rows:
+                overrides = {"runtimes.json": runtimes}
+                if catalog:
+                    overrides[provisioner.TOOL_CATALOG_FILENAME] = catalog
+                writes = write_targets(root, path, version, None, overrides=overrides)
+                for key, target in writes.items():
+                    previous_target = targets.get(key)
+                    if previous_target:
+                        aliases = tuple(dict.fromkeys((*previous_target.aliases, *target.aliases)))
+                        target = target._replace(version=target.version or previous_target.version,
+                                                 aliases=aliases, installed=target.installed or previous_target.installed)
+                    targets[key] = target
+    return targets
 
 
 def apply_proposal(
@@ -498,6 +550,7 @@ def apply_proposal(
     *,
     yes: bool = False,
     install: bool = False,
+    exact: Sequence[str] = (),
 ) -> tuple[int, dict[str, Any]]:
     result: dict[str, Any] = {
         "artifact_dir": str(artifact_dir),
@@ -550,18 +603,37 @@ def apply_proposal(
             result["errors"].append(f"invalid tool-catalog.proposed.json: {exc}")
             return EXIT_INVALID_PROPOSAL, result
 
-    if not yes:
-        result["confirmation_required"] = True
-        return EXIT_CONFIRMATION_REQUIRED, result
-
     try:
         defaults_dir = _SYS_DIR / "defaults" if RUNTIMES_PATH.parent == _SYS_DIR else RUNTIMES_PATH.parent / "defaults"
         runtimes_source = RUNTIMES_PATH if RUNTIMES_PATH.exists() else (defaults_dir / "runtimes.json")
         catalog_source = CATALOG_PATH if CATALOG_PATH.exists() else (defaults_dir / provisioner.TOOL_CATALOG_FILENAME)
+        before = _read_json(runtimes_source)
+        missing = object()
+        if (os.path.lexists(RUNTIMES_PATH.parent / CONSUMERS)
+                and before.get("runtimes", {}).get("python", missing) != proposed.get("runtimes", {}).get("python", missing)):
+            result["errors"] = ["This proposal format does not support changes to the Python runtime."]
+            return EXIT_INVALID_PROPOSAL, result
+
+        root = RUNTIMES_PATH.parent
+        command = (sys.executable, str(Path(__file__).resolve()), "--apply", str(resolved_dir), "--yes",
+                   *(("--install",) if install else ()))
+        def targets():
+            return _declaration_targets(root, _read_json(runtimes_source), proposed,
+                                        _read_json(catalog_source) if has_catalog_update else {}, proposed_catalog)
+
+        result["errors"] = refuse(root, targets, exact=exact, preview=True, command=command)
+        if result["errors"]:
+            return EXIT_ERROR, result
+        if not yes:
+            result["confirmation_required"] = True
+            return EXIT_CONFIRMATION_REQUIRED, result
         shutil.copy2(runtimes_source, backup_path)
         if has_catalog_update and catalog_source.exists():
             shutil.copy2(catalog_source, catalog_backup_path)
 
+        result["errors"] = refuse(root, targets, exact=exact, command=command)
+        if result["errors"]:
+            return EXIT_ERROR, result
         _atomic_write_json(RUNTIMES_PATH, proposed)
         try:
             if has_catalog_update:
@@ -575,13 +647,13 @@ def apply_proposal(
         result["backup_path"] = _display_path(backup_path)
         if has_catalog_update:
             result["catalog_backup_path"] = _display_path(catalog_backup_path)
-    except OSError as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         result["errors"].append(f"apply failed: {exc}")
         return EXIT_ERROR, result
 
     if install:
         try:
-            cp = _run_install_step()
+            cp = _run_install_step(exact) if exact else _run_install_step()
         except OSError as exc:
             result["install_succeeded"] = False
             result["install_error"] = str(exc)
@@ -625,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install", action="store_true", help="run _sys/core/bootstrap.bat --skip-update after successful --apply --yes")
     parser.add_argument("--refresh", "-r", action="store_true", help="bypass discovery cache and force fresh network check")
     parser.add_argument("--only", nargs="+", help="filter discovery to specific tools")
+    parser.add_argument("--exact", action="append", default=[], metavar="COPY=VERSION")
     args = parser.parse_args(argv)
 
     if args.install and not args.apply:
@@ -638,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
 
     if args.apply:
-        code, payload = apply_proposal(args.apply, yes=args.yes, install=args.install)
+        code, payload = apply_proposal(args.apply, yes=args.yes, install=args.install, exact=args.exact)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return code
 

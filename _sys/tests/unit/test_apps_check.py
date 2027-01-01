@@ -11,6 +11,46 @@ import pytest
 from core import apps_catalog, apps_cli, provisioner
 
 
+def test_pin_outside_writer_coverage_is_labeled(installation, capsys):
+    path = provisioner.npm_global_dir(installation) / "node_modules/sample/package.json"
+    write_json(path, {"name": "sample", "version": "1.0"})
+    write_json(installation / "data/state/tool-consumers.json", {"Example": {"npm:sample@npm": {"pin": "1.0"}}})
+    assert apps_cli._main(installation, ["check", "--offline"]) == 0
+    assert "not enforced yet" in capsys.readouterr().out
+
+
+def test_absent_known_copy_has_policy_and_names_uncovered_routes(installation, capsys):
+    policy = {"pin": "1.0"}
+    write_json(installation / "data/state/tool-consumers.json", {"Example": {"jq@shared": policy}})
+    rows = check(installation, capsys, "--offline")["rows"]
+    row = next(row for row in rows if row["key"] == "provisioner:jq@shared")
+    assert row["state"] == "absent" and row["consumers"] == {"Example": policy}
+    assert "not enforced yet" in row["blocked"]
+    assert "backup restore" in row["uncovered_routes"]
+
+
+def test_python_view_names_both_uncovered_publishers(installation, capsys):
+    write_json(installation / "data/state/tool-consumers.json",
+               {"Example": {"provisioner:python@shared": {"pin": "3.15.3"}}})
+    rows = check(installation, capsys, "--offline")["rows"]
+    row = next(row for row in rows if row["key"] == "provisioner:python@shared")
+    assert {"apps enable-packs", "portable bootstrap"} <= set(row["uncovered_routes"])
+
+
+def test_view_without_consumer_file_uses_shipped_rows_and_aliases(installation, capsys):
+    defaults = apps_catalog.read(installation / "defaults/runtimes.json")
+    defaults["tools"]["ripgrep"]["aliases"] = ["shipped"]
+    write_json(installation / "defaults/runtimes.json", defaults)
+    defaults["tools"]["ripgrep"]["aliases"] = ["live"]
+    defaults["tools"]["live-only"] = defaults["tools"]["ripgrep"]
+    write_json(installation / "runtimes.json", defaults)
+
+    rows = check(installation, capsys, "--offline", "--all")["rows"]
+
+    assert not any(row["id"] == "live-only" for row in rows)
+    assert next(row for row in rows if row["id"] == "ripgrep")["aliases"] == ["shipped"]
+
+
 def test_view_resolves_alias_without_overwriting_another_package(installation, capsys):
     modules = provisioner.npm_global_dir(installation) / "node_modules"
     for name, version in [("@openai/codex", "1.2.3"), ("codex", "9.8.7")]:
@@ -218,22 +258,34 @@ def test_view_resolves_only_verified_pip_copies(installation, capsys):
     assert declaration["declaration"] == {"Example": policy}
 
 
-def test_view_declares_npm_pin_until_a_copy_is_verified(installation, capsys):
+@pytest.mark.parametrize("duplicate_hint", [False, True])
+def test_view_binds_known_absent_npm_pin(installation, capsys, duplicate_hint):
     key = "npm:@openai/codex@npm"
     policy = {"pin": "1.2.3"}
     write_json(installation / "data/state/tool-consumers.json", {"Example": {key: policy}})
     manifest = provisioner.npm_global_dir(installation) / "node_modules/@openai/codex/package.json"
+    if duplicate_hint:
+        catalog = apps_catalog.read(installation / "defaults/tool-catalog.v1.json")
+        codex = next(row for row in catalog["tools"] if row["tool_id"] == "codex")
+        catalog["tools"].append(dict(codex, tool_id="second-codex", aliases=["alternate"]))
+        write_json(installation / "tool-catalog.v1.json", catalog)
 
-    for version, expected, reason in ((None, 0, "not installed"), ("invalid", 4, "malformed")):
-        if version is not None:
-            write_json(manifest, {"name": "@openai/codex", "version": version})
-        rows = check(installation, capsys, "--offline", "--all", expected=expected)["rows"]
-        [copy] = [row for row in rows if row["id"] == "@openai/codex"]
-        assert (copy["reason"], copy["key"], copy["blocked"]) == (reason, None, [])
-        [declaration] = [row for row in rows if row.get("match") == "unknown"]
-        assert declaration["declaration"] == {"Example": policy}
-        assert apps_cli._main(installation, ["check", "--offline"]) == expected
-        assert "Example (pin 1.2.3)" in capsys.readouterr().out
+    rows = check(installation, capsys, "--offline")["rows"]
+    [copy] = [row for row in rows if row["id"] == "@openai/codex"]
+    assert (copy["reason"], copy["state"], copy["key"], copy["consumers"]) == (
+        "not installed", "absent", key, {"Example": policy})
+    assert not any(row.get("match") for row in rows)
+    if duplicate_hint:
+        assert {"codex", "second-codex", "alternate"} <= set(copy["aliases"])
+    assert apps_cli._main(installation, ["check", "--offline"]) == 0
+    assert "Example (pin 1.2.3)" in capsys.readouterr().out
+
+    write_json(manifest, {"name": "@openai/codex", "version": "invalid"})
+    rows = check(installation, capsys, "--offline", "--all", expected=4)["rows"]
+    [copy] = [row for row in rows if row["id"] == "@openai/codex"]
+    assert (copy["reason"], copy["key"], copy["blocked"]) == ("malformed", None, [])
+    [declaration] = [row for row in rows if row.get("match") == "unknown"]
+    assert declaration["declaration"] == {"Example": policy}
 
     write_json(manifest, {"name": "@openai/codex", "version": "1.2.3"})
     rows = check(installation, capsys, "--offline", "--all")["rows"]

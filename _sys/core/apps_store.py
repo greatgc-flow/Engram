@@ -13,6 +13,7 @@ from pathlib import Path
 from core import apps_artifact as artifact
 from core import apps_catalog, apps_plan, env_ops, python_registry
 from core.apps_plan import digest
+from core.consumers import refuse
 from core.python_registry import _plain
 
 KIND = "apps-files"
@@ -364,7 +365,43 @@ def _publish(root, old, new, *, state_path=STATE):
         os.replace(stage, path)
 
 
-def _steps(root, preflight=True):
+def consumer_targets(root, catalog, before, actions):
+    """Include the editor selection affected by an add-on or settings change."""
+    from core.apps_environments import write_targets
+
+    targets = {}
+    editor = before.get(EDITOR, {})
+
+    def add(owner, key, version, installed=True):
+        item = catalog["items"][key]
+        if item["owner"] != owner:
+            raise ValueError("App selection owner changed")
+        for identity, target in write_targets(root, root / STATE, version, installed,
+                                               app=(owner, key, item["variants"][0])).items():
+            targets.setdefault(identity, target)
+    for action in actions:
+        key, owner, op = action["id"], action["owner"], action["operation"]
+        if owner not in {"file", "addon"} or op not in {"install", "update", "remove", "rollback", "settings"}:
+            continue
+        rows = editor.get("addons", {}) if owner == "addon" else before
+        variant = catalog["items"][key]["variants"][0]
+        version = (None if op == "remove" else rows[key]["previous"]["pin"] if op == "rollback"
+                   else rows[key]["pin"] if op == "settings" else variant["pin"])
+        add(owner, key, version, key in rows)
+        if owner == "addon" and editor:
+            add("file", EDITOR, editor["pin"])
+    if f"file:{EDITOR}@shared" in targets:
+        op = next((action["operation"] for action in actions if action["id"] == EDITOR), "retain")
+        selected = editor.get("previous", {}) if op == "rollback" else editor if op in {"settings", "retain"} else {}
+        for key in editor.get("addons", {}).keys() | selected.get("addons", {}).keys():
+            variants = catalog["items"][key]["variants"]
+            ref = selected.get("addons", {}).get(key, {}).get("ref")
+            version = next((v["pin"] for v in variants if digest(v) == ref), None)
+            add("addon", key, version)
+    return targets
+
+
+def _steps(root, preflight=True, guard=None):
     def check(ctx):
         if not _matches(root, ctx.intent):
             raise Stale("Review the original host and root before recovery")
@@ -383,6 +420,8 @@ def _steps(root, preflight=True):
                         raise Stale(
                             "Settings changed. Close the application and review again."
                         )
+        if guard:
+            guard()
         _publish(root, ctx.intent["before"], ctx.intent["after"])
 
     def undo(ctx):
@@ -412,7 +451,7 @@ def recovery_steps(root, active):
     return _steps(root, "binding" in intent)
 
 
-def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
+def apply(root, envelope, approval, *, crash_after=None, plan_path=None, exact=(), command=None):
     if type(envelope) is not dict or set(envelope) != {"body", "digest"}:
         raise ValueError("Invalid plan envelope")
     body = envelope["body"]
@@ -451,6 +490,11 @@ def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
     if canonical != request:
         raise ValueError("Review a canonical plan before applying")
 
+    reviewed = []
+
+    def targets():
+        return consumer_targets(root, *reviewed)
+
     def prepare():
         c = apps_catalog.load(root)
         try:
@@ -469,6 +513,9 @@ def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
                 f"Insufficient space for staged files. Need {shortfall} bytes more."
             )
         before = _state(root)
+        reviewed[:] = c, before, fresh["actions"]
+        if blocked := refuse(root, targets, exact=exact, preview=True, command=command):
+            raise ValueError("\n".join(blocked))
         after = dict(before)
         for action in fresh["actions"]:
             key, op = action["id"], action["operation"]
@@ -544,20 +591,29 @@ def apply(root, envelope, approval, *, crash_after=None, plan_path=None):
         if env_ops.active_journal(root) or prepare()["before"] != _state(root):
             raise Stale("State changed")
         return {"status": "unchanged"}
-    return _commit(root, prepare, crash_after)
+    return _commit(root, prepare, crash_after, targets=targets, exact=exact, command=command)
 
 
-def _commit(root, prepare, crash_after=None):
+def _commit(root, prepare, crash_after=None, *, targets, exact=(), command=None):
+    blocked = []
+
+    def guard():
+        blocked.extend(refuse(root, targets, exact=exact, command=command))
+        if blocked:
+            raise ValueError("\n".join(blocked))
+
     _plain(root, "data/state/env-op.journal.jsonl")
     report = env_ops.execute(
         root,
         KIND,
-        _steps(root),
+        _steps(root, guard=guard),
         prepare_once=prepare,
         crash_after=crash_after,
         journal_limit=8 << 20,
     )
     if report.get("phase") == "ROLLED_BACK":
+        if blocked:
+            raise ValueError("\n".join(blocked))
         raise ValueError(
             f"{report['failed_step']} failed. Previous selection restored. Close open apps, review the plan and retry."
         )
@@ -588,7 +644,7 @@ def pack_findings(root, offline):
     }
 
 
-def import_settings(root, key, source, approval, names=None):
+def import_settings(root, key, source, approval, names=None, *, exact=(), command=None):
     """Overlay only named settings on a verified copy of the active generation."""
     def review():
         before = _state(root)
@@ -603,8 +659,14 @@ def import_settings(root, key, source, approval, names=None):
             raise ValueError("A selected setting is missing from the source")
         if not incoming:
             raise ValueError("No supported settings in the selected folder")
+        if blocked := refuse(root, targets, exact=exact, preview=True, command=command):
+            raise ValueError("\n".join(blocked))
         token = digest([key, _root_id(root), platform.node(), before, current, incoming])
         return before, folder, current, incoming, token
+
+    def targets():
+        return consumer_targets(root, apps_catalog.load(root), _state(root),
+                                [{"id": key, "owner": "file", "operation": "settings"}])
 
     if approval is None:
         _, _, current, incoming, token = review()
@@ -626,7 +688,7 @@ def import_settings(root, key, source, approval, names=None):
             "root_id": _root_id(root), "app_settings": {key: current},
         }
 
-    return _commit(root, prepare)
+    return _commit(root, prepare, targets=targets, exact=exact, command=command)
 
 
 def enable_packs(root):

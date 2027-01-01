@@ -142,6 +142,7 @@ Options:
   --without-python-versions
                    Exclude extra Python series from an unscoped update
                    (default: off). Cannot be combined with --only.
+  --exact COPY=VERSION  Select a protected change (repeatable, default none).
   --allow-major-runtime-upgrade
                    Let a base runtime cross a major version, e.g. Node.js
                    22 to 24 (default: off; major jumps are shown, not applied)

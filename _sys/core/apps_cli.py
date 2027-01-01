@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from core import apps_catalog, apps_environment_cli, apps_environment_ops, apps_plan, apps_store, cli_help, env_ops
+from core.consumers import CONSUMERS, refuse
 
 
 def _parser():
@@ -39,7 +40,7 @@ def _parser():
         ],
     )
     p.add_argument("name", nargs="?")
-    for opt in ("add", "feature", "choose", "setting"):
+    for opt in ("add", "feature", "choose", "setting", "exact"):
         p.add_argument("--" + opt, action="append", default=[])
     source = p.add_mutually_exclusive_group()
     source.add_argument("--from", dest="source")
@@ -417,6 +418,19 @@ def _import(root, a, parser):
     return 3 if any(not row["selectable"] for row in rows) else 0
 
 
+def _retry_command(root, args):
+    path_options = {"--from", "--overlay", "--profile", "--save-profile", "--write-plan", "--plan"}
+    retry = []
+    remaining = iter(args)
+    for arg in remaining:
+        option, separator, value = arg.partition("=")
+        if option in path_options:
+            retry.extend((option, str(_path(value if separator else next(remaining)))))
+        else:
+            retry.append(arg)
+    return (str(root.absolute() / "core/dispatch.bat"), "apps", *retry)
+
+
 def _main(root, args):
     parser = _parser()
     if args[:1] == ["run"]:
@@ -492,7 +506,7 @@ def _main(root, args):
             parser.error("Use review-system in an interactive Windows terminal")
         allowed = {"action", "name"}
         if a.action == "import-settings":
-            allowed.update(("source", "approve", "setting"))
+            allowed.update(("source", "approve", "setting", "exact"))
             if not a.source:
                 parser.error("Use import-settings ID --from DIR [--setting NAME] [--approve DIGEST]")
         elif a.action == "system-result":
@@ -500,7 +514,11 @@ def _main(root, args):
         if not a.name or any(v for k, v in vars(a).items() if k not in allowed):
             parser.error("Expected one ID and only the documented options")
         if a.action == "import-settings":
-            report = apps_store.import_settings(root, a.name, _path(a.source), a.approve, a.setting)
+            key = a.name
+            if key not in apps_store.SETTINGS and (root / CONSUMERS).exists():
+                key = apps_catalog.load(root)["aliases"].get(key, key)
+            report = apps_store.import_settings(root, key, _path(a.source), a.approve, a.setting,
+                                                exact=a.exact, command=_retry_command(root, args))
             print(json.dumps(report))
             return 0
         from core import apps_handoff
@@ -744,7 +762,8 @@ def _main(root, args):
         ):
             parser.error("apply requires only --plan PATH and --approve DIGEST")
         plan_path = _path(a.plan)
-        report = apps_store.apply(root, apps_catalog.read(plan_path), a.approve, plan_path=plan_path)
+        report = apps_store.apply(root, apps_catalog.read(plan_path), a.approve, plan_path=plan_path,
+                                  exact=a.exact, command=_retry_command(root, args))
         print(json.dumps(report))
         return report.get("exit_code", 0)
     if a.plan or a.approve:
@@ -871,6 +890,11 @@ def _main(root, args):
             ):
                 return 0
             body = subset
+    def targets():
+        return apps_store.consumer_targets(root, c, apps_store._state(root), body["actions"])
+    command = _retry_command(root, args)
+    if blocked := refuse(root, targets, exact=a.exact, preview=True, command=command):
+        raise ValueError("\n".join(blocked))
     envelope = {"body": body, "digest": apps_plan.digest(body)}
     if a.save_profile:
         _save_selection(_path(a.save_profile), request)
@@ -892,7 +916,7 @@ def _main(root, args):
             == "APPLY"
         )
     ):
-        print(json.dumps(apps_store.apply(root, envelope, envelope["digest"])))
+        print(json.dumps(apps_store.apply(root, envelope, envelope["digest"], exact=a.exact, command=command)))
     if a.action == "check" and any(x["operation"] != "retain" for x in body["actions"]):
         return 3
     return {"READY": 0, "BLOCKED": 4, "OFFLINE_MISS": 6}.get(body["status"], 3)
