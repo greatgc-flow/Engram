@@ -7,10 +7,13 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextlib import suppress
 from contextvars import ContextVar
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +21,7 @@ from typing import Any
 # Resolve imports against this checkout or its staged copy before loading either package.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SYS_DIR_DEFAULT = _REPO_ROOT / "_sys"
+_TERMINAL_STATUSES = ("COMPLETED", "REFUSED_UNSAFE_PLAN", "FAILED_ROLLED_BACK", "FAILED_ROLLBACK_FAILED")
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 if str(_SYS_DIR_DEFAULT) not in sys.path:
@@ -186,9 +190,29 @@ def _update_output_tail(output: str) -> str:
     return "\n".join(safe_lines) or "no output"
 
 
+def _journal_diagnostics(path: Path, journal: dict, read_state: str) -> str:
+    statuses = (*_TERMINAL_STATUSES, "PREPARING", "IN_PROGRESS", "REPLACING", "ROLLBACK_IN_PROGRESS")
+    phases = ("validate", "backup", "inventory_journal", "launcher", "replace", "commit_journal")
+    codes = (-2146233087, -2146232800, -2147024894, -2147024893, -2147024891, -2147024871, -2147024864)
+    status, phase, code = (journal.get(key) for key in ("status", "failure_phase", "failure_code"))
+    age = "unknown"
+    with suppress(OSError):
+        age = f"{max(0, time.time() - path.stat().st_mtime):.0f}s"
+    detail = (f"journal_read={read_state} status={status if status in statuses else 'unknown'} "
+              f"phase={phase if phase in phases else 'unknown'} "
+              f"code={code if type(code) is int and code in codes else 'unknown'} age={age}")
+    with suppress(ValueError):
+        attempt, scratch = core_update_attempt_paths(path.parent, journal)
+        for label, folder in (("backup", attempt / "backup"), ("scratch", scratch)):
+            with suppress(OSError), os.scandir(folder) as entries:
+                items = list(islice(entries, 257))
+                if len(items) <= 256:
+                    detail += f" {label}_files={sum(item.is_file(follow_symlinks=False) for item in items)}"
+    return detail
+
+
 def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version: str, expected: str,
-                  *, continuity: bool = False, interpreter: Path | None = None) -> str | None:
-    import time
+                  *, continuity: bool = False, interpreter: Path | None = None, scenario: str = "unknown") -> str | None:
     journal_path = target / "_sys/data/temp/core-update" / version / "journal.json"
     if journal_path.exists():
         raise RuntimeError("pre-existing upgrade journal")
@@ -231,21 +255,32 @@ def public_update(target: Path, code_sys: Path, fault: Path, env: dict, version:
             break
         time.sleep(0.1)
     if not journal_path.exists():
-        raise RuntimeError(f"updater did not start a core update: {_update_output_tail(output)}")
+        detail = _journal_diagnostics(journal_path, {}, "missing")
+        raise RuntimeError(f"updater did not start a core update: scenario={scenario} expected={expected} {detail}"
+                           + "\n" + _update_output_tail(output))
 
     deadline = time.monotonic() + 120
+    journal, read_state = {}, "missing"
     while time.monotonic() < deadline:
         try:
-            journal = json.loads(journal_path.read_text(encoding="utf-8-sig"))
-            if journal.get("status") in (
-                "COMPLETED", "REFUSED_UNSAFE_PLAN", "FAILED_ROLLED_BACK", "FAILED_ROLLBACK_FAILED"
-            ):
+            current = json.loads(journal_path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            read_state = "missing"
+        except OSError:
+            read_state = "unreadable"
+        except ValueError:
+            read_state = "not_json"
+        else:
+            if not isinstance(current, dict):
+                detail = _journal_diagnostics(journal_path, journal, "not_object")
+                raise AttributeError(f"invalid helper journal: scenario={scenario} expected={expected} {detail}")
+            journal, read_state = current, "read"
+            if journal.get("status") in _TERMINAL_STATUSES:
                 break
-        except (OSError, ValueError):
-            pass
         time.sleep(.1)
     else:
-        raise RuntimeError("helper journal timed out")
+        detail = _journal_diagnostics(journal_path, journal, read_state)
+        raise RuntimeError(f"helper journal timed out: scenario={scenario} expected={expected} {detail}")
     if journal["status"] != expected:
         phase = journal.get("failure_phase")
         code = journal.get("failure_code")
@@ -462,12 +497,12 @@ def run_upgrade_gate(
         rollback_code = rollback_root / "_sys" if previous_seam else code_sys
         inputs = {"baseline_version": target_installed_version, "candidate_version": cand_version,
                   "candidate_sha256": cand_sha}
-        for root, code, marker, terminal in (
-            (rollback_root, rollback_code, fault, "FAILED_ROLLED_BACK"),
-            (target_dir, code_sys, work / "no-fault", "COMPLETED"),
+        for scenario, root, code, marker, terminal in (
+            ("rollback", rollback_root, rollback_code, fault, "FAILED_ROLLED_BACK"),
+            ("upgrade", target_dir, code_sys, work / "no-fault", "COMPLETED"),
         ):
             helper_digest = digest_file(code / "core/core_update_helper.ps1")
-            public_update(root, code, marker, env, cand_version, terminal)
+            public_update(root, code, marker, env, cand_version, terminal, scenario=scenario)
             verify_standalone_tree(root, inputs, before, payload, declarations, terminal, marker, helper_digest)
 
     installed_version_file = target_dir / "_sys" / "core" / "version.json"
@@ -1592,7 +1627,7 @@ def run_continuity(kit: Path, work: Path, out: Path, receipt: dict, name: str) -
     terminal = "FAILED_ROLLED_BACK" if rollback else "COMPLETED"
     continuity_step("released-update", "update execution")
     artifact_dir = public_update(root, sys_dir, fault, child_env, version, terminal,
-                                 continuity=True, interpreter=interpreter)
+                                 continuity=True, interpreter=interpreter, scenario=name)
     continuity_step("update-scratch", "update verification", keep_output=True)
     live = tree_inventory(root, scratch, interpreter=interpreter, observed=observe_inventory("after-helper"))
     scenario["journal_status"] = terminal

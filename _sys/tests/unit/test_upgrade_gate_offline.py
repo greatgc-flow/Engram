@@ -77,6 +77,78 @@ def test_public_update_reports_bounded_legacy_rollback_evidence(tmp_path, monkey
     assert len(detail) < 1000
 
 
+@pytest.mark.parametrize(("mode", "read_state", "last_state"), [
+    ("missing", "missing", "status=unknown phase=unknown code=unknown"),
+    ("unreadable", "unreadable", "status=unknown phase=unknown code=unknown"),
+    ("not-json", "not_json", "status=unknown phase=unknown code=unknown"),
+    ("array", "not_object", "status=unknown phase=unknown code=unknown"),
+    ("legacy", "read", "status=IN_PROGRESS phase=unknown code=unknown"),
+    ("later-unreadable", "unreadable", "status=ROLLBACK_IN_PROGRESS phase=replace code=-2147024864"),
+    ("unknown-text", "read", "status=unknown phase=unknown code=unknown"),
+    ("unknown-code", "read", "status=PREPARING phase=unknown code=unknown"),
+])
+def test_public_update_reports_journal_diagnostics(tmp_path, monkeypatch, mode, read_state, last_state):
+    journal = tmp_path / "_sys/data/temp/core-update/3.13.3/journal.json"
+    fault = tmp_path / "replacement.ps1"
+    changed = 1_800_000_000
+    clock = 0.0
+    payloads = {
+        "not-json": "{Example Person",
+        "array": '["Example Person"]',
+        "legacy": '{"status": "IN_PROGRESS"}',
+        "later-unreadable": json.dumps({"status": "ROLLBACK_IN_PROGRESS", "failure_phase": "replace",
+                                        "failure_code": -2147024864}),
+        "unknown-text": json.dumps(dict.fromkeys(("status", "failure_phase", "failure_code"), "Example Person")),
+        "unknown-code": '{"status": "PREPARING", "failure_code": 12345}',
+    }
+
+    def run(*args, **kwargs):
+        if mode != "missing":
+            journal.parent.mkdir(parents=True)
+            journal.write_text(payloads.get(mode, "{}"), encoding="utf-8")
+            os.utime(journal, (changed, changed))
+        if mode == "legacy":
+            backup = journal.parent / "backup"
+            backup.mkdir()
+            (backup / "old.file").touch()
+            (journal.parent / "update.zip").touch()
+        return SimpleNamespace(stdout="Example Person", stderr=str(fault), returncode=0)
+
+    def sleep(seconds):
+        nonlocal clock
+        clock += seconds
+        if mode == "array":
+            journal.write_text('{"status": "COMPLETED"}', encoding="utf-8")
+
+    read_text = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path == journal and (mode == "unreadable" or (mode == "later-unreadable" and clock > 0)):
+            raise PermissionError("Example Person")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr("time.monotonic", lambda: clock)
+    monkeypatch.setattr("time.sleep", sleep)
+    monkeypatch.setattr("time.time", lambda: changed + clock)
+    monkeypatch.setattr(upgrade_harness.subprocess, "run", run)
+    monkeypatch.setattr(Path, "read_text", read)
+    exception = AttributeError if mode == "array" else RuntimeError
+    with pytest.raises(exception) as exc:
+        upgrade_harness.public_update(tmp_path, tmp_path / "_sys", fault, {}, "3.13.3", "COMPLETED",
+                                      scenario="customised")
+    detail = str(exc.value)
+    assert "scenario=customised expected=COMPLETED" in detail
+    assert f"journal_read={read_state}" in detail
+    assert last_state in detail
+    # Only the updater's own last console lines are shown, and only when it started no update.
+    assert ("Example Person" in detail) == (mode == "missing") and str(tmp_path) not in detail
+    if mode == "legacy":
+        assert "backup_files=1 scratch_files=2" in detail
+    deadline = {"missing": 3, "array": 0}.get(mode, 120)
+    assert deadline <= clock < deadline + 0.1
+    assert f"age={'unknown' if mode == 'missing' else f'{deadline}s'}" in detail
+
+
 @pytest.mark.skipif(os.name != "nt", reason="native historical Windows updater")
 def test_v31113_updater_accepts_pack_free_candidate_and_preserves_installed_packages(tmp_path):
     from tools.winget.build_package import create_portable_archive
@@ -849,8 +921,11 @@ class UpgradeGateTests(unittest.TestCase):
                         env={},
                         version="3.7.0",
                         expected="COMPLETED",
+                        scenario="upgrade",
                     )
-                self.assertIn("updater did not start a core update: Everything Engram can check is up to date.", str(ctx.exception))
+                detail = str(ctx.exception)
+                self.assertIn("updater did not start a core update: scenario=upgrade expected=COMPLETED", detail)
+                self.assertIn(mock_proc.stdout.strip(), detail)
 
     def test_missing_rollback_blocks_pass(self):
         from _sys.checks import release_evidence
@@ -1585,7 +1660,7 @@ def test_continuity_success_accounts_for_all_paths(tmp_path, monkeypatch, contin
         ).encode("utf-8"))
         (root / "_sys/tool-catalog.v1.json").write_bytes(b'{"tools":[]}')
 
-    def update(root, sys_dir, fault, env, version, expected, *, continuity, interpreter):
+    def update(root, sys_dir, fault, env, version, expected, *, continuity, interpreter, scenario):
         scratch = sys_dir / "data/temp/core-update" / version
         if fault_kind == "untouched setup":
             assert not (root / "user-file.txt").exists()
