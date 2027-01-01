@@ -154,7 +154,7 @@ def test_package_upgrade_steps_use_real_baseline_names_and_the_venv_python(tmp_p
     assert argv[0].endswith("python.exe") and "venv" in argv[0]
     assert argv[1:5] == ["-m", "pip", "install", "--upgrade"]
     assert set(argv[5:]) == {"filelock", "psutil", "pydantic", "pywinpty"}
-    assert not any("engram" in a for a in argv)
+    assert not any("engram" in a for a in argv[5:])
 
 
 def test_all_packages_adds_requested_non_editable_packages(tmp_path):

@@ -50,6 +50,11 @@ class JournalDamaged(JournalUnreadable):
 class JournalInvalidRecords(JournalUnreadable):
     pass
 
+
+class _TerminalMarkerError(OSError):
+    """The terminal write could not start."""
+
+
 def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -92,6 +97,8 @@ def _scan_journal(data: bytes) -> tuple[list[dict], int]:
         record = _decode_record(line)
         if record is None:
             break
+        if nl < 0 and record.get("exchange_confirmation") is True:
+            break  # Recover a torn confirmation from its preceding terminal claim.
         records.append(record)
         valid_end = line_end
     return records, valid_end
@@ -149,13 +156,16 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
     planned_posts = []
     data = {}
     intent = {}
+    unconfirmed_terminal = False
 
     for r in records:
         if isinstance(r.get("data"), dict):
             data.update(r["data"])
         evt = r.get("event")
-        if evt == "PHASE" and r.get("name") in PHASES:
+        terminal_claim = evt == "DATA" and r.get("exchange_terminal") is True
+        if (evt == "PHASE" or terminal_claim) and r.get("name") in PHASES:
             phase = r.get("name")
+            unconfirmed_terminal = terminal_claim
             if "op_id" in r:
                 op_id = r["op_id"]
             if "kind" in r:
@@ -178,7 +188,10 @@ def _parse_journal(records: list[dict]) -> Optional[dict]:
 
     pending_post = [p for p in planned_posts if steps.get(p) != "done"]
 
-    return {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
+    journal = {"op_id": op_id, "kind": kind, "phase": phase, "steps": steps, "paths": paths, "pending_post": pending_post, "planned_posts": planned_posts, "data": data, "intent": intent}
+    if unconfirmed_terminal:
+        journal["unconfirmed_terminal"] = True
+    return journal
 
 def _read_operation(sys_dir: Path | str, *, read=_read_journal_bytes, strict=False) -> tuple[list[dict], Optional[dict]]:
     path = journal_path(sys_dir)
@@ -210,7 +223,8 @@ def install_command(sys_dir: Path | str, verb: str) -> str:
 
 
 def recovery_verb(journal: dict) -> str:
-    return "repair --resume" if journal.get("phase") == "COMMITTED" else "repair --rollback"
+    return ("repair --resume" if journal.get("phase") == "COMMITTED"
+            and journal.get("kind") != FILE_EXCHANGE_KIND else "repair --rollback")
 
 
 def recovery_command(journal: dict, sys_dir: Path | str) -> str:
@@ -231,6 +245,8 @@ def journal_state(sys_dir: Path | str, *, written: Optional[dict] = None,
         return "pending", error
     if journal is None:
         return "none", None
+    if journal.get("unconfirmed_terminal"):
+        return "pending", journal
     if journal["phase"] == "ROLLED_BACK" or journal["phase"] == "COMMITTED" and not journal["pending_post"]:
         return "ended", journal
     return "pending", journal
@@ -255,6 +271,23 @@ def require_launch_ready(sys_dir: Path | str) -> None:
 
 def _safe_name(op_id) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", str(op_id)) or "unknown"
+
+
+def exchange_terminal_marker(sys_dir: Path | str, op_id: str) -> Path:
+    return journal_path(sys_dir).parent / FILE_EXCHANGE_KIND / _safe_name(op_id) / "terminal-pending"
+
+
+def exchange_terminal_pending(sys_dir: Path | str, op_id: str) -> bool:
+    marker = exchange_terminal_marker(sys_dir, op_id)
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise JournalUnreadable(f"Cannot check {marker}: {exc}. "
+                                f"Restore access and run {install_command(sys_dir, 'repair --rollback')}.") from exc
+    return True
+
 
 def _rotate_journal(jpath: Path, old_op_id: str):
     done_path = jpath.with_name(f"{JOURNAL_FILENAME}.{_safe_name(old_op_id)}.done")
@@ -284,15 +317,97 @@ def _encode_record(seq, ts, event, **fields):
     return (json.dumps(record, separators=(',', ':')) + "\n").encode("utf-8")
 
 
-def _append_record_fn(jpath: Path, seq_box: list[int], now_fn: Callable[[], str]):
+def _append_record_fn(jpath: Path, seq_box: list[int], now_fn: Callable[[], str],
+                      terminal_marker: Path | None = None):
     def append_record(event: str, **kwargs):
+        marker = terminal_marker if event == "PHASE" and kwargs.get("name") in ("COMMITTED", "ROLLED_BACK") else None
+        if marker is not None:
+            from core.file_exchange import _sync_dir
+
+            # Publish the fence before terminal bytes can become visible to a later reader.
+            try:
+                with marker.open("ab") as stream:
+                    os.fsync(stream.fileno())
+                _sync_dir(marker.parent)
+            except OSError as exc:
+                raise _TerminalMarkerError(f"Cannot persist {marker}: {exc}") from exc
         seq_box[0] += 1
-        line = _encode_record(seq_box[0], now_fn(), event, **kwargs)
-        with open(jpath, "ab") as f:
-            f.write(line)
-            f.flush()
-            os.fsync(f.fileno())
+        fields = {**kwargs, "exchange_terminal": True} if marker is not None else kwargs
+        # Independent readers recognize DATA as nonterminal and keep using the existing PHASE format.
+        line = _encode_record(seq_box[0], now_fn(), "DATA" if marker is not None else event, **fields)
+        terminal_durable = False
+        try:
+            with open(jpath, "ab") as f:
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
+                if marker is not None:
+                    terminal_durable = True
+                    # Publish the actual phase only after the terminal claim is durable.
+                    seq_box[0] += 1
+                    f.write(_encode_record(seq_box[0], now_fn(), event, **kwargs, exchange_confirmation=True))
+                    f.flush()
+                    os.fsync(f.fileno())
+            if marker is not None:
+                marker.unlink()
+        except OSError as exc:
+            if not terminal_durable:
+                raise
+            raise JournalError(f"Cannot finish exchange journal {jpath}: {exc}. Restore write access and run "
+                               f"{install_command(jpath.parents[2], 'repair --rollback')}.") from exc
     return append_record
+
+
+def _flush_journal(jpath: Path, *, truncate: int | None = None) -> None:
+    with jpath.open("r+b") as stream:
+        if truncate is not None:
+            stream.truncate(truncate)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _rollback_exchange(ctx: OpContext, started: list[Step], append: Callable,
+                       cause: Exception | None = None) -> dict:
+    """Undo from saved intent even when progress logging is unavailable."""
+    jpath = journal_path(ctx.sys_dir)
+    dirty = True
+
+    def log(event, **fields):
+        nonlocal dirty
+        try:
+            if dirty:
+                _truncate_torn_tail(jpath)
+            append(event, **fields)
+        except (OSError, JournalError) as exc:
+            dirty = True
+            return exc
+        dirty = False
+        return None
+
+    failed_step = started[-1].name if started else None
+    if cause is not None:
+        log("STEP", name=failed_step, state="failed", error=str(cause))
+    log("PHASE", name="ROLLING_BACK")
+    try:
+        for step in reversed(started):
+            if step.undo is not None:
+                step.undo(ctx)
+            log("STEP", name=step.name, state="undone")
+    except Exception as exc:
+        log("STEP", name=step.name, state="failed(undo)", error=str(exc))
+        log("PHASE", name="ROLLBACK_FAILED")
+        error = exc
+    else:
+        error = log("PHASE", name="ROLLED_BACK")
+    if error is not None:
+        command = install_command(ctx.sys_dir, "repair --rollback")
+        return {"status": "failed", "operation": ctx.kind, "op_id": ctx.op_id,
+                "phase": "ROLLBACK_FAILED", "failed_step": failed_step, "exit_code": 13,
+                "detail": f"{error}. Clear the reported obstruction and run {command}."}
+    return {"status": "failed", "operation": ctx.kind, "op_id": ctx.op_id,
+            "phase": "ROLLED_BACK", "failed_step": failed_step, "exit_code": 12,
+            "detail": str(cause) if cause is not None else "clean rollback"}
+
 
 def _verify_plan_identity(records: list[dict], steps: list[Step], op_id: Optional[str]) -> None:
     """Refuse a rebuilt plan that lacks a recorded step (it would never be undone or resumed, yet report success)."""
@@ -463,7 +578,9 @@ def execute(
 
         ctx = OpContext(sys_dir, op_id, kind, paths, data, intent)
         seq = [0]
-        append_record = _append_record_fn(jpath, seq, now)
+        exchange = kind == FILE_EXCHANGE_KIND
+        marker = exchange_terminal_marker(sys_dir, op_id) if exchange else None
+        append_record = _append_record_fn(jpath, seq, now, marker) if exchange else _append_record_fn(jpath, seq, now)
         _record_checkpoint(ctx, append_record)
 
         for event, fields in opening:
@@ -485,6 +602,9 @@ def execute(
                 except SimulatedCrash:
                     raise
                 except Exception as e:
+                    if exchange:
+                        result = _rollback_exchange(ctx, started_a, append_record, e)
+                        return result
                     append_record("STEP", name=step.name, state="failed", error=str(e))
                     steps_state[step.name] = "failed"
                     result = _do_rollback(ctx, started_a, append_record, steps_state)
@@ -500,24 +620,22 @@ def execute(
                 raise SimulatedCrash(f"Crash after {step.name}")
 
         if kind == FILE_EXCHANGE_KIND:
-            offset = jpath.stat().st_size
+            offset = None
             try:
+                offset = jpath.stat().st_size
                 append_record("PHASE", name="COMMITTED")
                 result = {"kind": kind, "op_id": op_id, "phase": "COMMITTED", "pending_post": []}
             except OSError as exc:
                 # Withdraw a commit whose write/flush failed before touching the before-image.
                 # If that also fails, leave both images for the journal's recovery decision.
                 try:
-                    with jpath.open("r+b") as journal:
-                        journal.truncate(offset)
-                        journal.flush()
-                        os.fsync(journal.fileno())
+                    if offset is not None and not isinstance(exc, _TerminalMarkerError):
+                        _flush_journal(jpath, truncate=offset)
                 except OSError as blocked:
                     raise JournalError(f"Cannot resolve commit at {jpath}: {blocked}. "
-                                       f"Run {install_command(sys_dir, 'repair --rollback')}.") from blocked
-                result = _do_rollback(ctx, started_a, append_record, steps_state)
-                if result["phase"] == "ROLLED_BACK":
-                    result["detail"] = str(exc)
+                                       "Restore journal access and run "
+                                       f"{install_command(sys_dir, 'repair --rollback')}.") from blocked
+                result = _rollback_exchange(ctx, started_a, append_record, exc)
                 return result
         else:
             append_record("PHASE", name="COMMITTED")
@@ -548,7 +666,7 @@ def execute(
             if kind == FILE_EXCHANGE_KIND:
                 from core import file_exchange
 
-                file_exchange.settle(sys_dir, terminal=result)
+                file_exchange.settle(sys_dir, terminal=result, admit=False)
         finally:
             lock_handle.release()
 
@@ -743,6 +861,6 @@ if __name__ == "__main__":
         sys.exit(82)
     if state != "pending" or not isinstance(journal, dict):
         sys.exit(80)
-    if journal["phase"] == "COMMITTED":
+    if recovery_verb(journal) == "repair --resume":
         sys.exit(85)
     sys.exit(86 if journal["kind"] == FILE_EXCHANGE_KIND else 81)

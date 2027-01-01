@@ -766,14 +766,17 @@ def _repair_engine_run(ctx: dict, build_plan_fn: Callable, parser_setup: Callabl
 
     result = None
     try:
-        if args.rollback:
+        if args.rollback or (args.resume and archive_mode):
             from core import file_exchange
-            result = file_exchange.recover(sys_dir)
+            result = file_exchange.recover(sys_dir, resume=args.resume)
         pending = env_ops.journal_blocks(sys_dir) if result is None else None
     except (OSError, ValueError, env_lock.EnvLockBusy, env_ops.JournalError) as exc:
         detail = str(exc)
         if type(exc) is env_ops.JournalUnreadable:
             detail += "\n" + env_ops.install_command(sys_dir, subprocess.list2cmdline([help_verb, *args_list]))
+        elif isinstance(exc, env_lock.EnvLockBusy):
+            detail += "\nAfter the operation finishes, retry " + env_ops.install_command(
+                sys_dir, subprocess.list2cmdline([help_verb, *args_list]))
         return {"status": "failed", "operation": "repair", "detail": detail, "exit_code": 11}
     if result is not None:
         if result["phase"] == "COMMITTED" and not args.json:

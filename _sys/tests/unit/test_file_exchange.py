@@ -1,7 +1,10 @@
+import errno
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -381,3 +384,355 @@ def test_repair_rolls_back_before_diagnosing_venv(exchange, monkeypatch):
     result = repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": ["--rollback"]})
     assert result["exit_code"] == 0
     assert_original(exchange)
+
+
+def _repair_exchange(root, mode="--rollback", *extra):
+    from core import repair
+
+    return repair.repair_main({"sys_dir": root, "base_dir": root.parent, "args": [mode, "--json", *extra]})
+
+
+@pytest.mark.parametrize("mode", ["--rollback", "--resume"])
+@pytest.mark.parametrize("before", [None, b"old revision"], ids=["create", "replace"])
+def test_recovery_when_copying_live_record_would_fill_disk(exchange, monkeypatch, mode, before):
+    root, tree, record, changes = exchange
+    if before is None:
+        record.unlink()
+    before_tree = {path.name: path.read_bytes() for path in tree.iterdir()}
+    after = b"new revision"
+    retained = []
+    swap = file_exchange._swap
+
+    def check_before_swap(root, work, rows, parents):
+        retained.append(file_exchange.digest(work / "record-after"))
+        return swap(root, work, rows, parents)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(file_exchange, "_swap", check_before_swap)
+        with pytest.raises(env_ops.SimulatedCrash):
+            file_exchange.execute(root, changes, record, before, after,
+                                  verify=lambda: None, crash_after="exchange")
+    assert {path.name: path.read_bytes() for path in tree.iterdir()} == {
+        name: data.upper() for name, data in before_tree.items()
+    }
+    assert record.read_bytes() == after
+    pending = env_ops.active_journal(root)
+    assert pending is not None
+    work = file_exchange._work_home(root) / pending["op_id"]
+    retained_after_publication = file_exchange.digest(work / "record-after")
+    copy = file_exchange._copy
+
+    def disk_full(source, destination, expected):
+        if source == record:
+            raise OSError(errno.ENOSPC, "No space left on device", destination)
+        return copy(source, destination, expected)
+
+    monkeypatch.setattr(file_exchange, "_copy", disk_full)
+    result = _repair_exchange(root, mode)
+    assert {path.name: path.read_bytes() for path in tree.iterdir()} == before_tree
+    assert (record.read_bytes() if record.exists() else None) == before, result
+    assert result["exit_code"] == 0, result
+    state, journal = env_ops.journal_state(root)
+    assert state == "ended"
+    assert journal["op_id"] == pending["op_id"]
+    assert journal["phase"] == "ROLLED_BACK"
+    assert env_ops.active_journal(root) is None
+    assert retained == [file_exchange._hash(after)]
+    assert retained_after_publication == file_exchange._hash(after)
+
+
+def _break_journal(monkeypatch, root, point, fault):
+    factory = env_ops._append_record_fn
+    sync = os.fsync
+    path = env_ops.journal_path(root)
+    hits = []
+
+    def wrap(*args):
+        append = factory(*args)
+
+        def inject(event, **fields):
+            if fields.get("state", fields.get("name")) != point or hits:
+                return append(event, **fields)
+            hits.append(point)
+            if fault == "append":
+                raise OSError(f"cannot append {point}")
+            if fault == "torn":
+                with path.open("ab") as stream:
+                    stream.write(b'{"seq":')
+                raise OSError(f"partial append at {point}")
+
+            def fail_flush(fd):
+                opened, journal = os.fstat(fd), path.stat()
+                if (opened.st_dev, opened.st_ino) != (journal.st_dev, journal.st_ino):
+                    return sync(fd)
+                assert path.read_bytes().endswith(b"\n")
+                raise OSError(f"cannot flush {point}")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "fsync", fail_flush)
+                append(event, **fields)
+
+        return inject
+
+    monkeypatch.setattr(env_ops, "_append_record_fn", wrap)
+    return hits
+
+
+@pytest.mark.parametrize("fault", ["append", "flush", "torn"])
+@pytest.mark.parametrize(("mode", "point"), [
+    ("apply", "failed"), ("apply", "COMMITTED"),
+    ("apply", "ROLLING_BACK"), ("apply", "undone"), ("apply", "ROLLED_BACK"),
+    ("--resume", "ROLLING_BACK"), ("--resume", "undone"), ("--resume", "ROLLED_BACK"),
+])
+def test_journal_fault_after_live_rename(exchange, monkeypatch, fault, mode, point):
+    root, tree, record, changes = exchange
+
+    def reject():
+        assert (tree / "a").read_bytes() == b"A"
+        raise ValueError("verification refused")
+
+    if mode != "apply":
+        with pytest.raises(env_ops.SimulatedCrash):
+            file_exchange.execute(root, changes, record, b"old revision", b"new revision",
+                                  verify=lambda: None, crash_after="exchange")
+
+    with monkeypatch.context() as patch:
+        hits = _break_journal(patch, root, point, fault)
+        result = (apply(exchange, verify=(lambda: None) if point == "COMMITTED" else reject)
+                  if mode == "apply" else _repair_exchange(root, mode))
+        assert hits == [point]
+        # The filesystem must be restored even if terminal logging still needs repair.
+        assert [p.read_bytes() for p in sorted(tree.iterdir())] == [b"a", b"b", b"c"]
+        assert record.read_bytes() == b"old revision"
+        if point == "ROLLED_BACK":
+            assert result["phase"] == "ROLLBACK_FAILED", result
+            assert "repair --rollback" in result["detail"]
+            assert env_ops.active_journal(root) is not None
+            assert file_exchange._work_home(root).exists()
+        else:
+            assert result["phase"] == "ROLLED_BACK", result
+
+    if point == "ROLLED_BACK":
+        assert _repair_exchange(root)["exit_code"] == 0
+        assert _repair_exchange(root)["exit_code"] == 0
+    assert_original(exchange)
+
+
+@pytest.mark.parametrize("fault", ["append", "flush", "torn"])
+@pytest.mark.parametrize("point", ["failed(undo)", "ROLLBACK_FAILED"])
+@pytest.mark.parametrize("mode", ["apply", "--resume"])
+def test_blocked_undo_and_failure_logging_can_be_retried(exchange, monkeypatch, fault, point, mode):
+    root, tree, record, changes = exchange
+    path = tree / "a"
+
+    def obstruct():
+        path.write_bytes(b"unexpected")
+        raise ValueError("verification refused")
+
+    if mode != "apply":
+        with pytest.raises(env_ops.SimulatedCrash):
+            file_exchange.execute(root, changes, record, b"old revision", b"new revision",
+                                  verify=lambda: None, crash_after="exchange")
+        path.write_bytes(b"unexpected")
+    with monkeypatch.context() as patch:
+        hits = _break_journal(patch, root, point, fault)
+        result = apply(exchange, verify=obstruct) if mode == "apply" else _repair_exchange(root, mode)
+        assert hits == [point]
+        assert result["phase"] == "ROLLBACK_FAILED", result
+        assert str(path) in result["detail"]
+        assert "repair --rollback" in result["detail"]
+        assert env_ops.active_journal(root) is not None
+        assert path.read_bytes() == b"unexpected"
+        assert file_exchange._work_home(root).exists()
+    path.write_bytes(b"A")
+    assert _repair_exchange(root, "--resume")["exit_code"] == 0
+    assert _repair_exchange(root)["exit_code"] == 0
+    assert_original(exchange)
+
+
+@pytest.mark.parametrize("after_matches", [True, False])
+def test_visible_commit_with_failed_withdrawal_blocks_cleanup_and_writers(exchange, monkeypatch, after_matches):
+    from core import apps_environment_ops
+    from tools.in_place_update.preflight import _terminal_env_journal
+
+    root, tree, record, _ = exchange
+    journal = env_ops.journal_path(root)
+    open_path = Path.open
+
+    def refuse_withdrawal(path, mode="r", *args, **kwargs):
+        if path == journal and mode == "r+b":
+            raise PermissionError("cannot withdraw commit")
+        return open_path(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        hits = _break_journal(patch, root, "COMMITTED", "flush")
+        patch.setattr(Path, "open", refuse_withdrawal)
+        with pytest.raises(env_ops.JournalError, match="repair --rollback"):
+            apply(exchange)
+        assert hits == ["COMMITTED"]
+        assert env_ops.read_journal(root)[-1]["name"] == "COMMITTED"
+        work = next(file_exchange._work_home(root).iterdir())
+        assert (work / "record-before").read_bytes() == b"old revision"
+        contents = journal.read_bytes()
+        assert not _terminal_env_journal(contents)
+        with pytest.raises(env_ops.JournalError, match="repair --rollback"):
+            env_ops.require_launch_ready(root)
+        with pytest.raises(env_ops.JournalError, match="repair --rollback"):
+            env_ops.execute(root, "unrelated", [])
+        with pytest.raises(env_ops.JournalError, match="repair --rollback"):
+            apps_environment_ops.clean_leftovers(root, "demo")
+        assert _repair_exchange(root, "--archive-journal", "--yes")["exit_code"] != 0
+        assert work.is_dir() and journal.read_bytes() == contents
+        retry = _repair_exchange(root, "--resume")
+        assert retry["exit_code"] != 0 and "repair --rollback" in retry["detail"]
+        assert work.is_dir() and journal.read_bytes() == contents
+
+    if not after_matches:
+        (tree / "a").unlink()
+    first = _repair_exchange(root, "--resume")
+    phase = "COMMITTED" if after_matches else "ROLLED_BACK"
+    assert first["phase"] == phase and first["exit_code"] == 0, first
+    second = _repair_exchange(root)
+    assert second["phase"] == phase and second["exit_code"] == 0, second
+    assert _terminal_env_journal(journal.read_bytes())
+    assert not work.exists()
+    if after_matches:
+        assert [p.read_bytes() for p in sorted(tree.iterdir())] == [b"A", b"B", b"C"]
+        assert record.read_bytes() == b"new revision"
+    else:
+        assert_original(exchange)
+    assert env_ops.execute(root, "unrelated", [])["exit_code"] == 0
+
+
+def test_failed_withdrawal_flush_requires_durable_noncommit_before_undo(exchange, monkeypatch):
+    root, tree, record, _ = exchange
+    journal = env_ops.journal_path(root)
+    sync = os.fsync
+
+    def fail_journal_sync(fd):
+        if os.fstat(fd).st_ino == journal.stat().st_ino:
+            raise OSError("cannot flush journal")
+        sync(fd)
+
+    flush = env_ops._append_record_fn
+
+    def wrap(*args):
+        append = flush(*args)
+
+        def fail_after_publish(event, **fields):
+            if fields.get("name") == "COMMITTED":
+                patch.setattr(os, "fsync", fail_journal_sync)
+            append(event, **fields)
+
+        return fail_after_publish
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env_ops, "_append_record_fn", wrap)
+        with pytest.raises(env_ops.JournalError, match="repair --rollback"):
+            apply(exchange)
+        assert env_ops.current_phase(root) == "STEPS_RUNNING"
+        assert _repair_exchange(root, "--resume")["exit_code"] != 0
+        assert (tree / "a").read_bytes() == b"A"
+        assert record.read_bytes() == b"new revision"
+
+    assert _repair_exchange(root)["phase"] == "ROLLED_BACK"
+    assert _repair_exchange(root)["exit_code"] == 0
+    assert_original(exchange)
+
+
+def test_terminal_receipt_failure_preserves_commit_for_retry_without_startup_probe(exchange, monkeypatch):
+    root, tree, record, _ = exchange
+    encode = env_ops._encode_record
+
+    def fail_receipt(seq, timestamp, event, **fields):
+        if event == "PHASE" and fields.get("name") == "COMMITTED":
+            raise OSError("cannot write exchange receipt")
+        return encode(seq, timestamp, event, **fields)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env_ops, "_encode_record", fail_receipt)
+        with pytest.raises(env_ops.JournalError, match="repair --rollback"):
+            apply(exchange)
+        assert env_ops.active_journal(root)["phase"] == "COMMITTED"
+        assert _repair_exchange(root, "--resume")["exit_code"] != 0
+        assert file_exchange._work_home(root).exists()
+        assert (tree / "a").read_bytes() == b"A"
+        assert record.read_bytes() == b"new revision"
+
+    assert _repair_exchange(root)["phase"] == "COMMITTED"
+
+    def unexpected_probe(*args):
+        pytest.fail("a confirmed exchange must not require a filesystem probe at launch")
+
+    monkeypatch.setattr(env_ops, "exchange_terminal_pending", unexpected_probe)
+    env_ops.require_launch_ready(root)
+
+
+def test_visible_receipt_after_buffer_flush_error_still_proves_commit(exchange, monkeypatch):
+    root, tree, record, _ = exchange
+    journal = env_ops.journal_path(root)
+
+    @contextmanager
+    def fail_receipt_flush(path, mode):
+        with open(path, mode) as stream:
+            if path != journal or mode != "ab":
+                yield stream
+                return
+
+            def flush():
+                stream.flush()
+                if b'"event":"PHASE","name":"COMMITTED"' in journal.read_bytes():
+                    raise OSError("receipt flush reported failure")
+
+            proxy = Mock(wraps=stream)
+            proxy.flush.side_effect = flush
+            yield proxy
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env_ops, "open", fail_receipt_flush, raising=False)
+        with pytest.raises(env_ops.JournalError, match="receipt flush reported failure"):
+            apply(exchange)
+    assert not file_exchange._work_home(root).exists()
+    env_ops.require_launch_ready(root)
+    assert _repair_exchange(root)["phase"] == "COMMITTED"
+    assert (tree / "a").read_bytes() == b"A"
+    assert record.read_bytes() == b"new revision"
+
+
+def test_terminal_marker_failure_before_commit_still_restores_files(exchange, monkeypatch):
+    root, tree, record, _ = exchange
+    journal = env_ops.journal_path(root)
+    open_path = Path.open
+
+    def obstruct(path, mode="r", *args, **kwargs):
+        if path.name == "terminal-pending" and mode == "ab":
+            raise PermissionError("terminal marker creation denied")
+        if path == journal and mode == "r+b":
+            raise PermissionError("journal withdrawal denied")
+        return open_path(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", obstruct)
+        result = apply(exchange)
+        assert result["phase"] == "ROLLBACK_FAILED", result
+        assert "repair --rollback" in result["detail"]
+        assert record.read_bytes() == b"old revision"
+        assert [path.read_bytes() for path in sorted(tree.iterdir())] == [b"a", b"b", b"c"]
+        assert env_ops.active_journal(root) is not None
+        assert file_exchange._work_home(root).exists()
+    assert _repair_exchange(root)["exit_code"] == 0
+    assert_original(exchange)
+
+
+def test_completed_exchange_is_terminal_to_independent_preflight(exchange):
+    from tools.in_place_update.preflight import _terminal_env_journal
+
+    root, _, _, _ = exchange
+    assert apply(exchange)["phase"] == "COMMITTED"
+    journal = env_ops.journal_path(root)
+    assert _terminal_env_journal(journal.read_bytes())
+    journal.write_bytes(journal.read_bytes().removesuffix(b"\n"))
+    assert not _terminal_env_journal(journal.read_bytes())
+    assert env_ops.active_journal(root)["phase"] == "COMMITTED"
+    assert _repair_exchange(root)["phase"] == "COMMITTED"
+    assert _terminal_env_journal(journal.read_bytes())

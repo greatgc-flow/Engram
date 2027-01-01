@@ -927,6 +927,11 @@ Description:
   Failed writes after commit exit 1 and keep the updated environment.
   Fix write access or available disk space, then run engram repair --resume.
   Pending writes block new operations; committed swaps cannot be rolled back.
+  For an interrupted file exchange, use --rollback or --resume. Repair checks
+  the installed files and revision before confirming an uncertain commit.
+  Otherwise it makes non-commit durable before restoring the previous files.
+  If repair reports an obstruction, clear it and repeat the printed command.
+  The retained exchange files stay in place until recovery is durable.
   If the journal has no readable phase, --archive-journal shows its last
   readable records, consistency findings, and any unfinished recovery work.
   Follow the printed recovery steps before adding --yes. The original journal

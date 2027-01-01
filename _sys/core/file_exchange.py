@@ -346,32 +346,31 @@ def _restore(ctx):
         raise ValueError(f"{exc}. Run {env_ops.install_command(root, 'repair --rollback')} after clearing the obstruction.") from exc
 
 
-def recovery_steps(active):
-    if active["kind"] != env_ops.FILE_EXCHANGE_KIND:
-        raise env_ops.JournalError("The pending operation is not a file exchange.")
-    return [env_ops.Step("exchange", lambda ctx: None, _restore)]
-
-
 def _work_home(root):
     return env_ops.journal_path(root).parent.absolute() / env_ops.FILE_EXCHANGE_KIND
 
 
-def settle(root, *, terminal=None):
+def settle(root, *, terminal=None, admit=True):
     """Reclaim all private exchange work under the writer lock when the journal is terminal."""
     home = _work_home(root)
     state, journal = env_ops.journal_state(root)
     try:
         if isinstance(journal, env_ops.JournalUnreadable):
             raise journal
-        if _info(home) is None:
-            return None, None
         if state == "pending":
+            if admit and journal["kind"] == env_ops.FILE_EXCHANGE_KIND:
+                raise env_ops.JournalError(f"File exchange {journal['op_id']} needs recovery. "
+                                           f"Run {env_ops.recovery_command(journal, root)}.")
+            return journal, None
+        if _info(home) is None:
             return journal, None
         shutil.rmtree(plain_absolute(home))
         _sync_dir(home.parent)
     except (OSError, ValueError, env_ops.JournalUnreadable) as exc:
         if state != "ended":
             if terminal is None or env_ops.journal_state(root, written=terminal)[0] != "ended":
+                if not admit:
+                    return None, None
                 raise
             journal = terminal
         print(f"Warning: Exchange cleanup could not finish for {home}: {exc}\n"
@@ -384,24 +383,88 @@ def settle(root, *, terminal=None):
     return journal, detail
 
 
-def recover(root):
+def recover(root, *, resume=False):
     root = Path(root).absolute()
-    if not os.path.lexists(native(_work_home(root))):
+    journal = env_ops.latest_journal(root)
+    has_exchange = journal is not None and journal["kind"] == env_ops.FILE_EXCHANGE_KIND
+    if not has_exchange and (resume or not os.path.lexists(native(_work_home(root)))):
         return None
     with env_lock.guard(root, env_ops.new_op_id("exchange-recovery"), settle_exchange=False):
-        journal, detail = settle(root)
+        # Reread under the lock, including read failures that must block recovery.
+        records, active = env_ops._read_operation(root)
+        if resume and (active is None or active["kind"] != env_ops.FILE_EXCHANGE_KIND):
+            return None
+        journal, detail = settle(root, admit=False)
         if detail:
             return {"status": "success", "op_id": journal["op_id"] if journal else None,
                     "phase": journal["phase"] if journal else None, "detail": detail}
         if journal is None or journal["kind"] != env_ops.FILE_EXCHANGE_KIND:
             return None
+        if env_ops.journal_state(root)[0] == "ended":
+            return _recovered(journal, None)
 
-    def steps_for(active):
-        if active["op_id"] != journal["op_id"]:
-            raise env_ops.JournalError("The file exchange changed before recovery.")
-        return recovery_steps(active)
+        jpath = env_ops.journal_path(root)
+        op_id = journal["op_id"]
+        marker = env_ops.exchange_terminal_marker(root, op_id)
+        try:
+            if active is None or active["op_id"] != op_id:
+                raise env_ops.JournalError("The file exchange journal changed during recovery.")
+            intent = active["intent"]
+            work = _work_home(root) / op_id
+            seq = [max(record["seq"] for record in records)]
+            step = env_ops.Step("exchange", lambda ctx: None, _restore)
+            env_ops._verify_plan_identity(records, [step], op_id)
+            started = [step] if step.name in active["steps"] else []
+            phase = active["phase"]
+            pending_terminal = active.get("unconfirmed_terminal") or env_ops.exchange_terminal_pending(root, op_id)
+            if pending_terminal and (phase == "ROLLED_BACK" or phase == "COMMITTED" and _matches_after(root, intent)):
+                return _confirm_terminal(root, active, jpath, seq, marker)
+            if started or pending_terminal:
+                if work != Path(active["paths"].get("work", "")) or not plain_absolute(work).is_dir():
+                    raise ValueError(f"Restore the verified exchange work and journal for {work} from backup")
+            if pending_terminal:
+                if phase == "COMMITTED":
+                    data = jpath.read_bytes()
+                    _, end = env_ops._scan_journal(data)
+                    offset = data.rfind(b"\n", 0, end - 1) + 1
+                    env_ops._flush_journal(jpath, truncate=offset)
+                else:
+                    # A previous withdrawal may have truncated bytes without flushing them.
+                    env_ops._truncate_torn_tail(jpath)
+                    env_ops._flush_journal(jpath)
 
-    return env_ops.rollback(root, steps_for)
+            ctx = env_ops.OpContext(root, op_id, active["kind"], {"work": work}, {}, intent)
+            append = env_ops._append_record_fn(jpath, seq, env_ops.utc_now, marker if started else None)
+            result = env_ops._rollback_exchange(ctx, started, append)
+        except (KeyError, OSError, ValueError, env_ops.JournalError) as exc:
+            raise env_ops.JournalError(f"Cannot recover exchange {op_id}: {exc}. "
+                                       f"Clear the reported obstruction and run {env_ops.recovery_command(journal, root)}.") from exc
+        settle(root, terminal=result, admit=False)
+        return result
+
+
+def _matches_after(root, intent):
+    rows = [*intent["files"], intent["record"]]
+    paths = [root / row["path"] for row in rows]
+    _layout(root, paths, root)
+    return all(digest(path) == row["after"] for path, row in zip(paths, rows))
+
+
+def _confirm_terminal(root, active, jpath, seq, marker):
+    env_ops._truncate_torn_tail(jpath)
+    env_ops._flush_journal(jpath)
+    append = env_ops._append_record_fn(jpath, seq, env_ops.utc_now)
+    append("PHASE", name=active["phase"], exchange_confirmation=True)
+    marker.unlink(missing_ok=True)
+    _, detail = settle(root, admit=False)
+    return _recovered(active, detail)
+
+
+def _recovered(journal, detail):
+    if detail is None:
+        detail = ("The committed revision is intact." if journal["phase"] == "COMMITTED"
+                  else "The previous revision is intact.")
+    return {"status": "success", "op_id": journal["op_id"], "phase": journal["phase"], "detail": detail}
 
 
 def execute(root, changes, record, before, after, *, verify, recheck=lambda work: None, crash_after=None):
@@ -440,6 +503,9 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda work
                 path = work / name
                 path.write_bytes(data)
                 _sync_file(path)
+        if after is not None and before != after:
+            # Publication consumes the staged copy and leaves the after-image available for recovery.
+            _copy(work / "record-after", work / "record-publish", _hash(after))
         intent = {"files": files, "parents": [path.relative_to(root).as_posix() for path in parents],
                 "removed_parents": [path.relative_to(root).as_posix()
                                     for path in _emptied_parents(root, changes, record)],
@@ -462,7 +528,7 @@ def execute(root, changes, record, before, after, *, verify, recheck=lambda work
                 raise ValueError(f"Exchange verification failed: {item.path}")
         verify()
         if before != after:
-            _publication(record, work / "record-after" if after is not None else None, _hash(before))
+            _publication(record, work / "record-publish" if after is not None else None, _hash(before))
 
     return env_ops.execute(root, env_ops.FILE_EXCHANGE_KIND, [env_ops.Step("exchange", apply, _restore)],
                            paths={"work": work}, op_id=op_id, prepare_once=prepare,
